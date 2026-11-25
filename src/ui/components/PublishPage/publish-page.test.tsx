@@ -386,6 +386,7 @@ describe('話ごとのサウンドノベル', () => {
       makeWork({
         ...withGame,
         novelGameEpisodes: { e1: true },
+        presentation: { catchcopy: '星の手紙' },
       }),
     )
     const first = await screen.findByRole('switch', { name: '「第一話」をサウンドノベルにする' })

@@ -340,6 +340,7 @@ export async function publishWorkToPlatform(
     (novelGame !== undefined &&
       bundleWork.episodes.length > 0 &&
       (bundleWork.platform.visibility === 'public' || novelGame.enabled === false))
+  const withPresentation = bundleWork.platform.presentation !== undefined
   let res: Response
   try {
     res = await fetch(`${PLATFORM_ORIGIN}/api/import/kotonoha`, {
@@ -348,7 +349,7 @@ export async function publishWorkToPlatform(
       body: JSON.stringify({
         // 脚本は v7。素材をまとめて送るときだけ v5、その中に音声（効果音ファイル）があるときだけ v6。
         // テンプレだけの作品は v4 のまま＝使わない版は名乗らない
-        schemaVersion: bundleWork.platform.presentation !== undefined
+        schemaVersion: withPresentation
           ? SCHEMA_VERSION_WITH_PRESENTATION
           : bundleWork.format
             ? SCHEMA_VERSION_WITH_FORMAT
@@ -361,6 +362,7 @@ export async function publishWorkToPlatform(
                 : bundleWork.episodes.length > 0
                   ? SCHEMA_VERSION_WITH_EPISODES
                   : SCHEMA_VERSION_BASE,
+        ...(withPresentation && withGame ? { gameUpdate: true } : {}),
         work: bundleWork,
       }),
     })
