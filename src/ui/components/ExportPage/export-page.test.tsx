@@ -16,7 +16,6 @@ vi.mock('@/ui/_api/game-templates', () => ({
 
 import { triggerDownload } from '@/ui/_utils/download'
 
-const writeText = vi.fn()
 const pageProps = {
   workId: 'w1',
   workList: [],
@@ -29,9 +28,6 @@ const pageProps = {
 beforeEach(() => {
   localStorage.clear()
   vi.mocked(triggerDownload).mockClear()
-  writeText.mockReset().mockResolvedValue(undefined)
-  // happy-dom には clipboard が無いので差し込む
-  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
 })
 
 function makeWork(): Work {
@@ -42,61 +38,17 @@ function makeWork(): Work {
   }
 }
 
-function makeWorkWithGlossary(): Work {
-  return {
-    ...makeWork(),
-    glossary: [
-      {
-        id: 'g1',
-        name: 'アリス',
-        aliases: [],
-        summary: '勇敢な少女。',
-        createdAt: 0,
-        updatedAt: 0,
-      },
-    ],
-  }
-}
-
-describe('ExportPage（AI に渡す）', () => {
-  it('AI 形式を選ぶとコピー操作になり、本文をクリップボードへ書いて完了表示を出す', async () => {
-    render(<ExportPage {...pageProps} work={makeWork()} />)
-    fireEvent.click(screen.getByText('AI に渡す'))
-    fireEvent.click(screen.getByRole('button', { name: 'コピー' }))
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('# 銀河の詩'))
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('むかしむかし'))
-    expect(await screen.findByText(/コピーしました/)).toBeInTheDocument()
-  })
-
-  it('「用語集も一緒にコピー」を ON にすると本文の後ろに用語集が付く', async () => {
-    render(<ExportPage {...pageProps} work={makeWorkWithGlossary()} />)
-    fireEvent.click(screen.getByText('AI に渡す'))
-    fireEvent.click(screen.getByRole('switch', { name: /用語集も一緒に渡す/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'コピー' }))
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
-    const text = writeText.mock.calls[0]?.[0] as string
-    expect(text).toContain('むかしむかし')
-    expect(text).toContain('# 用語集')
-    expect(text).toContain('## アリス')
-    expect(text).toContain('勇敢な少女。')
-  })
-
-  it('用語集トグルが OFF（既定）なら本文だけコピーする', async () => {
-    render(<ExportPage {...pageProps} work={makeWorkWithGlossary()} />)
-    fireEvent.click(screen.getByText('AI に渡す'))
-    fireEvent.click(screen.getByRole('button', { name: 'コピー' }))
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
-    expect(writeText.mock.calls[0]?.[0] as string).not.toContain('# 用語集')
-  })
-
-  it('コピー失敗時はエラー表示を出す', async () => {
-    writeText.mockRejectedValueOnce(new Error('denied'))
-    render(<ExportPage {...pageProps} work={makeWork()} />)
-    fireEvent.click(screen.getByText('AI に渡す'))
-    fireEvent.click(screen.getByRole('button', { name: 'コピー' }))
-    expect(await screen.findByText(/コピーに失敗しました/)).toBeInTheDocument()
-  })
+it.each([
+  ['novel', 'Web投稿形式'],
+  ['script', '脚本（提出用）'],
+] as const)('以前の AI 設定が残っている %s は利用可能な既定の書き出し形式を開く', (format, title) => {
+  localStorage.setItem('ns-export-format:w1', 'ai')
+  render(<ExportPage {...pageProps} work={{ ...makeWork(), format }} />)
+  expect(screen.getByRole('button', { name: new RegExp(title) })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  expect(screen.queryByRole('button', { name: /AI に渡す/ })).not.toBeInTheDocument()
 })
 
 /** 既定（available なゲスト）に上書きを重ねた AuthState を作る。 */
