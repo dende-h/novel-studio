@@ -1,5 +1,4 @@
 import {
-  ArrowLeftRight,
   Bot,
   CloudUpload,
   Database,
@@ -373,6 +372,7 @@ export function Library({
         <SideNav
           active="collection"
           onNavigateExport={onEnterExport ? () => onEnterExport() : undefined}
+          showNotationConverter
           onNavigateCollection={() => {}}
           onNavigateActivity={onOpenActivity}
           onNavigateIdeas={onOpenIdeas}
@@ -388,57 +388,32 @@ export function Library({
     >
       <div className="min-h-0 flex-1 overflow-y-auto px-8 py-9 md:px-10">
         <div className="mx-auto max-w-[1120px] pb-16">
-          <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h1 className="font-semibold font-serif text-[26px] text-on-surface">
-                マイライブラリ
-              </h1>
-              <p className="mt-1 text-[13px] text-on-surface-variant">執筆中の原稿と下書き</p>
+          <header className="mb-8 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+              <div>
+                <h1 className="font-semibold font-serif text-[26px] text-on-surface">
+                  マイライブラリ
+                </h1>
+                <p className="mt-1 text-[13px] text-on-surface-variant">執筆中の原稿と下書き</p>
+              </div>
+              <div className="ml-auto">
+                {/* 保存状態インジケータ（全データがスコープ）。ツールバーの上・右寄せで小さく常設。 */}
+                <SaveStateIndicator
+                  lastUpdatedAt={
+                    state.workList.reduce(
+                      (m, w) => (w.updatedAt && w.updatedAt > m ? w.updatedAt : m),
+                      0,
+                    ) || null
+                  }
+                  onOpenFileBackup={() => setBackupOpen(true)}
+                  onOpenCloudBackup={onOpenCloudBackup}
+                />
+              </div>
             </div>
-            <div className="flex flex-col items-end gap-3">
-              {/* 保存状態インジケータ（全データがスコープ）。ツールバーの上・右寄せで小さく常設。 */}
-              <SaveStateIndicator
-                lastUpdatedAt={
-                  state.workList.reduce(
-                    (m, w) => (w.updatedAt && w.updatedAt > m ? w.updatedAt : m),
-                    0,
-                  ) || null
-                }
-                onOpenFileBackup={() => setBackupOpen(true)}
-                onOpenCloudBackup={onOpenCloudBackup}
-              />
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setManuscriptFormat('novel')
-                    setManuscriptOpen(true)
-                  }}
-                >
-                  <FileText className="size-4" aria-hidden />
-                  原稿を取り込む
-                </Button>
-                <Button asChild variant="outline" size="sm">
-                  <a href="/notation-converter/">
-                    <ArrowLeftRight className="size-4" aria-hidden />
-                    ルビ・傍点を変換
-                  </a>
-                </Button>
-                {/* 作品名で検索（タイトル部分一致） */}
-                <div className="relative">
-                  <Search className="-translate-y-1/2 absolute top-1/2 left-2.5 size-3.5 text-on-surface-variant/60" />
-                  <input
-                    type="search"
-                    aria-label="作品名で検索"
-                    placeholder="作品名で検索"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    className="h-[34px] w-[200px] rounded-md border border-outline-variant/40 bg-surface-container-lowest pr-3 pl-8 font-sans text-base text-on-surface outline-none transition-colors placeholder:text-on-surface-variant/50 focus:border-primary md:text-[13px]"
-                  />
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+              <div className="flex min-w-0 flex-[1_1_18rem] flex-wrap items-center gap-2">
                 {state.workList.length > 0 && (
-                  <div className="flex items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
                       aria-label="カード表示"
@@ -471,6 +446,31 @@ export function Library({
                     </button>
                   </div>
                 )}
+                {/* 作品名で検索（タイトル部分一致） */}
+                <div className="relative min-w-32 max-w-[200px] flex-1">
+                  <Search className="-translate-y-1/2 absolute top-1/2 left-2.5 size-3.5 text-on-surface-variant/60" />
+                  <input
+                    type="search"
+                    aria-label="作品名で検索"
+                    placeholder="作品名で検索"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    className="h-[34px] w-full rounded-md border border-outline-variant/40 bg-surface-container-lowest pr-3 pl-8 font-sans text-base text-on-surface outline-none transition-colors placeholder:text-on-surface-variant/50 focus:border-primary md:text-[13px]"
+                  />
+                </div>
+              </div>
+              <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setManuscriptFormat('novel')
+                    setManuscriptOpen(true)
+                  }}
+                >
+                  <FileText className="size-4" aria-hidden />
+                  原稿を取り込む
+                </Button>
                 {/* データ管理（バックアップ・取り込み・クラウド・AI 接続をまとめる） */}
                 <div className="relative">
                   <Button
