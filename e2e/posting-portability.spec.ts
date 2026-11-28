@@ -41,6 +41,11 @@ test('取り込みの記法ヘルプと、独立した貼り付け欄からプ�
   await expect(dialog.getByRole('heading', { name: '取り込む話（0話）' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: '作品を作る' })).toBeDisabled()
   await includePaste.check()
+  const opened = page.waitForEvent('popup')
+  await dialog.getByRole('link', { name: '記法変換ページを開く（別タブ）' }).click()
+  const converter = await opened
+  await expect(converter.getByRole('heading', { name: '小説のルビ・傍点 記法変換' })).toBeVisible()
+  await converter.close()
   await expect(paste).toHaveValue('[[rb:灯台 > とうだい]]を点ける。')
   await expect(dialog.getByRole('heading', { name: '取り込む話（1話）' })).toBeVisible()
 })
@@ -94,7 +99,9 @@ test('フォルダの相対パスとPDF・EPUBの話順をプレビューする'
 
 test('ログイン不要の変換から原稿を引き継いで、単話の取込・取消・書き出しができる', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('ns-onboarded', '1'))
-  await page.goto('/notation-converter/')
+  await page.goto('/')
+  await page.getByRole('link', { name: 'ルビ・傍点を変換' }).click()
+  await expect(page).toHaveURL(/\/notation-converter\/$/)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await expect(page.getByRole('heading', { name: '小説のルビ・傍点 記法変換' })).toBeVisible()
   const input = page.getByLabel('元の本文', { exact: true })

@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   Bot,
   CloudUpload,
   Database,
@@ -417,6 +418,12 @@ export function Library({
                 >
                   <FileText className="size-4" aria-hidden />
                   原稿を取り込む
+                </Button>
+                <Button asChild variant="outline" size="sm">
+                  <a href="/notation-converter/">
+                    <ArrowLeftRight className="size-4" aria-hidden />
+                    ルビ・傍点を変換
+                  </a>
                 </Button>
                 {/* 作品名で検索（タイトル部分一致） */}
                 <div className="relative">
