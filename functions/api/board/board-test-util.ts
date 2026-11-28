@@ -188,6 +188,7 @@ function listRowOf(t: ThreadRow, tables: BoardTables, viewerId: string | null) {
     head_body: head?.body ?? null,
     head_deleted_at: head?.deleted_at ?? null,
     head_hidden_at: head?.hidden_at ?? null,
+    author_mode: head?.author_mode ?? null,
     author_name: author?.display_name ?? null,
     author_role: author?.role ?? null,
     author_deleted: author?.deleted_at ?? null,
@@ -552,13 +553,14 @@ export function makeBoardDb(
 
     // --- posts ------------------------------------------------------------
     if (sql.startsWith('INSERT INTO board_posts')) {
-      const [id, thread_id, user_id, body, reply_to, created_at] = args as [
+      const [id, thread_id, user_id, body, reply_to, created_at, author_mode] = args as [
         string,
         string,
         string,
         string,
         number,
         number,
+        PostRow['author_mode'],
       ]
       if (tables.posts.has(id)) throw new Error('UNIQUE constraint failed: board_posts.id')
       const seq =
@@ -576,6 +578,7 @@ export function makeBoardDb(
         body,
         reply_to,
         created_at,
+        author_mode,
         deleted_at: 0,
         hidden_at: 0,
       })

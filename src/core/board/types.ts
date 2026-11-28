@@ -475,6 +475,7 @@ export const CreateThreadInputSchema = z
     /** アンケートを添える場合のみ */
     poll: PollInputSchema.optional(),
     event: EventScheduleInputSchema.optional(),
+    authorMode: z.enum(BOARD_ROLES).optional(),
   })
   .refine((input) =>
     input.kind === 'event' ? Boolean(input.event) && !input.poll : input.event === undefined,
@@ -483,6 +484,7 @@ export type CreateThreadInput = z.infer<typeof CreateThreadInputSchema>
 
 export const CreatePostInputSchema = z.object({
   body: trimmed(BOARD_LIMITS.body),
+  authorMode: z.enum(BOARD_ROLES).optional(),
   /** 返信先の seq（省略＝スレ全体への返信） */
   replyTo: z.number().int().nonnegative().optional().default(0),
 })

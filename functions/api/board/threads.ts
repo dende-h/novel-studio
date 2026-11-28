@@ -157,9 +157,13 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!profile || (event && profile.deleted_at))
     return boardJson({ error: 'profile_required' }, 409)
 
+  const accountRole = profile.role === 'staff' && !profile.deleted_at ? 'staff' : 'member'
+  if (input.authorMode === 'staff' && accountRole !== 'staff') {
+    return boardJson({ error: 'forbidden' }, 403)
+  }
   const actor: Actor = {
     userId,
-    role: profile.role === 'staff' ? 'staff' : 'member',
+    role: input.authorMode ?? accountRole,
     bannedUntil: profile.banned_until,
   }
   // スレを立てられるか（判定は permission.ts の `canCreateThread` 1 本だけを引く。
@@ -167,7 +171,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   // ここで落ちるのは 3 つ。投稿禁止中（403）／廃止した `suggestion` での新規作成
   //（400 unsupported-kind。画面の選択肢には出ないが、API を直に叩けば届く）／
   // member による `notice`（お知らせ）のスレ立て（403 forbidden）。
-  // **返信はこの判定を通らない**（`canPost`）＝お知らせにも旧目安箱のスレにも誰でも書ける。
   const allowed = canCreateThread(actor, input.kind, now)
   if (!allowed.ok) {
     // 投稿禁止のときだけ期限を添える（画面が「いつまで書けないか」を出せる）。
@@ -218,6 +221,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       id: threadId,
       postId,
       userId,
+      authorMode: actor.role,
       now,
       startsAt,
       endsAt: event.endsAt,
@@ -237,6 +241,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     threadId,
     userId,
     body: input.body,
+    authorMode: actor.role,
     replyTo: 0,
     now,
   })
