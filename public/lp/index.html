@@ -93,7 +93,9 @@
         "自動保存と版履歴・オフラインで執筆",
         "執筆の記録（連続日数・累計文字数・年間ヒートマップ）",
         "縦書き EPUB 書き出し",
-        "小説家になろう・カクヨム記法の書き出し",
+        "原稿の取り込み（TXT・ZIP・PDF・EPUB）",
+        "Web投稿形式の書き出し（ルビ・傍点変換、TXT・Word）",
+        "掲示板のイベントと新着通知",
         "サウンドノベル書き出し",
         "投稿用本文のコピー・TXT／Word 保存",
         "端末間の自動同期（クラウド版）",
@@ -172,7 +174,7 @@
           "name": "書いたものを投稿サイトに載せられますか？",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "はい。「小説家になろう」「カクヨム」の記法へ、ルビ・傍点ごと自動変換して書き出せます。書き出したテキストを貼り付けるだけで投稿できます。"
+            "text": "はい。「書き出し」から「Web投稿形式」を開き、カクヨムや小説家になろうなどの投稿先を選ぶと、ルビ・傍点をそのサイト向けの記法へ変換します。確認した本文はコピーでき、TXT や Word にも保存できます。"
           }
         },
         {
@@ -528,11 +530,11 @@
         <div style="display:flex;flex-direction:column;gap:20px">
           <div style="display:flex;align-items:center;gap:14px;font-size:13px;letter-spacing:0.3em;color:var(--wheat-700)">第五章　届ける<span style="width:56px;height:1px;background:var(--wheat-300)"></span></div>
           <h3 style="margin:0;font-family:var(--font-display);font-weight:600;font-size:28px;letter-spacing:0.06em;color:var(--text-heading)">投稿サイトにも、電子書籍にも。</h3>
-          <p style="margin:0;font-size:15px;line-height:2;letter-spacing:0.03em;color:var(--text-body);text-wrap:pretty">書き上がったら、そのまま世界へ。縦書き EPUB にも、「小説家になろう」「カクヨム」の記法にも、ルビ・傍点ごと自動変換して書き出せます。貼り付けるだけで、今日の分から投稿できます。</p>
+          <p style="margin:0;font-size:15px;line-height:2;letter-spacing:0.03em;color:var(--text-body);text-wrap:pretty">書き上がったら、届ける先に合わせて。縦書き EPUB にしたり、カクヨムや小説家になろうなどの投稿先に合わせてルビ・傍点を変換したり。本文は大きなプレビューで確認してからコピー・保存できます。</p>
           <div style="display:flex;flex-direction:column;gap:10px">
             <div style="display:flex;gap:10px;font-size:14px;line-height:1.7;color:var(--text-body)"><span style="color:var(--forest-600);font-weight:700">✓</span><span>縦書き EPUB（電子書籍）</span></div>
-            <div style="display:flex;gap:10px;font-size:14px;line-height:1.7;color:var(--text-body)"><span style="color:var(--forest-600);font-weight:700">✓</span><span>小説家になろう・カクヨム記法／話ごとのテキスト（ZIP）</span></div>
-            <div style="display:flex;gap:10px;font-size:14px;line-height:1.7;color:var(--text-body)"><span style="color:var(--forest-600);font-weight:700">✓</span><span>ファイルへのバックアップ／取り込みもいつでも</span></div>
+            <div style="display:flex;gap:10px;font-size:14px;line-height:1.7;color:var(--text-body)"><span style="color:var(--forest-600);font-weight:700">✓</span><span>投稿先に合わせた本文をコピー、TXT・Word で保存</span></div>
+            <div style="display:flex;gap:10px;font-size:14px;line-height:1.7;color:var(--text-body)"><span style="color:var(--forest-600);font-weight:700">✓</span><span>複数の話はフォルダ（ZIP）で書き出し</span></div>
           </div>
         </div>
         <div style="flex:none;writing-mode:vertical-rl;font-family:var(--font-display);font-size:24px;letter-spacing:0.22em;line-height:1.6;color:var(--forest-800)"><span style="color:var(--wheat-500);font-size:12px">◆</span>　物語を、世界へ。</div>
@@ -540,6 +542,28 @@
       <div data-media style="background:var(--surface-card);border:1px solid var(--border-subtle);border-radius:12px;padding:10px;box-shadow:0 2px 12px rgba(31,36,48,0.05)">
         <div style="width:100%;aspect-ratio:16/10"><img class="slot-img" src="shots/export.webp" width="1568" height="980" loading="lazy" decoding="async" alt="書き出しページで Web投稿形式を選び、投稿用の本文をコピーしたり保存したりできる"></div>
       </div>
+    </div>
+  </div>
+</section>
+
+<section id="manuscript-update" style="margin-top:64px;padding:72px 0;background:var(--surface-reading)">
+  <div style="max-width:1120px;margin:0 auto;padding:0 24px">
+    <div data-reveal>
+      <h2 style="margin:0 0 16px;font-family:var(--font-display);font-size:clamp(28px,3vw,38px);color:var(--text-heading)">今ある原稿から、次の一話へ。</h2>
+      <p style="margin:0 0 26px;max-width:52em;font-size:15px;line-height:2;color:var(--text-body);text-wrap:pretty">投稿サイトから保存した原稿や、手元の TXT・フォルダをマイライブラリへ。話の順番と本文を確認してから、続きを書き始められます。掲示板では、開催期間のある執筆会をひらき、共有リンクで参加者を募れます。</p>
+      <figure style="margin:0;max-width:960px">
+        <video controls playsinline preload="none" poster="/lp/manuscript-demo.webp" width="1280" height="720" style="display:block;width:100%;height:auto;aspect-ratio:16/9;border:1px solid var(--border-subtle);border-radius:12px;background:var(--surface-card)" aria-label="原稿の取り込みと書き出し、記法変換、掲示板イベントの紹介">
+          <source src="/lp/manuscript-demo.mp4" type="video/mp4">
+          <a href="/lp/manuscript-demo.mp4">紹介動画を開く</a>
+        </video>
+        <figcaption style="margin:10px 0 0;font-size:13px;color:var(--text-muted)">原稿を取り込む・投稿先の記法で書き出す・イベントに参加する流れを、実際の画面で紹介します。字幕つき、音声なし。</figcaption>
+      </figure>
+      <div style="display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:24px">
+        <a class="btn-solid" href="/notation-converter/" style="padding:10px 18px">ルビ・傍点を変換する</a>
+        <a class="btn-card" href="/#/board" style="padding:10px 18px">掲示板を見る</a>
+        <a href="/updates#r-2026-11-29-manuscripts">更新のお知らせ</a>
+      </div>
+      <p style="margin:12px 0 0;font-size:13px;line-height:1.8;color:var(--text-muted)">記法変換は登録なしで使えます。掲示板のイベントにはログインして参加します。</p>
     </div>
   </div>
 </section>
@@ -668,7 +692,7 @@
         <div class="price-row"><div style="font-size:14px;color:var(--text-body)">執筆・縦書きプレビュー・用語集</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div></div>
         <div class="price-row"><div style="font-size:14px;color:var(--text-body)">ネタ帳（思いつきメモ）</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div></div>
         <div class="price-row"><div style="font-size:14px;color:var(--text-body)">自動保存＋版履歴（端末内）</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div></div>
-        <div class="price-row"><div style="font-size:14px;color:var(--text-body)">小説家になろう・カクヨム・EPUB 書き出し</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div></div>
+        <div class="price-row"><div style="font-size:14px;color:var(--text-body)">Web投稿形式・EPUB 書き出し</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div></div>
         <div class="price-row"><div style="font-size:14px;color:var(--text-body)">執筆の記録・一括置換</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div></div>
         <div class="price-row"><div style="font-size:14px;color:var(--text-body)">ファイルへのバックアップ／取り込み</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div></div>
         <div class="price-row"><div style="font-size:14px;color:var(--text-body)">プロット・世界観設定<div style="font-size:11.5px;color:var(--text-muted)">幕とビート・伏線と秘密・作品の決め事</div></div><div style="text-align:center"><div style="color:var(--forest-600);font-size:17px">○</div><div style="font-size:10.5px;color:var(--text-muted)">要・無料登録</div></div><div style="text-align:center;color:var(--forest-600);font-size:17px">○</div></div>
@@ -719,7 +743,7 @@
       </details>
       <details style="background:var(--surface-card);border:1px solid var(--border-subtle);border-radius:10px;padding:0 24px">
         <summary style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 0;font-size:15px;font-weight:700;color:var(--text-heading)">書いたものを投稿サイトに載せられますか？<span data-plus style="color:var(--forest-600);font-size:20px;font-weight:400;transition:transform 0.2s">＋</span></summary>
-        <p style="margin:0;padding:0 0 20px;font-size:14px;line-height:2;color:var(--text-body)">はい。「小説家になろう」「カクヨム」の記法へ、ルビ・傍点ごと自動変換して書き出せます。書き出したテキストを貼り付けるだけで投稿できます。</p>
+        <p style="margin:0;padding:0 0 20px;font-size:14px;line-height:2;color:var(--text-body)">はい。「書き出し」から「Web投稿形式」を開き、カクヨムや小説家になろうなどの投稿先を選ぶと、ルビ・傍点をそのサイト向けの記法へ変換します。確認した本文はコピーでき、TXT や Word にも保存できます。</p>
       </details>
       <details style="background:var(--surface-card);border:1px solid var(--border-subtle);border-radius:10px;padding:0 24px">
         <summary style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 0;font-size:15px;font-weight:700;color:var(--text-heading)">話の流れや人物の関係も整理できますか？<span data-plus style="color:var(--forest-600);font-size:20px;font-weight:400;transition:transform 0.2s">＋</span></summary>
