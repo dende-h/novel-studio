@@ -86,7 +86,10 @@ function makeDeps(over: Partial<BackupDeps> = {}) {
       remote.set('live', plaintext)
       return 'ok' as const
     },
-    getLiveRemote: async () => remote.get('live') ?? null,
+    getLiveRemote: async () => {
+      const plaintext = remote.get('live')
+      return plaintext === undefined ? null : { plaintext, etag: '"live-version"' }
+    },
     getLiveMeta: async () =>
       remote.has('live') ? { exists: true, aiEditedAt: 1234 } : { exists: false, aiEditedAt: null },
     listRemote: async () =>
@@ -242,12 +245,12 @@ describe('createBackupService', () => {
     expect(await createBackupService(deps).pushLive()).toBe('ai_edit_pending')
   })
 
-  it('pullLive は取り込み後に force で目印を消す（自動 push を通常運転へ戻す）', async () => {
-    const forced: Array<boolean | undefined> = []
+  it('pullLive は取得した版に限って目印を消し、新しい更新との競合時も取り込み自体は成立する', async () => {
+    const acknowledged: Array<{ force?: boolean; etag?: string } | undefined> = []
     const { deps, remote } = makeDeps({
       putLiveRemote: async (_plaintext, opts) => {
-        forced.push(opts?.force)
-        return 'ok' as const
+        acknowledged.push(opts)
+        return 'failed' as const
       },
     })
     remote.set(
@@ -270,8 +273,8 @@ describe('createBackupService', () => {
         5,
       ),
     )
-    await createBackupService(deps).pullLive()
-    expect(forced).toEqual([true])
+    expect(await createBackupService(deps).pullLive()).toBe(true)
+    expect(acknowledged).toEqual([{ force: true, etag: '"live-version"' }])
   })
 
   it('pullLive はライブを取り込み全置換する（無ければ false）', async () => {
