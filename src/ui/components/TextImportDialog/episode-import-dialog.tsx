@@ -171,7 +171,7 @@ export function EpisodeImportDialog({
               />
             </label>
             {reading && <p role="status">原稿を読み込み中…</p>}
-            <NotationSelect value={notation} onChange={setNotation} />
+            <NotationSelect value={notation} onChange={setNotation} importHelp="episode" />
             {episode && !multi && (
               <>
                 <p className="text-sm">元の話タイトル　{episode.title || 'なし'}</p>

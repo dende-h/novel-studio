@@ -11,6 +11,40 @@ async function openLibrary(page: Page) {
   await page.getByRole('button', { name: '原稿を取り込む' }).click()
 }
 
+test('取り込みの記法ヘルプと、独立した貼り付け欄からプレビューできる', async ({ page }) => {
+  await openLibrary(page)
+  const dialog = page.getByRole('dialog', { name: '原稿を取り込む' })
+  const notation = dialog.getByRole('combobox', { name: '投稿サイトの記法を変換' })
+  await expect(notation).toHaveValue('auto')
+  const helpButton = dialog.getByRole('button', { name: '投稿サイトの記法変換の説明を開く' })
+  await helpButton.click()
+  const help = page.getByRole('dialog', { name: '投稿サイトの記法変換', exact: true })
+  await expect(help.getByText(/認識できない記号やタグは本文に残ります/)).toBeVisible()
+  await expect(help.getByText(/カクヨム・小説家になろう・アカツキの原稿ZIP/)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(help).toBeHidden()
+  await expect(helpButton).toBeFocused()
+
+  const includePaste = dialog.getByRole('checkbox', { name: '本文を貼り付けて取り込む' })
+  const paste = dialog.getByRole('textbox', { name: '貼り付ける原稿' })
+  await expect(includePaste).not.toBeChecked()
+  await expect(paste).toHaveCount(0)
+  await includePaste.check()
+  await paste.fill('[[rb:灯台 > とうだい]]を点ける。')
+  await expect(dialog.getByRole('heading', { name: '取り込む話（1話）' })).toBeVisible()
+  await notation.selectOption('pixiv')
+  await expect(dialog.locator('ruby rt')).toHaveText('とうだい')
+  await notation.selectOption('literal')
+  await expect(dialog.locator('ruby')).toHaveCount(0)
+
+  await includePaste.uncheck()
+  await expect(dialog.getByRole('heading', { name: '取り込む話（0話）' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '作品を作る' })).toBeDisabled()
+  await includePaste.check()
+  await expect(paste).toHaveValue('[[rb:灯台 > とうだい]]を点ける。')
+  await expect(dialog.getByRole('heading', { name: '取り込む話（1話）' })).toBeVisible()
+})
+
 test('複数TXTとエラーを一緒に確認し、ZIPから既存作品に追加できる', async ({ page }) => {
   await openLibrary(page)
   const dialog = page.getByRole('dialog', { name: '原稿を取り込む' })
@@ -75,6 +109,7 @@ test('ログイン不要の変換から原稿を引き継いで、単話の取�
   expect(await readFile((await download.path())!, 'utf8')).toContain('[[unknown:今も残す]]')
   await page.getByRole('button', { name: 'この原稿で書き始める' }).click()
   const create = page.getByRole('dialog', { name: '原稿を取り込む' })
+  await expect(create.getByRole('checkbox', { name: '本文を貼り付けて取り込む' })).toBeChecked()
   await expect(create.getByLabel('貼り付ける原稿')).toHaveValue(/今も残す/)
   await create.getByRole('button', { name: '作品を作る' }).click()
   await expect(page).toHaveURL(/#\/write/)
