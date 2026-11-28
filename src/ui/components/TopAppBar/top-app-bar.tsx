@@ -8,6 +8,7 @@ import {
   History,
   LoaderCircle,
   Menu,
+  Sparkles,
   X,
 } from 'lucide-react'
 import type React from 'react'
@@ -47,6 +48,7 @@ interface TopAppBarProps {
   /** 書き出しダイアログを開く。未指定なら非表示 */
   onNarration?: () => void
   onExport?: () => void
+  onPullMcpUpdate?: () => void
   onImportBody?: () => void
   onUndoBodyImport?: () => void
   exportDisabled?: boolean
@@ -228,6 +230,7 @@ export function TopAppBar({
   saveStatus,
   onNarration,
   onExport,
+  onPullMcpUpdate,
   onImportBody,
   onUndoBodyImport,
   exportDisabled,
@@ -311,6 +314,21 @@ export function TopAppBar({
       <div className="flex shrink-0 items-center gap-3">
         {saveStatus ? <SaveStatus {...saveStatus} /> : null}
         <SyncIndicator />
+        {onPullMcpUpdate && (
+          <button
+            type="button"
+            aria-label="MCPの未取り込みの更新を確認"
+            title="MCPの更新を取り込む"
+            onClick={onPullMcpUpdate}
+            className="relative flex size-8 items-center justify-center rounded-full border border-outline-variant/40 text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
+          >
+            <Sparkles className="size-4" aria-hidden />
+            <span
+              aria-hidden
+              className="absolute top-0 right-0 size-2 rounded-full bg-destructive"
+            />
+          </button>
+        )}
         {onToggleHistory ? (
           <button
             type="button"

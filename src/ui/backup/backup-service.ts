@@ -42,10 +42,10 @@ export interface BackupDeps {
    */
   putLiveRemote(
     plaintext: string,
-    opts?: { force?: boolean },
+    opts?: { force?: boolean; etag?: string },
   ): Promise<'ok' | 'ai_edit_pending' | 'failed'>
   /** ライブスナップショット（AI の書き込み反映先）を平文で取得。無ければ null。 */
-  getLiveRemote(): Promise<string | null>
+  getLiveRemote(): Promise<{ plaintext: string; etag: string | null } | null>
   /** ライブスナップショットの軽量メタ（有無・AI 最終編集時刻）。 */
   getLiveMeta(): Promise<LiveMeta | null>
   listRemote(): Promise<BackupSummary[]>
@@ -130,9 +130,9 @@ export function createBackupService(deps: BackupDeps): BackupService {
         if (!(await deps.createRemote(serializeBackup(await deps.gather(), deps.now()))))
           return false
       }
-      const json = await deps.getLiveRemote()
-      if (!json) return false
-      const backup = deserializeBackup(json) // version/スキーマ検証。壊れていれば throw して置換しない。
+      const live = await deps.getLiveRemote()
+      if (!live) return false
+      const backup = deserializeBackup(live.plaintext) // スキーマを確認してから置換する。
       await deps.replaceAll({
         works: backup.works,
         trash: backup.trash,
@@ -148,9 +148,9 @@ export function createBackupService(deps: BackupDeps): BackupService {
         gameAssets: backup.gameAssets,
         narrations: backup.narrations,
       })
-      // 取り込み済みなので AI 編集の目印を消し、以後の自動 push を通常運転に戻す
-      // （force しないと自分の 409 でブロックされ続ける）。失敗しても取り込み自体は成立。
-      await deps.putLiveRemote(json, { force: true })
+      // 取得した版の目印だけを消す。取り込み中に届いた次の MCP 更新はクラウドに残す。
+      // ETag が取れない旧サーバ応答でも、端末への取り込みは成立する。
+      if (live.etag) await deps.putLiveRemote(live.plaintext, { force: true, etag: live.etag })
       return true
     },
   }

@@ -46,14 +46,18 @@ export async function createBackup(
 export async function putLiveBackup(
   getToken: GetToken,
   plaintext: string,
-  opts: { force?: boolean } = {},
+  opts: { force?: boolean; etag?: string } = {},
 ): Promise<'ok' | 'ai_edit_pending' | 'failed'> {
   const headers = await authHeader(getToken)
   if (!headers) return 'failed'
   try {
     const res = await fetch(`/api/backup${opts.force ? '?force=1' : ''}`, {
       method: 'PUT',
-      headers: { ...headers, 'content-type': 'application/json' },
+      headers: {
+        ...headers,
+        'content-type': 'application/json',
+        ...(opts.etag ? { 'if-match': opts.etag } : {}),
+      },
       body: plaintext,
     })
     if (res.ok) return 'ok'
@@ -100,7 +104,7 @@ export async function getLiveMeta(getToken: GetToken): Promise<LiveMeta | null> 
   const headers = await authHeader(getToken)
   if (!headers) return null
   try {
-    const res = await fetch('/api/backup?live=meta', { headers })
+    const res = await fetch('/api/backup?live=meta', { headers, cache: 'no-store' })
     if (!res.ok) return null
     return (await res.json()) as LiveMeta
   } catch {
@@ -109,13 +113,15 @@ export async function getLiveMeta(getToken: GetToken): Promise<LiveMeta | null> 
 }
 
 /** MCP 用ライブスナップショット（AI の書き込み反映先）を平文で取得。無ければ/失敗は null。 */
-export async function getLiveBackup(getToken: GetToken): Promise<string | null> {
+export async function getLiveBackup(
+  getToken: GetToken,
+): Promise<{ plaintext: string; etag: string | null } | null> {
   const headers = await authHeader(getToken)
   if (!headers) return null
   try {
-    const res = await fetch('/api/backup?live=1', { headers })
+    const res = await fetch('/api/backup?live=1', { headers, cache: 'no-store' })
     if (!res.ok) return null
-    return await res.text()
+    return { plaintext: await res.text(), etag: res.headers.get('etag') }
   } catch {
     return null
   }

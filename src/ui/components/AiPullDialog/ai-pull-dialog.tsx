@@ -17,7 +17,8 @@ interface AiPullDialogProps {
   service: BackupService
   /** 完了通知（トースト）。 */
   onNotify: (message: string) => void
-  /** 取り込み後にライブラリ一覧を再読込する。 */
+  beforePull?: () => Promise<boolean>
+  /** 取り込み後に画面のデータを再読込する。 */
   onRestored: () => Promise<void> | void
 }
 
@@ -36,7 +37,7 @@ function relative(ms: number, now: number): string {
 
 /**
  * AI（MCP コネクタ）がライブスナップショットに書いた変更をローカルへ取り込む。
- * クラウドバックアップと同列のデータ管理メニューから開く独立ダイアログ。
+ * 更新通知・執筆画面のアイコン・データ管理メニューから開く。
  * 取り込みは破壊的（ローカル全体を置換）なので二段確認し、任意で置換前の状態を退避できる。
  */
 export function AiPullDialog({
@@ -44,6 +45,7 @@ export function AiPullDialog({
   onOpenChange,
   service,
   onNotify,
+  beforePull,
   onRestored,
 }: AiPullDialogProps) {
   // undefined=取得中 / null=取得失敗 / LiveMeta=取得済み。
@@ -58,15 +60,36 @@ export function AiPullDialog({
     if (!open) return
     setConfirm(false)
     setInfo(undefined)
-    void service.liveInfo().then(setInfo)
+    let active = true
+    void service
+      .liveInfo()
+      .then((meta) => {
+        if (active) setInfo(meta)
+      })
+      .catch(() => {
+        if (active) setInfo(null)
+      })
+    return () => {
+      active = false
+    }
   }, [open, service])
 
   const pull = async () => {
     setBusy(true)
     try {
+      if ((await beforePull?.()) === false) {
+        onNotify('編集中の内容を保存してから、もう一度取り込んでください。')
+        return
+      }
       const ok = await service.pullLive({ backupCurrent })
       if (ok) {
-        await onRestored()
+        try {
+          await onRestored()
+        } catch {
+          onNotify('取り込みが完了しました。表示を更新するには画面を再読み込みしてください。')
+          onOpenChange(false)
+          return
+        }
         onNotify(
           backupCurrent
             ? 'AIの変更を取り込みました（置換前の状態も退避済み）'
@@ -87,7 +110,12 @@ export function AiPullDialog({
   const canPull = info?.exists === true
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) onOpenChange(next)
+      }}
+    >
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 font-serif text-primary">

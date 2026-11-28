@@ -477,6 +477,7 @@ export function Library({
                     variant="outline"
                     size="sm"
                     aria-haspopup="menu"
+                    aria-description={aiEditPending ? 'MCPの未取り込みの更新があります' : undefined}
                     aria-expanded={dataMenuOpen}
                     aria-controls={dataMenuOpen ? dataMenuId : undefined}
                     onClick={() => setDataMenuOpen((v) => !v)}
@@ -486,7 +487,7 @@ export function Library({
                     データ管理
                     {aiEditPending ? (
                       // 点は装飾（読み上げはメニュー内の「未取り込み」バッジが担う）。
-                      <span aria-hidden className="size-1.5 rounded-full bg-[var(--wheat-500)]" />
+                      <span aria-hidden className="size-1.5 rounded-full bg-destructive" />
                     ) : null}
                   </Button>
                   {dataMenuOpen ? (

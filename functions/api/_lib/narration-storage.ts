@@ -57,6 +57,7 @@ export async function putNarrationSnapshot(
   plaintext: string,
   blob: ArrayBuffer,
   customMetadata: Record<string, string> = {},
+  onlyIf?: R2Conditional | Headers,
 ) {
   customMetadata = { ...customMetadata, narrationRef: 'none' }
   const hashes = snapshotHashes(plaintext)
@@ -77,7 +78,7 @@ export async function putNarrationSnapshot(
       .run()
     customMetadata = { ...customMetadata, narrationRef: token }
   }
-  await env.MEDIA.put(objectKey, blob, { customMetadata })
+  return env.MEDIA.put(objectKey, blob, { customMetadata, onlyIf })
 }
 
 export function replaceCurrentNarrationRefs(

@@ -1,6 +1,11 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest'
-import { rejectsLiveOverwrite } from './backup'
+import { describe, expect, it, vi } from 'vitest'
+import { onRequestPut, rejectsLiveOverwrite } from './backup'
+
+vi.mock('./_lib/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./_lib/auth')>()),
+  verifyMember: async () => ({ userId: 'member', isMember: true }),
+}))
 
 /**
  * ライブスナップショットの上書き保護。AI が書いた未取り込みの編集を、
@@ -22,4 +27,22 @@ describe('rejectsLiveOverwrite', () => {
   it('壊れた目印は通す（保護のために push を永久停止させない）', () => {
     expect(rejectsLiveOverwrite('not-a-number', false)).toBeNull()
   })
+})
+
+it('prevents acknowledging a snapshot that MCP updated after the download', async () => {
+  const put = vi.fn(async (_key, _blob, options: { onlyIf?: Headers }) => {
+    expect(options.onlyIf?.get('if-match')).toBe('"downloaded"')
+    return null
+  })
+  const request = new Request('https://example.test/api/backup?force=1', {
+    method: 'PUT',
+    body: '{}',
+    headers: { 'if-match': '"downloaded"' },
+  })
+  const response = await onRequestPut({
+    request,
+    env: { ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'), MEDIA: { put } },
+  } as unknown as Parameters<typeof onRequestPut>[0])
+  expect(response.status).toBe(412)
+  expect(await response.json()).toEqual({ error: 'live_version_changed' })
 })
