@@ -3,10 +3,12 @@ import {
   CloudUpload,
   CreditCard,
   Download,
+  Ellipsis,
   Headphones,
   History,
   LoaderCircle,
   Menu,
+  Sparkles,
   X,
 } from 'lucide-react'
 import type React from 'react'
@@ -14,8 +16,15 @@ import { lazy, Suspense, useId } from 'react'
 import { cn } from '@/lib/utils'
 import { openBillingPortal } from '@/ui/_api/billing'
 import { useAuth } from '@/ui/auth/auth-context'
+import { BoardNotificationBell } from '@/ui/components/BoardNotifications/board-notifications'
 import { type SaveState, SaveStatus } from '@/ui/components/SaveStatus/save-status'
 import { Button } from '@/ui/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/ui/components/ui/dropdown-menu'
 import { useLocalFlag } from '@/ui/hooks/use-local-flag'
 import { useOpenProfile, usePenName } from '@/ui/hooks/use-pen-name'
 import { useSyncStatus } from '@/ui/hooks/use-sync-status'
@@ -39,6 +48,9 @@ interface TopAppBarProps {
   /** 書き出しダイアログを開く。未指定なら非表示 */
   onNarration?: () => void
   onExport?: () => void
+  onPullMcpUpdate?: () => void
+  onImportBody?: () => void
+  onUndoBodyImport?: () => void
   exportDisabled?: boolean
   /** コトノハ-grove- への投稿ダイアログを開く。未指定なら非表示（投稿先が未設定のビルドなど） */
   onPublish?: () => void
@@ -48,6 +60,7 @@ interface TopAppBarProps {
   /** サイドバー（ドロワー）の開閉トグル。狭幅でのみ表示。未指定なら非表示 */
   onToggleNav?: () => void
   navOpen?: boolean
+  hideNotifications?: boolean
 }
 
 /**
@@ -217,12 +230,16 @@ export function TopAppBar({
   saveStatus,
   onNarration,
   onExport,
+  onPullMcpUpdate,
+  onImportBody,
+  onUndoBodyImport,
   exportDisabled,
   onPublish,
   onToggleHistory,
   historyOpen,
   onToggleNav,
   navOpen,
+  hideNotifications,
 }: TopAppBarProps) {
   return (
     <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-outline-variant/30 border-b bg-surface-container-lowest px-3 max-lg:h-12 sm:px-5">
@@ -297,6 +314,21 @@ export function TopAppBar({
       <div className="flex shrink-0 items-center gap-3">
         {saveStatus ? <SaveStatus {...saveStatus} /> : null}
         <SyncIndicator />
+        {onPullMcpUpdate && (
+          <button
+            type="button"
+            aria-label="MCPの未取り込みの更新を確認"
+            title="MCPの更新を取り込む"
+            onClick={onPullMcpUpdate}
+            className="relative flex size-8 items-center justify-center rounded-full border border-outline-variant/40 text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
+          >
+            <Sparkles className="size-4" aria-hidden />
+            <span
+              aria-hidden
+              className="absolute top-0 right-0 size-2 rounded-full bg-destructive"
+            />
+          </button>
+        )}
         {onToggleHistory ? (
           <button
             type="button"
@@ -313,11 +345,29 @@ export function TopAppBar({
           </button>
         ) : null}
         {onNarration && <NarrationEntry open={onNarration} />}
+        {onImportBody && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="icon-sm" aria-label="話のメニュー">
+                <Ellipsis className="size-4" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={onImportBody}>本文を取り込む</DropdownMenuItem>
+              {onUndoBodyImport && (
+                <DropdownMenuItem onSelect={onUndoBodyImport}>
+                  本文の取り込みを取り消す
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         {onExport ? (
           <Button
             variant="outline"
             size="sm"
             onClick={onExport}
+            aria-label="書き出し"
             disabled={exportDisabled}
             className="gap-2"
           >
@@ -337,6 +387,7 @@ export function TopAppBar({
             <span className="max-sm:hidden">投稿</span>
           </Button>
         ) : null}
+        {!hideNotifications && <BoardNotificationBell />}
         <AccountControl />
       </div>
     </header>

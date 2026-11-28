@@ -89,8 +89,22 @@ function ClerkAuthBridge({ children }: { children: ReactNode }) {
     graceUntil: membership.graceUntil,
     canRestore,
     displayName: user?.fullName ?? user?.primaryEmailAddress?.emailAddress ?? null,
-    openSignIn: () => clerk.openSignIn(),
-    openSignUp: () => clerk.openSignUp(),
+    openSignIn: () => {
+      const url = window.location.href
+      if (window.location.hash.startsWith('#/board/')) {
+        clerk.openSignIn({ fallbackRedirectUrl: url, signUpFallbackRedirectUrl: url })
+      } else {
+        clerk.openSignIn()
+      }
+    },
+    openSignUp: () => {
+      const url = window.location.href
+      if (window.location.hash.startsWith('#/board/')) {
+        clerk.openSignUp({ fallbackRedirectUrl: url, signInFallbackRedirectUrl: url })
+      } else {
+        clerk.openSignUp()
+      }
+    },
     signOut: () => void clerk.signOut(),
     getToken: () => getToken(),
   }

@@ -281,7 +281,11 @@ export function NewThreadDialog({
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="font-serif text-primary">スレッドを立てる</DialogTitle>
-          <DialogDescription>掲示板では、あなたの表示名で公開されます。</DialogDescription>
+          <DialogDescription>
+            {role === 'staff'
+              ? '掲示板では「運営」名義で公開します。'
+              : '掲示板では、あなたの表示名で公開されます。'}
+          </DialogDescription>
         </DialogHeader>
         <form
           onSubmit={(e) => {

@@ -29,16 +29,17 @@ import {
   publishWorkToPlatform,
 } from '@/ui/_api/publish'
 import { triggerDownload } from '@/ui/_utils/download'
+import { takeNotationHandoff } from '@/ui/_utils/notation-handoff'
 import { useAuth } from '@/ui/auth/auth-context'
 import type { LocalBackupService } from '@/ui/backup/backup-service'
 import { AppShell } from '@/ui/components/AppShell/app-shell'
 import { BackupDialog } from '@/ui/components/BackupDialog/backup-dialog'
 import { BackupNudgeDialog } from '@/ui/components/BackupNudgeDialog/backup-nudge-dialog'
 import { ConfirmDialog } from '@/ui/components/ConfirmDialog/confirm-dialog'
-import { ExportDialog } from '@/ui/components/ExportDialog/export-dialog'
 import { ImportDialog } from '@/ui/components/ImportDialog/import-dialog'
 import { SaveStateIndicator } from '@/ui/components/SaveStateIndicator/save-state-indicator'
 import { SideNav } from '@/ui/components/SideNav/side-nav'
+import { ManuscriptImportDialog } from '@/ui/components/TextImportDialog/manuscript-import-dialog'
 import { TextImportDialog } from '@/ui/components/TextImportDialog/text-import-dialog'
 import { TitlePromptDialog } from '@/ui/components/TitlePromptDialog/title-prompt-dialog'
 import { useToast } from '@/ui/components/Toast/toast'
@@ -62,6 +63,7 @@ interface LibraryProps {
   store: EditorStore
   /** エディタ（/write）へ遷移 */
   onEnterEditor: () => void
+  onEnterExport?: (workId?: string) => void
   /** 公開ページ（/publish）へ遷移。投稿はダイアログでなく一枚のページで扱う。 */
   onEnterPublish: () => void
   /** クラウドバックアップ管理を開く（会員のみ・未指定なら非表示）。 */
@@ -146,6 +148,7 @@ function DataMenuItem({
 export function Library({
   store,
   onEnterEditor,
+  onEnterExport,
   onEnterPublish,
   onOpenCloudBackup,
   onOpenAiPull,
@@ -179,13 +182,30 @@ export function Library({
     setNewFormat('novel')
     setNewOpen(true)
   }
-  const [exportOpen, setExportOpen] = useState(false)
   /** 公開切り替えの通信中の作品 id（多重送信を防ぐ）。 */
   const [publishBusyId, setPublishBusyId] = useState<string | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [textImportOpen, setTextImportOpen] = useState(false)
+  const [manuscriptOpen, setManuscriptOpen] = useState(false)
+  const [handoff, setHandoff] = useState<Awaited<ReturnType<typeof takeNotationHandoff>>>()
+  useEffect(() => {
+    let cancelled = false
+    void takeNotationHandoff()
+      .then((value) => {
+        if (!cancelled && value) {
+          setHandoff(value)
+          setManuscriptOpen(true)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) show('原稿を引き継げませんでした')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [show])
   // 取り込みを開いたときに選ばれている形式（新しいプロジェクトから来たら、そこで選んだ形式）
-  const [textImportFormat, setTextImportFormat] = useState<WorkFormat>('novel')
+  const [manuscriptFormat, setManuscriptFormat] = useState<WorkFormat>('novel')
   const [backupOpen, setBackupOpen] = useState(false)
   const [trashOpen, setTrashOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<WorkSummary | null>(null)
@@ -261,10 +281,6 @@ export function Library({
     await store.openWork(id)
     onEnterEditor()
   }
-  const handleExport = async (id: string) => {
-    await store.openWork(id)
-    setExportOpen(true)
-  }
   const handlePublish = async (id: string) => {
     await store.openWork(id)
     onEnterPublish()
@@ -337,7 +353,7 @@ export function Library({
     summary: w,
     now,
     onWrite: () => void handleWrite(w.id),
-    onExport: () => void handleExport(w.id),
+    onExport: onEnterExport ? () => onEnterExport(w.id) : undefined,
     onEditMeta: () => setMetaTarget(w),
     onDelete: () => setDeleteTarget(w),
     // 投稿先が未設定（VITE_PLATFORM_ORIGIN なし）のビルドでは投稿の導線ごと出さない。
@@ -355,6 +371,8 @@ export function Library({
       sidebar={
         <SideNav
           active="collection"
+          onNavigateExport={onEnterExport ? () => onEnterExport() : undefined}
+          showNotationConverter
           onNavigateCollection={() => {}}
           onNavigateActivity={onOpenActivity}
           onNavigateIdeas={onOpenIdeas}
@@ -370,40 +388,32 @@ export function Library({
     >
       <div className="min-h-0 flex-1 overflow-y-auto px-8 py-9 md:px-10">
         <div className="mx-auto max-w-[1120px] pb-16">
-          <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <h1 className="font-semibold font-serif text-[26px] text-on-surface">
-                マイライブラリ
-              </h1>
-              <p className="mt-1 text-[13px] text-on-surface-variant">執筆中の原稿と下書き</p>
+          <header className="mb-8 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+              <div>
+                <h1 className="font-semibold font-serif text-[26px] text-on-surface">
+                  マイライブラリ
+                </h1>
+                <p className="mt-1 text-[13px] text-on-surface-variant">執筆中の原稿と下書き</p>
+              </div>
+              <div className="ml-auto">
+                {/* 保存状態インジケータ（全データがスコープ）。ツールバーの上・右寄せで小さく常設。 */}
+                <SaveStateIndicator
+                  lastUpdatedAt={
+                    state.workList.reduce(
+                      (m, w) => (w.updatedAt && w.updatedAt > m ? w.updatedAt : m),
+                      0,
+                    ) || null
+                  }
+                  onOpenFileBackup={() => setBackupOpen(true)}
+                  onOpenCloudBackup={onOpenCloudBackup}
+                />
+              </div>
             </div>
-            <div className="flex flex-col items-end gap-3">
-              {/* 保存状態インジケータ（全データがスコープ）。ツールバーの上・右寄せで小さく常設。 */}
-              <SaveStateIndicator
-                lastUpdatedAt={
-                  state.workList.reduce(
-                    (m, w) => (w.updatedAt && w.updatedAt > m ? w.updatedAt : m),
-                    0,
-                  ) || null
-                }
-                onOpenFileBackup={() => setBackupOpen(true)}
-                onOpenCloudBackup={onOpenCloudBackup}
-              />
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {/* 作品名で検索（タイトル部分一致） */}
-                <div className="relative">
-                  <Search className="-translate-y-1/2 absolute top-1/2 left-2.5 size-3.5 text-on-surface-variant/60" />
-                  <input
-                    type="search"
-                    aria-label="作品名で検索"
-                    placeholder="作品名で検索"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    className="h-[34px] w-[200px] rounded-md border border-outline-variant/40 bg-surface-container-lowest pr-3 pl-8 font-sans text-base text-on-surface outline-none transition-colors placeholder:text-on-surface-variant/50 focus:border-primary md:text-[13px]"
-                  />
-                </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+              <div className="flex min-w-0 flex-[1_1_18rem] flex-wrap items-center gap-2">
                 {state.workList.length > 0 && (
-                  <div className="flex items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
                       aria-label="カード表示"
@@ -436,12 +446,38 @@ export function Library({
                     </button>
                   </div>
                 )}
+                {/* 作品名で検索（タイトル部分一致） */}
+                <div className="relative min-w-32 max-w-[200px] flex-1">
+                  <Search className="-translate-y-1/2 absolute top-1/2 left-2.5 size-3.5 text-on-surface-variant/60" />
+                  <input
+                    type="search"
+                    aria-label="作品名で検索"
+                    placeholder="作品名で検索"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    className="h-[34px] w-full rounded-md border border-outline-variant/40 bg-surface-container-lowest pr-3 pl-8 font-sans text-base text-on-surface outline-none transition-colors placeholder:text-on-surface-variant/50 focus:border-primary md:text-[13px]"
+                  />
+                </div>
+              </div>
+              <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setManuscriptFormat('novel')
+                    setManuscriptOpen(true)
+                  }}
+                >
+                  <FileText className="size-4" aria-hidden />
+                  原稿を取り込む
+                </Button>
                 {/* データ管理（バックアップ・取り込み・クラウド・AI 接続をまとめる） */}
                 <div className="relative">
                   <Button
                     variant="outline"
                     size="sm"
                     aria-haspopup="menu"
+                    aria-description={aiEditPending ? 'MCPの未取り込みの更新があります' : undefined}
                     aria-expanded={dataMenuOpen}
                     aria-controls={dataMenuOpen ? dataMenuId : undefined}
                     onClick={() => setDataMenuOpen((v) => !v)}
@@ -451,7 +487,7 @@ export function Library({
                     データ管理
                     {aiEditPending ? (
                       // 点は装飾（読み上げはメニュー内の「未取り込み」バッジが担う）。
-                      <span aria-hidden className="size-1.5 rounded-full bg-[var(--wheat-500)]" />
+                      <span aria-hidden className="size-1.5 rounded-full bg-destructive" />
                     ) : null}
                   </Button>
                   {dataMenuOpen ? (
@@ -490,7 +526,7 @@ export function Library({
                           label="テキストから作品を作る"
                           onClick={() => {
                             setDataMenuOpen(false)
-                            setTextImportFormat('novel')
+
                             setTextImportOpen(true)
                           }}
                         />
@@ -617,7 +653,7 @@ export function Library({
             ))}
           </div>
         </fieldset>
-        {/* 書きためた原稿から作る入口（データ管理の「テキストから作品を作る」と同じダイアログ） */}
+        {/* 書きためた原稿はホームと同じ取込画面へ渡す */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-outline-variant/30 border-t pt-4">
           <p className="text-on-surface-variant text-xs">
             書きためた原稿があるときは、.txt や貼り付けた本文から作れます。
@@ -628,8 +664,8 @@ export function Library({
             size="sm"
             onClick={() => {
               setNewOpen(false)
-              setTextImportFormat(newFormat)
-              setTextImportOpen(true)
+              setManuscriptFormat(newFormat)
+              setManuscriptOpen(true)
             }}
           >
             <FileText className="size-4" />
@@ -637,13 +673,6 @@ export function Library({
           </Button>
         </div>
       </TitlePromptDialog>
-      <ExportDialog
-        open={exportOpen}
-        onOpenChange={setExportOpen}
-        work={state.work}
-        stagingRepo={stagingRepo}
-        gameAssetRepo={gameAssetRepo}
-      />
       <BackupDialog
         open={backupOpen}
         onOpenChange={setBackupOpen}
@@ -679,11 +708,26 @@ export function Library({
         onRestoreAll={(json) => localBackup.restorePlaintext(json)}
         onRestoreFile={localBackup.restoreFile}
       />
+      <ManuscriptImportDialog
+        open={manuscriptOpen}
+        onOpenChange={(open) => {
+          setManuscriptOpen(open)
+          if (!open) setHandoff(undefined)
+        }}
+        store={store}
+        works={state.workList}
+        defaultAuthor={state.profile.penName ?? ''}
+        defaultFormat={manuscriptFormat}
+        initial={handoff}
+        onSaved={(id) => {
+          void handleWrite(id)
+        }}
+      />
       <TextImportDialog
         open={textImportOpen}
         onOpenChange={setTextImportOpen}
         defaultAuthor={state.profile.penName ?? ''}
-        defaultFormat={textImportFormat}
+        defaultFormat="novel"
         onCreate={(work) => store.importWorks([work])}
         onWrite={(id) => handleWrite(id)}
       />

@@ -1,5 +1,14 @@
 import { ArrowLeft, CornerDownRight, Lock, Pin, ThumbsUp } from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
+import {
+  Fragment,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { isStaffOnlyKind } from '@/core/board/permission'
 import type {
   BoardMeResponse,
@@ -26,8 +35,11 @@ import {
   toggleLike,
   vote,
 } from '@/ui/_api/board'
+import { focusWhenReady } from '@/ui/_utils/focus-when-ready'
 import { formatCount } from '@/ui/_utils/format'
 import { useAuth } from '@/ui/auth/auth-context'
+import { BoardModePicker, useBoardMode } from '@/ui/board/board-mode'
+import { useBoardNotifications } from '@/ui/board/board-notifications-provider'
 import { formatBoardTime, KIND_UI, STATUS_UI } from '@/ui/board/board-ui'
 import { AppShell } from '@/ui/components/AppShell/app-shell'
 import { BoardBody } from '@/ui/components/BoardPage/board-body'
@@ -43,6 +55,8 @@ import { Badge } from '@/ui/components/ui/badge'
 import { Button } from '@/ui/components/ui/button'
 import { Label } from '@/ui/components/ui/label'
 import { Textarea } from '@/ui/components/ui/textarea'
+import { usePenName } from '@/ui/hooks/use-pen-name'
+import { EventHeader, EventParticipants } from './event-view'
 
 /**
  * スレッド 1 本の画面（設計 09-board §2・`GET /api/board/thread?id=`）。
@@ -56,8 +70,7 @@ import { Textarea } from '@/ui/components/ui/textarea'
  * 1. **未ログインでも読める**（§2）。トークンが無ければ `Authorization` を付けずに読み、
  *    書き込みの代わりにサインインの導線を出す。grove の読者が覗いて、書きたくなったら
  *    無料登録できる形にする。
- * 2. **書けるかどうかはサーバの `canPost` に従う。** 画面で組み直さない（判定が 2 か所に
- *    散ると必ず片方だけ緩む）。画面が足すのは「なぜ書けないか」の説明だけで、
+ * 2. **サーバの `canPost` に従う。** お知らせと書き込み終了後の追記は運営モードでだけ出す。
  *    理由の並び順は `canPost`（未ログイン → 投稿禁止 → 削除済み → ロック）に揃える。
  * 3. **スレの削除は、消える範囲を先に伝える。** 返信が 1 件でもあれば本文だけが消え、
  *    返信は残る（D-BOARD-DELETE）。押したあとに知らせても取り返しがつかないので、
@@ -110,6 +123,10 @@ function likeBlockedReason(thread: BoardThread, banned: boolean): string {
 
 export interface ThreadViewProps {
   threadId: string
+  postTarget?: number
+  intent?: 'join' | 'reply'
+  onNavigatePost?: (seq: number) => void
+  onJoinIntent?: () => void
   /** 掲示板の一覧へ戻る */
   onBack: () => void
   /** マイライブラリへ（ブランド・サイドバー） */
@@ -135,6 +152,10 @@ export interface ThreadViewProps {
 
 export function ThreadView({
   threadId,
+  postTarget,
+  intent,
+  onNavigatePost,
+  onJoinIntent,
   onBack,
   onNavigateCollection,
   onNavigateActivity,
@@ -148,21 +169,51 @@ export function ThreadView({
 }: ThreadViewProps) {
   const auth = useAuth()
   const toast = useToast()
+  const penName = usePenName()
+  const markRead = useBoardNotifications()?.read
+  const lastRead = useRef('')
   // 投稿へ飛ぶためのアンカー。`useId` を混ぜて、同じ文書に 2 つ描かれても id が衝突しない形にする。
   const anchorPrefix = useId()
   const replyFieldId = useId()
   const replyRef = useRef<HTMLTextAreaElement>(null)
+  const replySection = useRef<HTMLElement>(null)
 
   // Clerk の `getToken` は毎レンダー別の関数になりうる。そのまま依存に置くと読み込みが
   // 無限に走るので、参照を ref で束ねて呼び口だけ固定する（`clerk-gate.tsx` と同じ手当て）。
-  const getTokenRef = useRef(auth.getToken)
-  getTokenRef.current = auth.getToken
-  const getToken = useCallback(async () => await getTokenRef.current(), [])
+  const accountId = auth.isSignedIn ? auth.userId : null
+  const authRef = useRef(auth)
+  authRef.current = auth
+  const getToken = useCallback(
+    () =>
+      accountId && authRef.current.isSignedIn && authRef.current.userId === accountId
+        ? authRef.current.getToken()
+        : Promise.resolve(null),
+    [accountId],
+  )
+
+  const page = useMemo(() => ({ threadId, postTarget }), [threadId, postTarget])
+  const request = useMemo(() => ({ page, getToken }), [page, getToken])
+  const currentRequest = useRef(request)
+  currentRequest.current = request
+  const focusedPage = useRef<typeof page | null>(null)
+  const [respondedRequest, setRespondedRequest] = useState<typeof request | null>(null)
+  const loading = respondedRequest !== request
+
+  const replyDestination = useMemo(
+    () => (intent === 'reply' ? { threadId } : null),
+    [intent, threadId],
+  )
+  const replyProgress = useRef({
+    destination: replyDestination,
+    guestScrolled: false,
+    promptedAccount: null as string | null,
+    focusedAccount: null as string | null,
+  })
 
   const [detail, setDetail] = useState<BoardThreadDetail | null>(null)
-  const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const [me, setMe] = useState<BoardMeResponse | null>(null)
+  const [viewer, setViewer] = useState<{ accountId: string; me: BoardMeResponse } | null>(null)
+  const me = viewer?.accountId === accountId ? viewer?.me : null
 
   const [replyBody, setReplyBody] = useState('')
   const [replyTo, setReplyTo] = useState(0)
@@ -171,6 +222,7 @@ export function ThreadView({
 
   const [nameOpen, setNameOpen] = useState(false)
   const [reportTarget, setReportTarget] = useState('')
+  const [reportParticipant, setReportParticipant] = useState('')
   const [confirmThread, setConfirmThread] = useState(false)
   const [confirmPost, setConfirmPost] = useState<BoardPost | null>(null)
   const [busy, setBusy] = useState(false)
@@ -179,11 +231,18 @@ export function ThreadView({
   const genRef = useRef(0)
 
   const load = useCallback(async () => {
-    const gen = genRef.current + 1
-    genRef.current = gen
-    const res = await fetchThread(threadId, getToken)
-    if (gen !== genRef.current) return
-    setLoading(false)
+    if (currentRequest.current !== request) return
+    const gen = ++genRef.current
+    const {
+      page: { threadId, postTarget },
+      getToken,
+    } = request
+    const res =
+      postTarget === undefined
+        ? await fetchThread(threadId, getToken)
+        : await fetchThread(threadId, getToken, postTarget)
+    if (gen !== genRef.current || currentRequest.current !== request) return
+    setRespondedRequest(request)
     if (res.ok) {
       setDetail(res.data)
       setLoadError('')
@@ -191,35 +250,40 @@ export function ThreadView({
     }
     setDetail(null)
     setLoadError(res.message)
-  }, [threadId, getToken])
+  }, [request])
 
   useEffect(() => {
-    setLoading(true)
     void load()
+    return () => {
+      genRef.current++
+    }
   }, [load])
 
-  // 自分の立場（運営かどうか・表示名の有無・投稿禁止）。**未ログインでは叩かない**
-  // （`/api/board/me` は読み取りでもログインが要る唯一の窓口）。
-  const loadMe = useCallback(async () => {
-    if (!auth.isSignedIn) {
-      setMe(null)
-      return
-    }
-    const res = await fetchMe(getToken)
-    if (res.ok) setMe(res.data)
-  }, [auth.isSignedIn, getToken])
+  // 自分の立場（運営、表示名、投稿禁止）はログイン中だけ取得する。
+  const loadMe = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!accountId) return
+      const res = await fetchMe(getToken)
+      if (res.ok && !signal?.aborted && authRef.current.userId === accountId) {
+        setViewer({ accountId, me: res.data })
+      }
+    },
+    [accountId, getToken],
+  )
 
   useEffect(() => {
-    void loadMe()
+    const controller = new AbortController()
+    void loadMe(controller.signal)
+    return () => controller.abort()
   }, [loadMe])
 
   const thread = detail?.thread ?? null
   const posts = detail?.posts ?? []
-  const staff = me?.profile?.role === 'staff'
-  // 運営以外にはお知らせの返信欄そのものを出さない（断り書きも出さない）。
-  const replySectionHidden = thread !== null && isStaffOnlyKind(thread.kind) && !staff
-
-  const canPost = detail?.canPost ?? false
+  const staff = me?.profile?.role === 'staff' && !me.profile.deletedAt
+  const authorMode = useBoardMode()
+  const moderating = staff && authorMode === 'staff'
+  const replySectionHidden = thread !== null && isStaffOnlyKind(thread.kind) && !moderating
+  const canPost = Boolean(detail?.canPost) && !replySectionHidden && (!thread?.locked || moderating)
   // 返信が「行として」在るか。**削除済み・非表示も数える**（D-BOARD-DELETE）。
   // 生きている返信の数（`replyCount`）で判定すると、運営が返信を伏せた瞬間に
   // 「丸ごと削除」へ倒れ、他人の投稿にまで削除の印が付く。
@@ -229,15 +293,84 @@ export function ThreadView({
 
   const anchorOf = (seq: number) => `${anchorPrefix}-post-${seq}`
 
-  /** `>>N` を押したときの移動。無い番号（削除で行が飛んだ等）なら何もしない。 */
+  const focusPost = useCallback(
+    (seq: number): boolean => {
+      const el = document.getElementById(`${anchorPrefix}-post-${seq}`)
+      if (!el) return false
+      el.focus({ preventScroll: true })
+      if (document.activeElement !== el) return false
+      el.scrollIntoView?.({ block: 'center' })
+      return true
+    },
+    [anchorPrefix],
+  )
+
+  /** `>>N` で現在のページにない返信を開く。 */
   const jumpTo = (seq: number) => {
-    const el = document.getElementById(anchorOf(seq))
-    if (!el) return
-    // happy-dom には scrollIntoView が無いことがある。読み上げとキーボードのために
-    // フォーカスだけは必ず移す（飛んだ先を見失わせない）。
-    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' })
-    el.focus()
+    if (!focusPost(seq) && postTarget !== seq) onNavigatePost?.(seq)
   }
+
+  useEffect(() => {
+    if (loading || focusedPage.current === page || !page.postTarget) return
+    if (!detail?.posts.some((post) => post.seq === page.postTarget)) return
+    if (focusPost(page.postTarget)) focusedPage.current = page
+  }, [detail?.posts, focusPost, loading, page])
+
+  useEffect(() => {
+    const token = detail?.readToken
+    if (!markRead || !token || loading) return
+    let active = true
+    let sending = false
+    const readVisible = async () => {
+      if (!active || sending || document.hidden || lastRead.current === token) return
+      sending = true
+      const result = await markRead(token)
+      sending = false
+      if (active && result.ok) lastRead.current = token
+    }
+    void readVisible()
+    document.addEventListener('visibilitychange', readVisible)
+    window.addEventListener('online', readVisible)
+    return () => {
+      active = false
+      document.removeEventListener('visibilitychange', readVisible)
+      window.removeEventListener('online', readVisible)
+    }
+  }, [detail?.readToken, loading, markRead])
+
+  const eventReady = !loading && Boolean(detail?.event)
+  const profile = me?.profile
+  useEffect(() => {
+    if (replyProgress.current.destination !== replyDestination) {
+      replyProgress.current = {
+        destination: replyDestination,
+        guestScrolled: false,
+        promptedAccount: null,
+        focusedAccount: null,
+      }
+    }
+    const progress = replyProgress.current
+    if (!replyDestination || !eventReady || nameOpen) return
+    if (!accountId) {
+      const section = replySection.current
+      if (!progress.guestScrolled && section?.scrollIntoView) {
+        section.scrollIntoView({ block: 'center' })
+        progress.guestScrolled = true
+      }
+      return
+    }
+    if (profile === null && canPost && progress.promptedAccount !== accountId) {
+      progress.promptedAccount = accountId
+      setNameOpen(true)
+      return
+    }
+    if (!profile || !canPost || progress.focusedAccount === accountId) return
+    return focusWhenReady(() => replyRef.current, {
+      onFocused: () => {
+        progress.focusedAccount = accountId
+      },
+    })
+  }, [accountId, canPost, eventReady, nameOpen, profile, replyDestination])
 
   /** 返信先を決めて入力欄へ。番号を打ち直させない。 */
   const replyToSeq = (seq: number) => {
@@ -272,10 +405,10 @@ export function ThreadView({
 
   const submitReply = async () => {
     const body = replyBody.trim()
-    if (sending || body === '') return
+    if (!canPost || sending || body === '') return
     setSending(true)
     setFormError('')
-    const res = await createPost(threadId, { body, replyTo }, getToken)
+    const res = await createPost(threadId, { body, replyTo, authorMode }, getToken)
     setSending(false)
     if (!res.ok) {
       handleFailure(res.code, res.message, 'form')
@@ -286,7 +419,8 @@ export function ThreadView({
     // 書いた返信は一覧のいちばん下＝入力欄のすぐ上に出るので、送ったあとに動かさない。
     setReplyBody('')
     setReplyTo(0)
-    await load()
+    if (postTarget !== undefined && onNavigatePost) onNavigatePost(res.data.seq)
+    else await load()
   }
 
   const removeThread = async () => {
@@ -296,6 +430,11 @@ export function ThreadView({
     setBusy(false)
     if (!res.ok) {
       handleFailure(res.code, res.message, 'toast')
+      return
+    }
+    if (res.data.mode === 'cancelled') {
+      toast.show('イベントを中止しました')
+      await load()
       return
     }
     if (res.data.mode === 'whole') {
@@ -362,8 +501,8 @@ export function ThreadView({
 
   const submitName = async (name: string) => {
     const res = await setDisplayName(name, getToken)
-    if (res.ok) {
-      setMe(res.data.me)
+    if (res.ok && accountId && authRef.current.userId === accountId) {
+      setViewer({ accountId, me: res.data.me })
       // 表示名が決まると `canPost` が変わる。読み直して返信フォームを出す。
       await load()
     }
@@ -371,6 +510,7 @@ export function ThreadView({
   }
 
   const applyPatch = async (patch: ThreadPatchInput) => {
+    if (!moderating) return
     const res = await patchThread(threadId, patch, getToken)
     if (!res.ok) {
       toast.show(res.message)
@@ -381,6 +521,7 @@ export function ThreadView({
   }
 
   const applyModerate = async (input: ModerateInput) => {
+    if (!moderating) return
     const res = await moderate(input, getToken)
     if (!res.ok) {
       toast.show(res.message)
@@ -407,14 +548,17 @@ export function ThreadView({
     >
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-9">
         <div className="mx-auto w-full max-w-3xl pb-20">
-          <button
-            type="button"
-            onClick={onBack}
-            className="mb-4 flex items-center gap-1.5 rounded-md px-1 py-1 text-on-surface-variant text-sm transition-colors hover:text-on-surface"
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            掲示板
-          </button>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onBack}
+              className="flex items-center gap-1.5 rounded-md px-1 py-1 text-on-surface-variant text-sm transition-colors hover:text-on-surface"
+            >
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              掲示板
+            </button>
+            {staff && <BoardModePicker />}
+          </div>
 
           {loading && (
             <p className="py-16 text-center text-on-surface-variant text-sm">読み込み中…</p>
@@ -475,6 +619,25 @@ export function ThreadView({
                     票が入ったのか誰にも分からない。ボタンは投稿カードの中にある。 */}
               </header>
 
+              {detail.event && (
+                <EventHeader
+                  threadId={threadId}
+                  title={thread.title}
+                  body={posts[0]?.body ?? ''}
+                  host={thread.author}
+                  event={{
+                    ...detail.event,
+                    canCancel: detail.event.canCancel && (thread.mine || moderating),
+                  }}
+                  getToken={getToken}
+                  refresh={load}
+                  onRequireName={() => setNameOpen(true)}
+                  joinIntent={intent === 'join'}
+                  onJoinIntent={onJoinIntent}
+                  banned={me?.banned ?? false}
+                />
+              )}
+
               {detail.poll && (
                 <div className="mt-4">
                   <PollCard
@@ -487,7 +650,7 @@ export function ThreadView({
               )}
 
               <StaffControls
-                staff={staff}
+                staff={moderating}
                 thread={thread}
                 onPatch={applyPatch}
                 onModerate={applyModerate}
@@ -496,36 +659,76 @@ export function ThreadView({
 
               <ol className="mt-4 flex flex-col gap-2.5">
                 {posts.map((post) => (
-                  <li key={post.id}>
-                    <PostCard
-                      post={post}
-                      anchorId={anchorOf(post.seq)}
-                      now={now}
-                      staff={staff}
-                      canPost={canPost}
-                      signedIn={auth.isSignedIn}
-                      busy={busy}
-                      likeBlocked={likeBlocked}
-                      onLike={() => void like(post)}
-                      onJump={jumpTo}
-                      onReply={replyToSeq}
-                      onDelete={() => {
-                        // スレ本文（seq=1）は投稿の削除では消せない（`use_thread_delete`）。
-                        // 消える範囲が違うので、確認ダイアログも別にする。
-                        if (post.seq === 1) setConfirmThread(true)
-                        else setConfirmPost(post)
-                      }}
-                      onReport={() => setReportTarget(post.id)}
-                      onModerate={applyModerate}
-                    />
-                  </li>
+                  <Fragment key={post.id}>
+                    <li>
+                      <PostCard
+                        post={post}
+                        anchorId={anchorOf(post.seq)}
+                        now={now}
+                        staff={moderating}
+                        canPost={canPost}
+                        signedIn={auth.isSignedIn}
+                        busy={busy}
+                        likeBlocked={likeBlocked}
+                        onLike={() => void like(post)}
+                        onJump={jumpTo}
+                        onReply={replyToSeq}
+                        allowDelete={post.seq !== 1 || !detail.event}
+                        onDelete={() => {
+                          // スレ本文（seq=1）は投稿の削除では消せない（`use_thread_delete`）。
+                          // 消える範囲が違うので、確認ダイアログも別にする。
+                          if (post.seq === 1) setConfirmThread(true)
+                          else setConfirmPost(post)
+                        }}
+                        onReport={() => setReportTarget(post.id)}
+                        onModerate={applyModerate}
+                      />
+                    </li>
+                    {post.seq === 1 && detail.event && (
+                      <li>
+                        <EventParticipants
+                          threadId={threadId}
+                          version={detail.event.serverNow}
+                          count={detail.event.participantCount}
+                          staff={moderating}
+                          getToken={getToken}
+                          onReport={auth.isSignedIn ? setReportParticipant : undefined}
+                        />
+                      </li>
+                    )}
+                    {post.seq === 1 && detail.olderPost && onNavigatePost && (
+                      <li>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            if (detail.olderPost) onNavigatePost(detail.olderPost)
+                          }}
+                        >
+                          前の返信
+                        </Button>
+                      </li>
+                    )}
+                  </Fragment>
                 ))}
               </ol>
+              {detail.newerPost && onNavigatePost && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="mt-2"
+                  onClick={() => {
+                    if (detail.newerPost) onNavigatePost(detail.newerPost)
+                  }}
+                >
+                  次の返信
+                </Button>
+              )}
 
               {/* お知らせは運営からの連絡で、返信の器を持たない（D-BOARD-NOTICE）。
                   読む人には「書き込めません」の断りすら出さない——押せないボタンや
                   断り書きが並ぶより、最初から無いほうが読みやすい。運営には出す（追記できる）。 */}
-              <section className={cn('mt-6', replySectionHidden && 'hidden')}>
+              <section ref={replySection} className={cn('mt-6', replySectionHidden && 'hidden')}>
                 {canPost ? (
                   <form
                     onSubmit={(e) => {
@@ -553,6 +756,14 @@ export function ThreadView({
                     {auth.isSignedIn && me?.profile == null && (
                       <p className="text-on-surface-variant text-xs">
                         はじめての書き込みでは、先に表示名を決めます。
+                      </p>
+                    )}
+
+                    {(staff || authorMode === 'staff') && (
+                      <p className="text-on-surface-variant text-xs">
+                        {authorMode === 'staff'
+                          ? '「運営」名義で公開します。'
+                          : 'ペンネームで公開します。'}
                       </p>
                     )}
 
@@ -613,14 +824,23 @@ export function ThreadView({
         </div>
       </div>
 
-      <NameDialog open={nameOpen} onOpenChange={setNameOpen} onSubmit={submitName} />
+      <NameDialog
+        open={nameOpen}
+        onOpenChange={setNameOpen}
+        initialName={penName}
+        onSubmit={submitName}
+      />
 
       <ReportDialog
-        open={reportTarget !== ''}
+        open={reportTarget !== '' || reportParticipant !== ''}
         onOpenChange={(open) => {
-          if (!open) setReportTarget('')
+          if (!open) {
+            setReportTarget('')
+            setReportParticipant('')
+          }
         }}
         postId={reportTarget}
+        participantId={reportParticipant || undefined}
         onSubmit={sendReport}
       />
 
@@ -675,6 +895,7 @@ interface PostCardProps {
   onLike: () => void
   onJump: (seq: number) => void
   onReply: (seq: number) => void
+  allowDelete: boolean
   onDelete: () => void
   onReport: () => void
   onModerate: (input: ModerateInput) => Promise<void>
@@ -698,6 +919,7 @@ function PostCard({
   onLike,
   onJump,
   onReply,
+  allowDelete,
   onDelete,
   onReport,
   onModerate,
@@ -725,15 +947,18 @@ function PostCard({
         <span className="tabular-nums">{post.seq}</span>
         {/* 退会した人の投稿は残り、表示名だけが伏せられる（D-BOARD-ACCOUNTDEL）。
             伏せ名だと分かるように、生きている表示名とは色を変える。 */}
-        <span
-          className={cn(
-            'truncate',
-            post.author.retired ? 'text-on-surface-variant/70' : 'font-medium text-on-surface',
-          )}
-        >
-          {post.author.displayName}
-        </span>
-        {post.author.staff && <Badge className="bg-primary text-primary-foreground">運営</Badge>}
+        {post.author.staff ? (
+          <Badge className="bg-primary text-primary-foreground">運営</Badge>
+        ) : (
+          <span
+            className={cn(
+              'truncate',
+              post.author.retired ? 'text-on-surface-variant/70' : 'font-medium text-on-surface',
+            )}
+          >
+            {post.author.displayName}
+          </span>
+        )}
         {time !== '' && <span>{time}</span>}
         {post.replyTo > 0 && (
           <button
@@ -799,28 +1024,28 @@ function PostCard({
               返信
             </button>
           )}
-          {post.mine ? (
-            <button
-              type="button"
-              onClick={onDelete}
-              disabled={busy}
-              className="rounded text-error text-xs disabled:opacity-50"
-            >
-              削除
-            </button>
-          ) : (
-            // 通報はログイン必須（`POST /api/board/reports`）。押してから 401 を出すより、
-            // 出さないほうが正直。
-            signedIn && (
-              <button
-                type="button"
-                onClick={onReport}
-                className="rounded text-on-surface-variant text-xs hover:text-on-surface"
-              >
-                通報
-              </button>
-            )
-          )}
+          {post.mine
+            ? allowDelete && (
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  disabled={busy}
+                  className="rounded text-error text-xs disabled:opacity-50"
+                >
+                  削除
+                </button>
+              )
+            : // 通報はログイン必須（`POST /api/board/reports`）。押してから 401 を出すより、
+              // 出さないほうが正直。
+              signedIn && (
+                <button
+                  type="button"
+                  onClick={onReport}
+                  className="rounded text-on-surface-variant text-xs hover:text-on-surface"
+                >
+                  通報
+                </button>
+              )}
         </div>
       )}
 
@@ -859,7 +1084,7 @@ interface PostBlockedNoticeProps {
  * **理由の並びは `canPost`（`src/core/board/permission.ts`）に揃える**
  * ＝未ログイン → 投稿禁止 → ロック。揃えておくと、案内に従って直したのに書けない、
  * という食い違いが起きない。ロック中でも staff は書けるので、そのときはサーバの
- * `canPost` が true で返り、ここは描かれない。
+ * `canPost` が true で返っても、追記欄に切り替わるのは運営モードのときだけ。
  *
  * **表示名の未設定はここに出さない。** サーバの `canPost` はプロフィールの有無を見ない
  *（未登録でも true）ので、ここで「表示名を決めてください」と言うと、実際の理由

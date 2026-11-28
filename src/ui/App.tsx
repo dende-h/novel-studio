@@ -31,7 +31,6 @@ import { ConfirmDialog } from '@/ui/components/ConfirmDialog/confirm-dialog'
 import { EditorPane, type EditorPaneHandle } from '@/ui/components/EditorPane/editor-pane'
 import { NotationButtons } from '@/ui/components/EditorPane/notation-buttons'
 import { ErrorBoundary } from '@/ui/components/ErrorBoundary/error-boundary'
-import { ExportDialog } from '@/ui/components/ExportDialog/export-dialog'
 import { FieldHelp } from '@/ui/components/FieldHelp/field-help'
 import { FixListButton } from '@/ui/components/FixListButton/fix-list-button'
 import {
@@ -47,6 +46,10 @@ import { PreviewPane, type PreviewPosition } from '@/ui/components/PreviewPane/p
 import { SHEET_PRESETS } from '@/ui/components/ScriptSheet/script-sheet'
 import { ScriptSheetView } from '@/ui/components/ScriptSheet/script-sheet-view'
 import { SideNav } from '@/ui/components/SideNav/side-nav'
+import {
+  type CurrentDraft,
+  EpisodeImportDialog,
+} from '@/ui/components/TextImportDialog/episode-import-dialog'
 import { TitlePromptDialog } from '@/ui/components/TitlePromptDialog/title-prompt-dialog'
 import { useToast } from '@/ui/components/Toast/toast'
 import { Button } from '@/ui/components/ui/button'
@@ -68,6 +71,9 @@ interface AppProps {
   store: EditorStore
   /** 入口（ライブラリ）へ戻る */
   onExit?: () => void
+  onNavigateExport?: (workId: string, episodeId?: string) => void
+  onPullMcpUpdate?: () => void
+  initialScreen?: 'episodes' | 'staging'
   /** 公開ページへ。投稿はダイアログで完結させず、全体を見渡せる一枚に集約する。 */
   onNavigatePublish?: () => void
   /** 執筆の記録（草・ストリーク）へ */
@@ -153,6 +159,9 @@ export function App({
   store,
   onExit,
   onNavigatePublish,
+  onNavigateExport,
+  onPullMcpUpdate,
+  initialScreen = 'episodes',
   onNavigateActivity,
   onNavigateBoard,
   onNavigateSettings,
@@ -173,12 +182,15 @@ export function App({
   // プロフィールの編集はアプリに 1 つ（Root が持つ）。ここは開く口を叩くだけ。
   const openProfile = useOpenProfile()
   const [newEpisodeOpen, setNewEpisodeOpen] = useState(false)
-  const [exportOpen, setExportOpen] = useState(false)
+  const [importDraft, setImportDraft] = useState<CurrentDraft | null>(null)
+  const [undoImport, setUndoImport] = useState<{ draft: CurrentDraft; imported: string } | null>(
+    null,
+  )
   const [metaOpen, setMetaOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [activeScreen, setActiveScreen] = useState<
     'episodes' | 'glossary' | 'outline' | 'mindmap' | 'chart' | 'plot' | 'staging' | 'proofread'
-  >('episodes')
+  >(initialScreen)
   const [previewPosition, setPreviewPosition] = useState<PreviewPosition | null>(null)
   const onCaretChange = useCallback((value: string, offset: number) => {
     setPreviewPosition({ value, offset })
@@ -279,7 +291,7 @@ export function App({
   // 解決（グレーリンク）／未解決（点線）で描き分ける（D-GLOS-PREVIEW-API）。
   const resolvedNames = useMemo(() => resolvedNameSet(work?.glossary ?? []), [work?.glossary])
   const previewHtml = useMemo(
-    () => blocksToHtml(parseEpisodeBody(state.draft), resolvedNames),
+    () => blocksToHtml(parseEpisodeBody(state.draft), resolvedNames, true),
     [state.draft, resolvedNames],
   )
   // 脚本は HTML ではなく原稿用紙（20字×20行など）に組む。縦横の切替は用紙の型の切替になる。
@@ -309,6 +321,35 @@ export function App({
 
   const episode = work?.episodes.find((e) => e.id === state.currentEpisodeId) ?? null
   const onEpisodes = activeScreen === 'episodes'
+  const currentDraft =
+    work && episode
+      ? {
+          workId: work.id,
+          episodeId: episode.id,
+          draft: state.draft,
+          title: episode.title,
+        }
+      : null
+  const canUndoImport =
+    currentDraft &&
+    undoImport &&
+    currentDraft.workId === undoImport.draft.workId &&
+    currentDraft.episodeId === undoImport.draft.episodeId &&
+    currentDraft.draft === undoImport.imported
+  const undoBodyImport = async () => {
+    if (!canUndoImport || !undoImport) return
+    try {
+      await store.applyImportedBody({
+        ...undoImport.draft,
+        expected: undoImport.imported,
+        body: undoImport.draft.draft,
+      })
+      setUndoImport(null)
+      show('本文の取り込みを取り消しました')
+    } catch {
+      show('本文を元に戻せませんでした。履歴から確認できます')
+    }
+  }
   const writingMode = useWritingMode(Boolean(episode && onEpisodes), !narrow)
   const focusMode = writingMode.focus
   const previousFocusMode = useRef(false)
@@ -320,9 +361,10 @@ export function App({
   }, [focusMode, pane, narrow])
 
   const openExport = async () => {
+    if (!work) return
     try {
       if (episode) await store.save()
-      setExportOpen(true)
+      onNavigateExport?.(work.id, episode?.id)
     } catch {
       show('保存できませんでした。下書きは残っています。もう一度お試しください')
     }
@@ -525,7 +567,10 @@ export function App({
               }
             : undefined
         }
-        onExport={() => void openExport()}
+        onExport={onNavigateExport ? () => void openExport() : undefined}
+        onPullMcpUpdate={onPullMcpUpdate}
+        onImportBody={onEpisodes && currentDraft ? () => setImportDraft(currentDraft) : undefined}
+        onUndoBodyImport={onEpisodes && canUndoImport ? () => void undoBodyImport() : undefined}
         onPublish={
           isPublishAvailable && work && onNavigatePublish ? () => void openPublish() : undefined
         }
@@ -1202,29 +1247,18 @@ export function App({
           onCreateEntry={createPlainGlossaryEntry}
           onCloseAutoFocus={onQuickCreateCloseAutoFocus}
         />
-        <ExportDialog
-          open={exportOpen}
-          onOpenChange={setExportOpen}
-          work={state.work}
-          onEditMeta={
-            work
-              ? () => {
-                  setExportOpen(false)
-                  setMetaOpen(true)
-                }
-              : undefined
-          }
-          stagingRepo={stagingRepo}
-          gameAssetRepo={gameAssetRepo}
-          onEditStaging={
-            stagingAvailable
-              ? () => {
-                  setExportOpen(false)
-                  setActiveScreen('staging')
-                }
-              : undefined
-          }
-        />
+        {importDraft && (
+          <EpisodeImportDialog
+            opened={importDraft}
+            current={currentDraft}
+            onClose={() => setImportDraft(null)}
+            onCommit={async (draft, body) => {
+              await store.applyImportedBody({ ...draft, expected: draft.draft, body })
+              setUndoImport({ draft, imported: body })
+              show('本文を取り込みました')
+            }}
+          />
+        )}
         {work ? (
           <WorkMetaDialog
             open={metaOpen}

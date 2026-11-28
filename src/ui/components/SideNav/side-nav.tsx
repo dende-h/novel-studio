@@ -1,7 +1,9 @@
 import {
   ArrowLeft,
+  ArrowLeftRight,
   BookMarked,
   CircleHelp,
+  Download,
   ExternalLink,
   FileText,
   Gamepad2,
@@ -27,6 +29,7 @@ import type { ComponentType } from 'react'
 import { cn } from '@/lib/utils'
 import { PLATFORM_ORIGIN } from '@/ui/_api/publish'
 import { coverTone } from '@/ui/_utils/cover-tone'
+import { SidebarNotificationToggle } from '@/ui/components/BoardNotifications/board-notifications'
 import { Badge } from '@/ui/components/ui/badge'
 import { Button } from '@/ui/components/ui/button'
 import { ScrollArea } from '@/ui/components/ui/scroll-area'
@@ -55,6 +58,8 @@ interface SideNavProps {
   active: NavKey
   /** マイライブラリへ（ライブラリ時はホーム行・作品時は戻るリンク） */
   onNavigateCollection: () => void
+  onNavigateExport?: () => void
+  showNotationConverter?: boolean
   /** 執筆の記録（草・ストリーク）へ。指定時のみ表示。 */
   onNavigateActivity?: () => void
   /** ネタ帳（アイデアの受け皿）へ。指定時のみ表示。 */
@@ -152,6 +157,8 @@ function NavRow({ icon: Icon, label, active, onClick, disabled }: NavRowProps) {
 export function SideNav({
   active,
   onNavigateCollection,
+  onNavigateExport,
+  showNotationConverter,
   onNavigateActivity,
   onNavigateIdeas,
   onNavigateBoard,
@@ -462,6 +469,18 @@ export function SideNav({
               active={active === 'collection'}
               onClick={onNavigateCollection}
             />
+            {onNavigateExport ? (
+              <NavRow icon={Download} label="書き出し" onClick={onNavigateExport} />
+            ) : null}
+            {showNotationConverter && (
+              <a
+                href="/notation-converter/"
+                className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 font-medium font-sans text-[13px] text-on-surface-variant no-underline transition-colors hover:bg-surface-container-high hover:text-on-surface"
+              >
+                <ArrowLeftRight className="size-[15px] shrink-0" aria-hidden />
+                <span className="flex-1 truncate">ルビ・傍点を変換</span>
+              </a>
+            )}
             {onNavigateActivity ? (
               <NavRow
                 icon={Sprout}
@@ -519,6 +538,7 @@ export function SideNav({
           <Signpost className="size-[15px] shrink-0" />
           <span className="flex-1 truncate">小説投稿サイト</span>
         </a>
+        <SidebarNotificationToggle />
         <NavRow
           icon={Settings}
           label="設定"

@@ -135,13 +135,17 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
 
   const key = await importKey(context.env.ENCRYPTION_KEY)
   const blob = await encryptPart(plaintext, key, `${userId}:live`)
-  await putNarrationSnapshot(
+  const etag = force ? context.request.headers.get('if-match') : null
+  const stored = await putNarrationSnapshot(
     context.env,
     userId,
     `${userId}/live`,
     plaintext,
     blob as unknown as ArrayBuffer,
+    undefined,
+    etag ? new Headers({ 'if-match': etag }) : undefined,
   )
+  if (stored === null) return json({ error: 'live_version_changed' }, 412)
   return json({ ok: true })
 }
 
@@ -174,7 +178,13 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     const key = await importKey(context.env.ENCRYPTION_KEY)
     const blob = new Uint8Array(await obj.arrayBuffer())
     const plaintext = await decryptPart(blob, key, `${userId}:live`)
-    return new Response(plaintext, { headers: { 'content-type': 'application/json' } })
+    return new Response(plaintext, {
+      headers: {
+        'content-type': 'application/json',
+        'cache-control': 'no-store',
+        etag: obj.httpEtag,
+      },
+    })
   }
 
   const id = params.get('id')
