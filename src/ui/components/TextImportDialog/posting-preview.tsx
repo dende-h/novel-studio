@@ -60,7 +60,7 @@ export function NotationSelect({
           id={id}
           className={selectClass}
           value={value}
-          aria-describedby={importHelp ? id + '-hint' : undefined}
+          aria-describedby={importHelp ? `${id}-hint` : undefined}
           onChange={(event) => onChange(event.target.value as SourceNotation)}
         >
           <option value="auto">{importHelp ? '自動で判定' : '自動'}</option>
@@ -73,9 +73,19 @@ export function NotationSelect({
         </select>
       </div>
       {importHelp && (
-        <p id={id + '-hint'} className="text-on-surface-variant text-xs">
-          小説家になろう・カクヨム・pixiv小説などのルビや傍点を変換できます。
-        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <p id={`${id}-hint`} className="text-on-surface-variant">
+            小説家になろう・カクヨム・pixiv小説などのルビや傍点を変換できます。
+          </p>
+          <a
+            href="/notation-converter/"
+            target="_blank"
+            rel="noopener"
+            className="text-primary underline underline-offset-2"
+          >
+            記法変換ページを開く（別タブ）
+          </a>
+        </div>
       )}
     </div>
   )
