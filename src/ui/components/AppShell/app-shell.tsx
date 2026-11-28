@@ -12,6 +12,7 @@ interface AppShellProps {
   saveStatus?: SaveState
   onNarration?: () => void
   onExport?: () => void
+  onPullMcpUpdate?: () => void
   onImportBody?: () => void
   onUndoBodyImport?: () => void
   exportDisabled?: boolean
@@ -40,6 +41,7 @@ export function AppShell({
   saveStatus,
   onNarration,
   onExport,
+  onPullMcpUpdate,
   onImportBody,
   onUndoBodyImport,
   exportDisabled,
@@ -69,6 +71,7 @@ export function AppShell({
           saveStatus={saveStatus}
           onNarration={onNarration}
           onExport={onExport}
+          onPullMcpUpdate={onPullMcpUpdate}
           onImportBody={onImportBody}
           onUndoBodyImport={onUndoBodyImport}
           exportDisabled={exportDisabled}

@@ -72,6 +72,7 @@ interface AppProps {
   /** 入口（ライブラリ）へ戻る */
   onExit?: () => void
   onNavigateExport?: (workId: string, episodeId?: string) => void
+  onPullMcpUpdate?: () => void
   initialScreen?: 'episodes' | 'staging'
   /** 公開ページへ。投稿はダイアログで完結させず、全体を見渡せる一枚に集約する。 */
   onNavigatePublish?: () => void
@@ -159,6 +160,7 @@ export function App({
   onExit,
   onNavigatePublish,
   onNavigateExport,
+  onPullMcpUpdate,
   initialScreen = 'episodes',
   onNavigateActivity,
   onNavigateBoard,
@@ -566,6 +568,7 @@ export function App({
             : undefined
         }
         onExport={onNavigateExport ? () => void openExport() : undefined}
+        onPullMcpUpdate={onPullMcpUpdate}
         onImportBody={onEpisodes && currentDraft ? () => setImportDraft(currentDraft) : undefined}
         onUndoBodyImport={onEpisodes && canUndoImport ? () => void undoBodyImport() : undefined}
         onPublish={

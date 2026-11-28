@@ -1,5 +1,12 @@
 import { useCallback, useRef, useState } from 'react'
 
+const pendingSaves = new Set<Promise<void>>()
+
+/** 全置換の前に、画面から確定済みの保存を最後まで待つ。 */
+export async function waitForSerialSaves(): Promise<void> {
+  await Promise.all(pendingSaves)
+}
+
 export interface SerialSave<T> {
   /** 表示用の値。保存が済んだ最新（保存待ちの途中経過では巻き戻らない）。 */
   value: T | null
@@ -87,6 +94,11 @@ export function useSerialSave<T>(save: (next: T) => Promise<T>): SerialSave<T> {
     const done = queue.current.then(run)
     // 失敗しても列は止めない（次の保存は走らせる）。失敗そのものは呼び出し側へ返す。
     queue.current = done.catch(() => {})
+    pendingSaves.add(done)
+    const remove = () => {
+      pendingSaves.delete(done)
+    }
+    void done.then(remove, remove)
     return done
   }, [])
 
