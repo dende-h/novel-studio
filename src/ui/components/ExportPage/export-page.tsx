@@ -1,18 +1,15 @@
 import {
   ArrowLeft,
   BookText,
-  Copy,
   Download,
   FileText,
   Folder,
   Gamepad2,
   Globe,
   Pencil,
-  Sparkles,
 } from 'lucide-react'
 import { type ComponentType, useId, useMemo, useState } from 'react'
 import { DOCX_PRESETS } from '@/core/exporter/toDocx'
-import { glossaryToPlainText, workToPlainText } from '@/core/exporter/toPlainText'
 import { sheetSourceOf } from '@/core/exporter/toScriptText'
 import { gameAssetKey } from '@/core/game/assets'
 import { DEFAULT_BG_KEY } from '@/core/game/presets'
@@ -28,11 +25,9 @@ import type { GameAssetRepository } from '@/core/storage/gameAssetRepository'
 import type { StagingRepository } from '@/core/storage/stagingRepository'
 import type { WorkSummary } from '@/core/storage/workRepository'
 import { cn } from '@/lib/utils'
-import { copyText } from '@/ui/_utils/clipboard'
 import { triggerDownload } from '@/ui/_utils/download'
 import {
   episodeNovelGameExport,
-  workAiTextExport,
   workEpubExport,
   workFolderZipExport,
   workScriptDocxExport,
@@ -60,7 +55,7 @@ import {
 import { useIsNarrow } from '@/ui/hooks/use-narrow'
 import { PostingExport } from './posting-export'
 
-type Format = 'script' | 'epub' | 'web' | 'game' | 'folder' | 'ai'
+type Format = 'script' | 'epub' | 'web' | 'game' | 'folder'
 
 interface ExportPageProps {
   work: Work | null
@@ -125,12 +120,6 @@ const FORMATS: FormatDef[] = [
     title: 'フォルダ(ZIP)',
     desc: '話ごとのテキストをまとめて書き出し',
   },
-  {
-    key: 'ai',
-    icon: Sparkles,
-    title: 'AI に渡す',
-    desc: 'ChatGPT・Gemini などに読ませる（コピー / ファイル）',
-  },
 ]
 
 function loadFormat(workId: string): Format {
@@ -160,24 +149,20 @@ export function ExportPage({
   const [format, setFormat] = useState<Format>(() => (initialEpisode ? 'web' : loadFormat(workId)))
   const [episodeId, setEpisodeId] = useState(initialEpisode)
   const [saved, setSaved] = useState(false)
-  const [copied, setCopied] = useState<'ok' | 'err' | null>(null)
-  const [includeGlossary, setIncludeGlossary] = useState(false)
   const [gameBg, setGameBg] = useState(DEFAULT_BG_KEY)
   const [busy, setBusy] = useState(false)
   const [exportError, setExportError] = useState(false)
   // 脚本（提出用）：出力の形（Word A4／B5／テキスト）と、前付け（表紙・登場人物表・梗概）の有無。
   const [scriptOutput, setScriptOutput] = useState<'docx-a4' | 'docx-b5' | 'txt'>('docx-a4')
   const [front, setFront] = useState<SheetFrontMatter>(DEFAULT_FRONT_MATTER)
-  const glossaryToggleId = useId()
   const frontIds = { cover: useId(), cast: useId(), synopsis: useId() }
-  const glossaryCount = work?.glossary?.length ?? 0
 
   const episodes = work?.episodes ?? []
   const selectedEpisode = episodes.find((e) => e.id === episodeId) ?? episodes[0] ?? null
   // 形式で出せるものが変わる。選んでいた形式が無ければ先頭に寄せる（脚本なら脚本テキスト）。
   const isScript = work?.format === 'script'
   const formats = FORMATS.filter((f) => !f.only || f.only === (isScript ? 'script' : 'novel'))
-  const fmt: Format = formats.some((f) => f.key === format) ? format : (formats[0]?.key ?? 'ai')
+  const fmt: Format = formats.some((f) => f.key === format) ? format : (formats[0]?.key ?? 'web')
   // 登場人物表は用語集の「人物」から、梗概は作品情報の梗概から。枚数は 20字×20行換算で本文だけ数える。
   const sheetSource = useMemo(
     () => (work && isScript ? sheetSourceOf(work) : null),
@@ -215,7 +200,7 @@ export function ExportPage({
   const narrow = useIsNarrow()
 
   const canExport =
-    fmt === 'web' || fmt === 'ai' || fmt === 'script'
+    fmt === 'web' || fmt === 'script'
       ? Boolean(work) && episodes.length > 0
       : fmt === 'game'
         ? Boolean(work) && episodes.length > 0 && gameUnlocked && !narrow
@@ -223,7 +208,6 @@ export function ExportPage({
 
   const selectFormat = (next: Format) => {
     setFormat(next)
-    setCopied(null)
     setExportError(false)
     setSaved(false)
     try {
@@ -233,25 +217,9 @@ export function ExportPage({
     }
   }
 
-  // 長編はコピペだと途中で切れるため、同じ本文を .txt に保存し ChatGPT/Gemini へ添付できるようにする。
-  const saveAiFile = () => {
-    if (work) triggerDownload(workAiTextExport(work, includeGlossary))
-  }
-
   const handleExport = async () => {
     setExportError(false)
     setSaved(false)
-    if (fmt === 'ai') {
-      if (work) {
-        const glossary = work.glossary ?? []
-        const text =
-          includeGlossary && glossary.length > 0
-            ? `${workToPlainText(work)}\n\n${glossaryToPlainText(glossary)}`
-            : workToPlainText(work)
-        setCopied((await copyText(text)) ? 'ok' : 'err')
-      }
-      return
-    }
     if (fmt === 'game') {
       if (work && selectedEpisode && gameUnlocked) {
         setBusy(true)
@@ -695,8 +663,9 @@ export function ExportPage({
                           </Button>
                         )}
                         <p className="text-on-surface-variant text-xs">
-                          ほかの書き出し（EPUB・Web投稿形式・フォルダ・AI
-                          に渡す）は、サインインなしで使えます。
+                          {isScript
+                            ? '脚本（提出用）とフォルダ（ZIP）は、サインインなしで書き出せます。'
+                            : 'EPUB・Web投稿形式・フォルダ（ZIP）は、サインインなしで書き出せます。'}
                         </p>
                       </div>
                     )}
@@ -711,69 +680,11 @@ export function ExportPage({
                 </Section>
               )}
 
-              {fmt === 'ai' && (
-                <Section title="AI に渡す">
-                  <div className="space-y-4">
-                    <Note>
-                      作品全体をプレーンテキストにして、ChatGPT・Gemini・Claude
-                      などに読ませ、感想・推敲・要約などを頼めます。ルビは「親文字（よみ）」、@参照は名前に展開されます。
-                      <span className="mt-2 block">
-                        <strong>短い作品</strong>は「コピー」してチャットに貼り付け。
-                        <strong>長い作品</strong>はコピペだと途中で切れることがあるので、
-                        <strong>ファイルに保存</strong>して、ChatGPT / Gemini
-                        の「＋（ファイル添付）」からアップロードするのが確実です。
-                      </span>
-                    </Note>
-                    {glossaryCount > 0 && (
-                      <div className="flex items-center justify-between gap-3 rounded-md border border-outline-variant/30 p-3">
-                        <Label
-                          htmlFor={glossaryToggleId}
-                          className="font-normal text-on-surface text-sm"
-                        >
-                          登録した用語集も一緒に渡す
-                          <span className="mt-0.5 block text-on-surface-variant text-xs">
-                            人物・用語などの設定（{glossaryCount} 件）を本文の後ろに付けます。
-                          </span>
-                        </Label>
-                        <Switch
-                          id={glossaryToggleId}
-                          checked={includeGlossary}
-                          onCheckedChange={setIncludeGlossary}
-                        />
-                      </div>
-                    )}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={saveAiFile}
-                      disabled={!canExport}
-                      className="w-full gap-2 text-primary"
-                    >
-                      <Download className="size-4" />
-                      ファイルに保存（アップロード用 .txt）
-                    </Button>
-                    <p className="rounded-md border border-outline-variant/30 p-3 text-on-surface-variant text-xs leading-relaxed">
-                      ※ 本文を AI
-                      サービスに渡すと、その提供元へ内容が送信されます。未公開原稿の扱いにご注意ください。
-                    </p>
-                    {copied === 'ok' && (
-                      <p className="text-primary text-sm">
-                        コピーしました。AI のチャットに貼り付けてください。
-                      </p>
-                    )}
-                    {copied === 'err' && (
-                      <p className="text-destructive text-sm">
-                        コピーに失敗しました。ブラウザの権限をご確認ください。
-                      </p>
-                    )}
-                  </div>
-                </Section>
-              )}
               {fmt !== 'web' && (
                 <div className="flex flex-wrap items-center gap-3">
                   <Button onClick={handleExport} disabled={!canExport || busy}>
-                    {fmt === 'ai' ? <Copy aria-hidden /> : <Download aria-hidden />}
-                    {fmt === 'ai' ? 'コピー' : busy ? '書き出し中…' : '書き出し'}
+                    <Download aria-hidden />
+                    {busy ? '書き出し中…' : '書き出し'}
                   </Button>
                   {saved && (
                     <p role="status" className="text-sm">
