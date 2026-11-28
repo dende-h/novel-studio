@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  ArrowLeftRight,
   BookMarked,
   CircleHelp,
   Download,
@@ -58,6 +59,7 @@ interface SideNavProps {
   /** マイライブラリへ（ライブラリ時はホーム行・作品時は戻るリンク） */
   onNavigateCollection: () => void
   onNavigateExport?: () => void
+  showNotationConverter?: boolean
   /** 執筆の記録（草・ストリーク）へ。指定時のみ表示。 */
   onNavigateActivity?: () => void
   /** ネタ帳（アイデアの受け皿）へ。指定時のみ表示。 */
@@ -156,6 +158,7 @@ export function SideNav({
   active,
   onNavigateCollection,
   onNavigateExport,
+  showNotationConverter,
   onNavigateActivity,
   onNavigateIdeas,
   onNavigateBoard,
@@ -469,6 +472,15 @@ export function SideNav({
             {onNavigateExport ? (
               <NavRow icon={Download} label="書き出し" onClick={onNavigateExport} />
             ) : null}
+            {showNotationConverter && (
+              <a
+                href="/notation-converter/"
+                className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 font-medium font-sans text-[13px] text-on-surface-variant no-underline transition-colors hover:bg-surface-container-high hover:text-on-surface"
+              >
+                <ArrowLeftRight className="size-[15px] shrink-0" aria-hidden />
+                <span className="flex-1 truncate">ルビ・傍点を変換</span>
+              </a>
+            )}
             {onNavigateActivity ? (
               <NavRow
                 icon={Sprout}

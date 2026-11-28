@@ -100,7 +100,10 @@ test('フォルダの相対パスとPDF・EPUBの話順をプレビューする'
 test('ログイン不要の変換から原稿を引き継いで、単話の取込・取消・書き出しができる', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('ns-onboarded', '1'))
   await page.goto('/')
-  await page.getByRole('link', { name: 'ルビ・傍点を変換' }).click()
+  await page
+    .getByRole('navigation', { name: 'メインメニュー' })
+    .getByRole('link', { name: 'ルビ・傍点を変換' })
+    .click()
   await expect(page).toHaveURL(/\/notation-converter\/$/)
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await expect(page.getByRole('heading', { name: '小説のルビ・傍点 記法変換' })).toBeVisible()
