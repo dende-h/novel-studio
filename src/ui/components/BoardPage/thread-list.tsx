@@ -116,9 +116,10 @@ export function ThreadRow({ thread, now = Date.now(), href }: ThreadRowProps) {
             <span className="sr-only">書き込み終了</span>
           </>
         )}
-        <span className="hidden max-w-[8rem] truncate md:inline">{author}</span>
-        {thread.author.staff && (
-          <Badge className="hidden bg-primary text-primary-foreground md:inline-flex">運営</Badge>
+        {thread.author.staff ? (
+          <Badge className="bg-primary text-primary-foreground">運営</Badge>
+        ) : (
+          <span className="hidden max-w-[8rem] truncate md:inline">{author}</span>
         )}
         {bumped !== '' && <span className="hidden sm:inline">{bumped}</span>}
         <span className="inline-flex items-center gap-1 tabular-nums">

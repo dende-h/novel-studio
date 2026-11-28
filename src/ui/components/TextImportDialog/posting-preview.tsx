@@ -3,6 +3,7 @@ import { type PostingResult, toPostingSite } from '@/core/exporter/toPostingSite
 import { manuscriptBlocks } from '@/core/importer/posting-work'
 import type { ManuscriptEpisode } from '@/core/importer/site-formats'
 import { POSTING_PROFILES, type PostingSiteId, type SourceNotation } from '@/core/sites/portability'
+import { FieldHelp } from '@/ui/components/FieldHelp/field-help'
 import { Button } from '@/ui/components/ui/button'
 import { Textarea } from '@/ui/components/ui/textarea'
 
@@ -16,27 +17,67 @@ export const selectClass =
 export function NotationSelect({
   value,
   onChange,
+  importHelp,
 }: {
   value: SourceNotation
   onChange: (value: SourceNotation) => void
+  importHelp?: 'work' | 'episode'
 }) {
+  const id = useId()
   return (
-    <label className="flex flex-wrap items-center gap-2 text-sm">
-      元の記法
-      <select
-        className={selectClass}
-        value={value}
-        onChange={(event) => onChange(event.target.value as SourceNotation)}
-      >
-        <option value="auto">自動</option>
-        <option value="literal">記法を変換しない</option>
-        {postingSites.map(([id, { label }]) => (
-          <option key={id} value={id}>
-            {label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <div className="flex items-center gap-1">
+          <label htmlFor={id}>{importHelp ? '投稿サイトの記法を変換' : '元の記法'}</label>
+          {importHelp && (
+            <FieldHelp
+              title="投稿サイトの記法変換"
+              description="対応する投稿サイトのルビ・傍点などを、コトノハで編集できる形に変換します。"
+            >
+              <p>
+                まずは「自動で判定」で取り込み後の本文を確認してください。うまく変換されないときは、元の投稿サイトを選べます。
+                記号をそのまま残したいときは「記法を変換しない」を選びます。
+              </p>
+              <p>
+                たとえば、カクヨムの「灯台《とうだい》」や pixiv小説の「[[rb:灯台 &gt;
+                とうだい]]」をルビとして取り込めます。認識できない記号やタグは本文に残ります。
+              </p>
+              <p>対応サイトは選択欄から確認できます。</p>
+              {importHelp === 'work' && (
+                <>
+                  <p>
+                    カクヨム・小説家になろう・アカツキの原稿ZIPや、解凍したTXTを選べます。ほかの投稿サイトの本文は、TXTを選ぶか、投稿サイトの編集画面からコピーして貼り付けてください。
+                  </p>
+                  <p>
+                    PDFは取り込み後の本文と話順を元のページと見比べてください。文字が抜けたり順序が崩れたりする場合は、TXTや貼り付けを使えます。EPUBは目次と本文を読み取ります。
+                  </p>
+                </>
+              )}
+            </FieldHelp>
+          )}
+        </div>
+        <select
+          id={id}
+          className={selectClass}
+          value={value}
+          aria-describedby={importHelp ? id + '-hint' : undefined}
+          onChange={(event) => onChange(event.target.value as SourceNotation)}
+        >
+          <option value="auto">{importHelp ? '自動で判定' : '自動'}</option>
+          <option value="literal">記法を変換しない</option>
+          {postingSites.map(([siteId, { label }]) => (
+            <option key={siteId} value={siteId}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+      {importHelp && (
+        <p id={id + '-hint'} className="text-on-surface-variant text-xs">
+          小説家になろう・カクヨム・pixiv小説などのルビや傍点を変換できます。
+        </p>
+      )}
+    </div>
   )
 }
 

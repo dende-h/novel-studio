@@ -1,5 +1,5 @@
 import type { BoardNotification, NotificationScope } from '../../../src/core/board/notifications'
-import { RETIRED_AUTHOR_NAME } from './board-store'
+import { toAuthor } from './board-store'
 
 interface NotificationState {
   scope: NotificationScope
@@ -54,13 +54,16 @@ export async function setNotificationSilence(
 
 const eligible = `WITH eligible AS (
   SELECT a.id, a.thread_id, t.title, a.kind, a.created_at, p.seq,
-    pr.display_name, pr.deleted_at AS author_deleted,
+    pr.display_name AS author_name, pr.role AS author_role, pr.deleted_at AS author_deleted,
+    CASE WHEN a.post_id IS NOT NULL THEN p.author_mode
+      WHEN a.actor_id <> t.user_id THEN 'staff' ELSE head.author_mode END AS author_mode,
     a.id > MAX(ns.read_through, CASE WHEN a.post_id IS NULL
       THEN COALESCE(r.event_through, 0) ELSE COALESCE(r.post_through, 0) END) AS unread
   FROM board_notification_state ns
   JOIN board_activity a ON a.id > ns.enabled_after AND a.created_at >= ?
   JOIN board_threads t ON t.id = a.thread_id AND t.deleted_at = 0 AND t.hidden_at = 0
   LEFT JOIN board_posts p ON p.id = a.post_id
+  LEFT JOIN board_posts head ON a.post_id IS NULL AND head.thread_id = t.id AND head.seq = 1
   LEFT JOIN board_profiles pr ON pr.user_id = a.actor_id
   LEFT JOIN board_thread_reads r ON r.user_id = ns.user_id AND r.thread_id = a.thread_id
   WHERE ns.user_id = ? AND ns.scope <> 'off' AND COALESCE(ns.silent_until, 0) <= ?
@@ -103,7 +106,9 @@ interface NotificationRow {
   kind: BoardNotification['kind']
   created_at: number
   seq: number | null
-  display_name: string | null
+  author_name: string | null
+  author_role: string | null
+  author_mode: 'member' | 'staff' | null
   author_deleted: number | null
   unread: number
 }
@@ -136,7 +141,7 @@ export async function listNotifications(
     id: row.id,
     threadId: row.thread_id,
     title: row.title,
-    actorName: row.author_deleted || !row.display_name ? RETIRED_AUTHOR_NAME : row.display_name,
+    actorName: toAuthor(row).displayName,
     postSeq: row.seq,
     kind: row.kind,
     createdAt: row.created_at,

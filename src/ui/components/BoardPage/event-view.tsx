@@ -85,7 +85,7 @@ export function EventHeader({
   }, [event.startsAt, event.endsAt, timing])
 
   const run = async (action: 'join' | 'update' | 'remove' | 'cancel' | 'leave') => {
-    if (pending.current) return
+    if (pending.current || (action === 'cancel' && !event.canCancel)) return
     if (!auth.isSignedIn) {
       auth.openSignIn()
       return
@@ -310,7 +310,7 @@ export function EventHeader({
         />
       )}
       <ConfirmDialog
-        open={confirm !== null}
+        open={confirm === 'leave' || (confirm === 'cancel' && event.canCancel)}
         onOpenChange={(next) => {
           if (!next) setConfirm(null)
         }}

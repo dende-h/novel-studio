@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { IdbStore } from '@/core/storage/idbStore'
 import { SyncLostRepository } from '@/core/sync/syncLostRepository'
+import { BoardModeProvider } from '@/ui/board/board-mode'
 import { getMcpTokenStatus } from './_api/mcp'
 import { triggerDownload } from './_utils/download'
 import { App } from './App'
@@ -493,43 +494,47 @@ function RootRoutes({ store }: RootProps) {
     const action = query.get('action')
     const activity = Number(query.get('activity'))
     return (
-      <Suspense fallback={<PageLoading />}>
-        {threadId === null ? (
-          <BoardPage
-            onNavigateCollection={() => navigate('/')}
-            onNavigateActivity={() => navigate('/activity')}
-            onNavigateIdeas={() => navigate('/ideas')}
-            onNavigateBoard={() => navigate('/board')}
-            onNavigateSettings={() => navigate('/settings')}
-            onNavigateHelp={() => navigate('/help')}
-            onOpenThread={(id) => navigate(`${BOARD_THREAD_PREFIX}${encodeURIComponent(id)}`)}
-            initialName={penName}
-          />
-        ) : (
-          <ThreadView
-            key={
-              Number.isSafeInteger(activity) && activity > 0 ? threadId + ':' + activity : threadId
-            }
-            threadId={threadId}
-            postTarget={Number.isSafeInteger(post) && post > 0 ? post : undefined}
-            intent={action === 'join' || action === 'reply' ? action : undefined}
-            onNavigatePost={(seq) =>
-              navigate(BOARD_THREAD_PREFIX + encodeURIComponent(threadId) + '?post=' + seq)
-            }
-            onJoinIntent={() =>
-              navigate(BOARD_THREAD_PREFIX + encodeURIComponent(threadId) + '?action=join')
-            }
-            onBack={() => navigate('/board')}
-            onNavigateCollection={() => navigate('/')}
-            onNavigateActivity={() => navigate('/activity')}
-            onNavigateIdeas={() => navigate('/ideas')}
-            onNavigateBoard={() => navigate('/board')}
-            onNavigateSettings={() => navigate('/settings')}
-            onNavigateHelp={() => navigate('/help')}
-            navActive="board"
-          />
-        )}
-      </Suspense>
+      <BoardModeProvider key={isSignedIn ? userId : null}>
+        <Suspense fallback={<PageLoading />}>
+          {threadId === null ? (
+            <BoardPage
+              onNavigateCollection={() => navigate('/')}
+              onNavigateActivity={() => navigate('/activity')}
+              onNavigateIdeas={() => navigate('/ideas')}
+              onNavigateBoard={() => navigate('/board')}
+              onNavigateSettings={() => navigate('/settings')}
+              onNavigateHelp={() => navigate('/help')}
+              onOpenThread={(id) => navigate(`${BOARD_THREAD_PREFIX}${encodeURIComponent(id)}`)}
+              initialName={penName}
+            />
+          ) : (
+            <ThreadView
+              key={
+                Number.isSafeInteger(activity) && activity > 0
+                  ? threadId + ':' + activity
+                  : threadId
+              }
+              threadId={threadId}
+              postTarget={Number.isSafeInteger(post) && post > 0 ? post : undefined}
+              intent={action === 'join' || action === 'reply' ? action : undefined}
+              onNavigatePost={(seq) =>
+                navigate(BOARD_THREAD_PREFIX + encodeURIComponent(threadId) + '?post=' + seq)
+              }
+              onJoinIntent={() =>
+                navigate(BOARD_THREAD_PREFIX + encodeURIComponent(threadId) + '?action=join')
+              }
+              onBack={() => navigate('/board')}
+              onNavigateCollection={() => navigate('/')}
+              onNavigateActivity={() => navigate('/activity')}
+              onNavigateIdeas={() => navigate('/ideas')}
+              onNavigateBoard={() => navigate('/board')}
+              onNavigateSettings={() => navigate('/settings')}
+              onNavigateHelp={() => navigate('/help')}
+              navActive="board"
+            />
+          )}
+        </Suspense>
+      </BoardModeProvider>
     )
   }
 

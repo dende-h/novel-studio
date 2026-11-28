@@ -88,6 +88,7 @@ export function publicEvent(db: D1Database, threadId: string): Promise<EventRow 
 }
 
 interface EventCreation {
+  authorMode: 'member' | 'staff'
   id: string
   postId: string
   title: string
@@ -114,9 +115,9 @@ export async function createBoardEvent(db: D1Database, input: EventCreation) {
     await db.batch([
       prepareThreadInsert(db, { ...input, kind: 'event' }),
       db
-        .prepare(`INSERT INTO board_posts (id, thread_id, seq, user_id, body, created_at)
-        VALUES (?, ?, 1, ?, ?, ?)`)
-        .bind(input.postId, input.id, input.userId, input.body, input.now),
+        .prepare(`INSERT INTO board_posts (id, thread_id, seq, user_id, body, created_at, author_mode)
+        VALUES (?, ?, 1, ?, ?, ?, ?)`)
+        .bind(input.postId, input.id, input.userId, input.body, input.now, input.authorMode),
       db
         .prepare(`INSERT INTO board_events
         (thread_id, host_id, request_id, starts_at, ends_at, updated_at, updated_by)

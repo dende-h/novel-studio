@@ -86,7 +86,7 @@ const postLikeOf = (row: PostRow): PostLike => ({
  */
 const actorOf = (userId: string, profile: ProfileRow | null): Actor => ({
   userId,
-  role: profile?.role === 'staff' ? 'staff' : 'member',
+  role: profile?.role === 'staff' && !profile.deleted_at ? 'staff' : 'member',
   bannedUntil: profile?.banned_until ?? 0,
 })
 
@@ -134,7 +134,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   // 投稿禁止（403）・削除済み／非表示のスレ（404 gone）・ロック（409）は、この 1 本で判定する。
   // ロック中でも staff だけは書ける（運営が締めの一言を残せる）— その判断も permission 側。
-  const actor = actorOf(userId, profile)
+  const account = actorOf(userId, profile)
+  if (input.authorMode === 'staff' && account.role !== 'staff') {
+    return boardJson({ error: 'forbidden' }, 403)
+  }
+  const actor = {
+    ...account,
+    role: input.authorMode ?? account.role,
+  }
   const allowed = canPost(actor, threadLikeOf(thread), now)
   if (!allowed.ok) return denied(allowed.reason, actor)
 
@@ -156,6 +163,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     threadId,
     userId,
     body: input.body,
+    authorMode: actor.role,
     replyTo: input.replyTo,
     now,
     eventReply,

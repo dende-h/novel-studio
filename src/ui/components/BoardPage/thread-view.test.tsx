@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DELETED_BODY_TEXT, HIDDEN_BODY_TEXT } from '@/core/board/permission'
 import type { BoardMeResponse, BoardPost, BoardThread, BoardThreadDetail } from '@/core/board/types'
 import { AuthContext, type AuthState, GUEST_AUTH_STATE } from '@/ui/auth/auth-context'
+import { BoardModeProvider } from '@/ui/board/board-mode'
 import { ThreadView } from './thread-view'
 
 const NOW = Date.UTC(2026, 7, 28, 12, 0, 0)
@@ -123,14 +124,16 @@ interface ViewProps {
 function renderView(auth: AuthState = GUEST_AUTH_STATE, props: ViewProps = {}) {
   return render(
     <AuthContext.Provider value={auth}>
-      <ThreadView
-        threadId="t1"
-        onBack={props.onBack ?? (() => {})}
-        onNavigateCollection={() => {}}
-        onNavigateBoard={props.onNavigateBoard}
-        onNavigateHelp={props.onNavigateHelp}
-        now={NOW}
-      />
+      <BoardModeProvider>
+        <ThreadView
+          threadId="t1"
+          onBack={props.onBack ?? (() => {})}
+          onNavigateCollection={() => {}}
+          onNavigateBoard={props.onNavigateBoard}
+          onNavigateHelp={props.onNavigateHelp}
+          now={NOW}
+        />
+      </BoardModeProvider>
     </AuthContext.Provider>,
   )
 }
@@ -141,6 +144,49 @@ afterEach(() => {
 })
 
 // ---------------------------------------------------------------------------
+
+describe('ThreadView — 運営モード', () => {
+  const profile = meOf().profile
+  const staffMe = meOf({ profile: profile && { ...profile, role: 'staff' } })
+
+  it('通常モードから開き、返信の下書きを維持して管理操作を切り替える', async () => {
+    stubFetch(detailOf({ canPost: true }), staffMe)
+    renderView(signedInAuth)
+    const staffMode = await screen.findByRole('button', { name: '運営モード' })
+    const normalMode = screen.getByRole('button', { name: '通常モード' })
+    expect(normalMode).toHaveAttribute('aria-pressed', 'true')
+    const draft = screen.getByRole('textbox', { name: '返信を書く' })
+    fireEvent.change(draft, { target: { value: '書きかけの返信' } })
+    expect(screen.queryByText('この欄は運営にだけ見えています')).not.toBeInTheDocument()
+    expect(screen.getByText('ペンネームで公開します。')).toBeInTheDocument()
+
+    fireEvent.click(staffMode)
+    expect(staffMode).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('この欄は運営にだけ見えています')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '非表示にする' })).toBeInTheDocument()
+    expect(screen.getByText('「運営」名義で公開します。')).toBeInTheDocument()
+
+    fireEvent.click(normalMode)
+    expect(screen.queryByRole('button', { name: '非表示にする' })).toBeNull()
+    expect(draft).toHaveValue('書きかけの返信')
+  })
+
+  it('ロック済みのスレに追記できるのは運営モードだけ', async () => {
+    stubFetch(detailOf({ thread: threadOf({ locked: true }), canPost: true }), staffMe)
+    renderView(signedInAuth)
+    const staffMode = await screen.findByRole('button', { name: '運営モード' })
+    expect(screen.queryByRole('textbox', { name: '返信を書く' })).toBeNull()
+    fireEvent.click(staffMode)
+    expect(screen.getByRole('textbox', { name: '返信を書く' })).toBeInTheDocument()
+  })
+
+  it('一般アカウントにはモード切替が表示されない', async () => {
+    stubFetch(detailOf({ canPost: true }), meOf())
+    renderView(signedInAuth)
+    await screen.findByRole('textbox', { name: '返信を書く' })
+    expect(screen.queryByRole('button', { name: '運営モード' })).toBeNull()
+  })
+})
 
 describe('ThreadView — 削除・非表示の本文（§7-6）', () => {
   it('削除された投稿の本文を DOM に出さない', async () => {
@@ -256,7 +302,7 @@ describe('ThreadView — 自分のスレの削除（D-BOARD-DELETE）', () => {
 })
 
 describe('ThreadView — 投稿者の見え方', () => {
-  it('運営の投稿には運営バッジが出る', async () => {
+  it('運営の投稿は運営バッジだけ表示し、ペンネームを表示しない', async () => {
     stubFetch(
       detailOf({
         posts: [postOf({ author: { displayName: 'コトノハ運営', staff: true, retired: false } })],
@@ -264,8 +310,8 @@ describe('ThreadView — 投稿者の見え方', () => {
     )
     renderView()
 
-    expect(await screen.findByText('コトノハ運営')).toBeInTheDocument()
-    expect(screen.getByText('運営')).toBeInTheDocument()
+    expect(await screen.findByText('運営')).toBeInTheDocument()
+    expect(screen.queryByText('コトノハ運営')).not.toBeInTheDocument()
   })
 
   it('運営でない投稿にはバッジを出さない', async () => {
