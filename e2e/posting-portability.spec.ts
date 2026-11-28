@@ -138,7 +138,8 @@ test('書き出しページは作品を選べて、編集元の話や前回の�
   await page.getByRole('button', { name: '書き出し', exact: true }).click()
 
   const formats = page.getByRole('navigation', { name: '書き出し形式', exact: true })
-  await expect(formats.getByRole('button')).toHaveCount(6)
+  await expect(formats.getByRole('button')).toHaveCount(5)
+  await expect(formats.getByRole('button', { name: /AI に渡す/ })).toHaveCount(0)
   await expect(formats.getByText('カクヨム互換ZIP', { exact: false })).toHaveCount(0)
   await expect(page.getByText('ZIPに入れる話', { exact: false })).toHaveCount(0)
   const site = page.getByRole('combobox', { name: '投稿先', exact: true })
