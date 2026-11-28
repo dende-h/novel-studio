@@ -73,6 +73,7 @@ export interface ThreadRow {
 }
 
 export interface PostRow {
+  author_mode?: BoardRole | null
   id: string
   thread_id: string
   seq: number
@@ -160,6 +161,7 @@ export interface PostLinkRow {
  */
 export interface AuthorCols {
   author_name: string | null
+  author_mode?: BoardRole | null
   author_role: string | null
   author_deleted: number | null
 }
@@ -246,9 +248,10 @@ export function toProfile(row: ProfileRow): BoardProfile {
  */
 export function toAuthor(row: AuthorCols): BoardAuthor {
   const retired = row.author_name === null || num(row.author_deleted) !== 0
+  const staff = !retired && (row.author_mode ?? row.author_role) === 'staff'
   return {
-    displayName: retired ? RETIRED_AUTHOR_NAME : str(row.author_name),
-    staff: !retired && row.author_role === 'staff',
+    displayName: retired ? RETIRED_AUTHOR_NAME : staff ? '運営' : str(row.author_name),
+    staff,
     retired,
   }
 }
@@ -399,7 +402,8 @@ const THREAD_LIST_SELECT = `SELECT t.id, t.kind, t.title, t.user_id, t.status, t
        e.starts_at, e.ends_at, e.cancelled_at,
        (SELECT MAX(maxp.seq) FROM board_posts maxp WHERE maxp.thread_id = t.id) AS max_seq,
        hp.body AS head_body, hp.deleted_at AS head_deleted_at, hp.hidden_at AS head_hidden_at,
-       pr.display_name AS author_name, pr.role AS author_role, pr.deleted_at AS author_deleted,
+       hp.author_mode, pr.display_name AS author_name, pr.role AS author_role,
+       pr.deleted_at AS author_deleted,
        (SELECT COUNT(*) FROM board_polls po WHERE po.thread_id = t.id) AS has_poll,
        (SELECT COUNT(*) FROM board_post_likes lk
           WHERE lk.post_id = hp.id AND lk.user_id = ?) AS liked
@@ -683,7 +687,7 @@ export async function readThreadDetail(
     db
       .prepare(
         `SELECT p.id, p.thread_id, p.seq, p.user_id, p.body, p.reply_to, p.created_at,
-                p.deleted_at, p.hidden_at, p.like_count,
+                p.deleted_at, p.hidden_at, p.like_count, p.author_mode,
                 (SELECT a.id FROM board_activity a WHERE a.post_id = p.id) AS activity_id,
                 pr.display_name AS author_name, pr.role AS author_role,
                 pr.deleted_at AS author_deleted,
@@ -903,6 +907,7 @@ export async function createPost(
     body: string
     replyTo?: number
     eventReply?: boolean
+    authorMode?: BoardRole
     now: number
   },
 ): Promise<{ seq: number }> {
@@ -910,8 +915,8 @@ export async function createPost(
     db
       .prepare(
         `INSERT INTO board_posts
-           (id, thread_id, seq, user_id, body, reply_to, created_at, deleted_at, hidden_at)
-         SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, 0, 0
+           (id, thread_id, seq, user_id, body, reply_to, created_at, deleted_at, hidden_at, author_mode)
+         SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ?, 0, 0, ?
          FROM board_posts WHERE thread_id = ?
          ${input.eventReply ? `HAVING ${publicEventExists('?')}` : ''}`,
       )
@@ -922,6 +927,7 @@ export async function createPost(
         input.body,
         input.replyTo ?? 0,
         input.now,
+        input.authorMode ?? null,
         input.threadId,
         ...(input.eventReply ? [input.threadId] : []),
       ),

@@ -105,6 +105,95 @@ function seededPost(id: string, seq: number, user: string, extra = {}) {
   })
 }
 
+describe('掲示板の投稿名義', () => {
+  it('一覧・スレッド・通知に投稿時の名義を表示し、運営投稿のペンネームを伏せる', async () => {
+    const authorName = '検証用ペンネーム'
+    await summary()
+    await d.db
+      .prepare('UPDATE board_profiles SET display_name = ? WHERE user_id = ?')
+      .bind(authorName, 'staff')
+      .run()
+    const make = (authorMode: 'staff' | 'member', kind = 'chat', user = 'staff') =>
+      call(create, '/api/board/threads', user, 'POST', {
+        authorMode,
+        kind,
+        title: '名義の確認 ' + authorMode,
+        body: '本文です。',
+      })
+    expect((await make('staff', 'chat', 'reader')).status).toBe(403)
+    expect((await make('member', 'notice')).status).toBe(403)
+    const official = await make('staff', 'notice')
+    const personal = await make('member')
+    expect(official.status).toBe(201)
+    expect(personal.status).toBe(201)
+    const officialId = (await official.json()).id
+    const personalId = (await personal.json()).id
+    const replyTo = '/api/board/posts?thread=' + personalId
+    expect(
+      (
+        await call(createReply, replyTo, 'reader', 'POST', {
+          authorMode: 'staff',
+          body: '運営の名前を使う',
+        })
+      ).status,
+    ).toBe(403)
+    vi.setSystemTime(NOW + 1000)
+    expect(
+      (
+        await call(createReply, replyTo, 'staff', 'POST', {
+          authorMode: 'staff',
+          body: '運営として返信します。',
+        })
+      ).status,
+    ).toBe(201)
+
+    const event = await call(create, '/api/board/threads', 'staff', 'POST', {
+      ...creation(),
+      authorMode: 'staff',
+    })
+    expect(event.status).toBe(201)
+    const eventId = (await event.json()).id
+
+    await d.db.prepare("UPDATE board_profiles SET role = 'member' WHERE user_id = 'staff'").run()
+    const officialThread = await (await call(detail, '/api/board/thread?id=' + officialId)).json()
+    expect(officialThread.thread.author).toEqual({
+      displayName: '運営',
+      staff: true,
+      retired: false,
+    })
+    expect(JSON.stringify(officialThread)).not.toContain(authorName)
+    const personalThread = await (await call(detail, '/api/board/thread?id=' + personalId)).json()
+    expect(
+      personalThread.posts.map(
+        (post: { author: { displayName: string } }) => post.author.displayName,
+      ),
+    ).toEqual([authorName, '運営'])
+    const list = await (await call(threads, '/api/board/threads')).json()
+    expect(list.threads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: officialId,
+          author: expect.objectContaining({ displayName: '運営' }),
+        }),
+        expect.objectContaining({
+          id: personalId,
+          author: expect.objectContaining({ displayName: authorName, staff: false }),
+        }),
+      ]),
+    )
+    const eventThread = await (await call(detail, '/api/board/thread?id=' + eventId)).json()
+    expect(eventThread.thread.author.displayName).toBe('運営')
+    const notifications = await inbox()
+    expect(notifications.notifications).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ threadId: personalId, kind: 'reply', actorName: '運営' }),
+        expect.objectContaining({ threadId: eventId, actorName: '運営' }),
+      ]),
+    )
+    expect(JSON.stringify(notifications)).not.toContain(authorName)
+  })
+})
+
 const creation = (over: Record<string, unknown> = {}) => ({
   kind: 'event',
   title: '週末の <短編>',

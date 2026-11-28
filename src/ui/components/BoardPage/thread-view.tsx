@@ -38,6 +38,7 @@ import {
 import { focusWhenReady } from '@/ui/_utils/focus-when-ready'
 import { formatCount } from '@/ui/_utils/format'
 import { useAuth } from '@/ui/auth/auth-context'
+import { BoardModePicker, useBoardMode } from '@/ui/board/board-mode'
 import { useBoardNotifications } from '@/ui/board/board-notifications-provider'
 import { formatBoardTime, KIND_UI, STATUS_UI } from '@/ui/board/board-ui'
 import { AppShell } from '@/ui/components/AppShell/app-shell'
@@ -69,8 +70,7 @@ import { EventHeader, EventParticipants } from './event-view'
  * 1. **未ログインでも読める**（§2）。トークンが無ければ `Authorization` を付けずに読み、
  *    書き込みの代わりにサインインの導線を出す。grove の読者が覗いて、書きたくなったら
  *    無料登録できる形にする。
- * 2. **書けるかどうかはサーバの `canPost` に従う。** 画面で組み直さない（判定が 2 か所に
- *    散ると必ず片方だけ緩む）。画面が足すのは「なぜ書けないか」の説明だけで、
+ * 2. **サーバの `canPost` に従う。** お知らせと書き込み終了後の追記は運営モードでだけ出す。
  *    理由の並び順は `canPost`（未ログイン → 投稿禁止 → 削除済み → ロック）に揃える。
  * 3. **スレの削除は、消える範囲を先に伝える。** 返信が 1 件でもあれば本文だけが消え、
  *    返信は残る（D-BOARD-DELETE）。押したあとに知らせても取り返しがつかないので、
@@ -279,11 +279,11 @@ export function ThreadView({
 
   const thread = detail?.thread ?? null
   const posts = detail?.posts ?? []
-  const staff = me?.profile?.role === 'staff'
-  // 運営以外にはお知らせの返信欄そのものを出さない（断り書きも出さない）。
-  const replySectionHidden = thread !== null && isStaffOnlyKind(thread.kind) && !staff
-
-  const canPost = detail?.canPost ?? false
+  const staff = me?.profile?.role === 'staff' && !me.profile.deletedAt
+  const authorMode = useBoardMode()
+  const moderating = staff && authorMode === 'staff'
+  const replySectionHidden = thread !== null && isStaffOnlyKind(thread.kind) && !moderating
+  const canPost = Boolean(detail?.canPost) && !replySectionHidden && (!thread?.locked || moderating)
   // 返信が「行として」在るか。**削除済み・非表示も数える**（D-BOARD-DELETE）。
   // 生きている返信の数（`replyCount`）で判定すると、運営が返信を伏せた瞬間に
   // 「丸ごと削除」へ倒れ、他人の投稿にまで削除の印が付く。
@@ -405,10 +405,10 @@ export function ThreadView({
 
   const submitReply = async () => {
     const body = replyBody.trim()
-    if (sending || body === '') return
+    if (!canPost || sending || body === '') return
     setSending(true)
     setFormError('')
-    const res = await createPost(threadId, { body, replyTo }, getToken)
+    const res = await createPost(threadId, { body, replyTo, authorMode }, getToken)
     setSending(false)
     if (!res.ok) {
       handleFailure(res.code, res.message, 'form')
@@ -510,6 +510,7 @@ export function ThreadView({
   }
 
   const applyPatch = async (patch: ThreadPatchInput) => {
+    if (!moderating) return
     const res = await patchThread(threadId, patch, getToken)
     if (!res.ok) {
       toast.show(res.message)
@@ -520,6 +521,7 @@ export function ThreadView({
   }
 
   const applyModerate = async (input: ModerateInput) => {
+    if (!moderating) return
     const res = await moderate(input, getToken)
     if (!res.ok) {
       toast.show(res.message)
@@ -546,14 +548,17 @@ export function ThreadView({
     >
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-9">
         <div className="mx-auto w-full max-w-3xl pb-20">
-          <button
-            type="button"
-            onClick={onBack}
-            className="mb-4 flex items-center gap-1.5 rounded-md px-1 py-1 text-on-surface-variant text-sm transition-colors hover:text-on-surface"
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            掲示板
-          </button>
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onBack}
+              className="flex items-center gap-1.5 rounded-md px-1 py-1 text-on-surface-variant text-sm transition-colors hover:text-on-surface"
+            >
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              掲示板
+            </button>
+            {staff && <BoardModePicker />}
+          </div>
 
           {loading && (
             <p className="py-16 text-center text-on-surface-variant text-sm">読み込み中…</p>
@@ -620,7 +625,10 @@ export function ThreadView({
                   title={thread.title}
                   body={posts[0]?.body ?? ''}
                   host={thread.author}
-                  event={detail.event}
+                  event={{
+                    ...detail.event,
+                    canCancel: detail.event.canCancel && (thread.mine || moderating),
+                  }}
                   getToken={getToken}
                   refresh={load}
                   onRequireName={() => setNameOpen(true)}
@@ -642,7 +650,7 @@ export function ThreadView({
               )}
 
               <StaffControls
-                staff={staff}
+                staff={moderating}
                 thread={thread}
                 onPatch={applyPatch}
                 onModerate={applyModerate}
@@ -657,7 +665,7 @@ export function ThreadView({
                         post={post}
                         anchorId={anchorOf(post.seq)}
                         now={now}
-                        staff={staff}
+                        staff={moderating}
                         canPost={canPost}
                         signedIn={auth.isSignedIn}
                         busy={busy}
@@ -682,7 +690,7 @@ export function ThreadView({
                           threadId={threadId}
                           version={detail.event.serverNow}
                           count={detail.event.participantCount}
-                          staff={staff}
+                          staff={moderating}
                           getToken={getToken}
                           onReport={auth.isSignedIn ? setReportParticipant : undefined}
                         />
@@ -748,6 +756,14 @@ export function ThreadView({
                     {auth.isSignedIn && me?.profile == null && (
                       <p className="text-on-surface-variant text-xs">
                         はじめての書き込みでは、先に表示名を決めます。
+                      </p>
+                    )}
+
+                    {(staff || authorMode === 'staff') && (
+                      <p className="text-on-surface-variant text-xs">
+                        {authorMode === 'staff'
+                          ? '「運営」名義で公開します。'
+                          : 'ペンネームで公開します。'}
                       </p>
                     )}
 
@@ -931,15 +947,18 @@ function PostCard({
         <span className="tabular-nums">{post.seq}</span>
         {/* 退会した人の投稿は残り、表示名だけが伏せられる（D-BOARD-ACCOUNTDEL）。
             伏せ名だと分かるように、生きている表示名とは色を変える。 */}
-        <span
-          className={cn(
-            'truncate',
-            post.author.retired ? 'text-on-surface-variant/70' : 'font-medium text-on-surface',
-          )}
-        >
-          {post.author.displayName}
-        </span>
-        {post.author.staff && <Badge className="bg-primary text-primary-foreground">運営</Badge>}
+        {post.author.staff ? (
+          <Badge className="bg-primary text-primary-foreground">運営</Badge>
+        ) : (
+          <span
+            className={cn(
+              'truncate',
+              post.author.retired ? 'text-on-surface-variant/70' : 'font-medium text-on-surface',
+            )}
+          >
+            {post.author.displayName}
+          </span>
+        )}
         {time !== '' && <span>{time}</span>}
         {post.replyTo > 0 && (
           <button
@@ -1065,7 +1084,7 @@ interface PostBlockedNoticeProps {
  * **理由の並びは `canPost`（`src/core/board/permission.ts`）に揃える**
  * ＝未ログイン → 投稿禁止 → ロック。揃えておくと、案内に従って直したのに書けない、
  * という食い違いが起きない。ロック中でも staff は書けるので、そのときはサーバの
- * `canPost` が true で返り、ここは描かれない。
+ * `canPost` が true で返っても、追記欄に切り替わるのは運営モードのときだけ。
  *
  * **表示名の未設定はここに出さない。** サーバの `canPost` はプロフィールの有無を見ない
  *（未登録でも true）ので、ここで「表示名を決めてください」と言うと、実際の理由

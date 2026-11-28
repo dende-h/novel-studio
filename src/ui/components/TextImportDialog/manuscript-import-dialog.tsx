@@ -115,13 +115,13 @@ function ImportForm({
   const id = useId()
 
   const pasted = useMemo(() => {
-    if (!paste.trim()) return {}
+    if (!showPaste || !paste.trim()) return {}
     try {
       return { source: readPastedManuscript(paste) }
     } catch (cause) {
       return { error: cause instanceof Error ? cause.message : '貼り付けた原稿を読めません' }
     }
-  }, [paste])
+  }, [paste, showPaste])
   const sources = useMemo(() => {
     const listed = rows
       .flatMap((row) => (row.source ? [{ id: row.id, source: row.source }] : []))
@@ -171,7 +171,7 @@ function ImportForm({
       (row) =>
         row.file && row.source?.episodes.some((episode) => episode.path === active.episode.path),
     )?.file
-  const totalBytes = manuscriptBytes(rows) + textBytes(paste)
+  const totalBytes = manuscriptBytes(rows) + (showPaste ? textBytes(paste) : 0)
   const invalidBody = selected.some(
     (episode) => !episode.body.trim() || !looksLikeText(episode.body),
   )
@@ -351,34 +351,39 @@ function ImportForm({
               >
                 フォルダを選ぶ
               </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                aria-expanded={showPaste}
-                onClick={() => setShowPaste(!showPaste)}
-              >
-                貼り付け
-              </Button>
             </div>
           </fieldset>
-          {showPaste && (
-            <div>
-              <label htmlFor={`${id}-paste`} className="text-sm">
-                貼り付ける原稿
-              </label>
-              <Textarea
-                id={`${id}-paste`}
-                rows={4}
-                value={paste}
-                onChange={(event) => setPaste(event.target.value)}
+          <div className="space-y-2 rounded-lg border border-outline-variant/40 p-3">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={showPaste}
+                disabled={busy || reading}
+                onChange={(event) => setShowPaste(event.target.checked)}
+                className="accent-primary"
               />
-            </div>
-          )}
-          {pasted.error && (
-            <p role="alert" className="text-sm text-destructive">
-              {pasted.error}
-            </p>
-          )}
+              本文を貼り付けて取り込む
+            </label>
+            {showPaste && (
+              <div className="space-y-1">
+                <label htmlFor={`${id}-paste`} className="text-sm">
+                  貼り付ける原稿
+                </label>
+                <Textarea
+                  id={`${id}-paste`}
+                  rows={4}
+                  value={paste}
+                  disabled={busy || reading}
+                  onChange={(event) => setPaste(event.target.value)}
+                />
+              </div>
+            )}
+            {pasted.error && (
+              <p role="alert" className="text-sm text-destructive">
+                {pasted.error}
+              </p>
+            )}
+          </div>
           {reading && (
             <p role="status" className="text-sm">
               原稿を読み込み中…
@@ -509,16 +514,7 @@ function ImportForm({
               <option value="whole">1話にまとめる</option>
             </select>
           </label>
-          <NotationSelect value={notation} onChange={setNotation} />
-          <details className="text-sm">
-            <summary>原稿の取り込み方</summary>
-            <p className="mt-1">
-              カクヨム・なろう・アカツキの原稿ZIPや解凍済みTXTを選べます。ほかのサイトの本文は、TXTを選ぶか、編集画面からコピーして貼り付けてください。
-            </p>
-            <p className="mt-1">
-              PDFの本文・順序・話の区切りは、保存前にプレビューと元のページを見比べてください。文字が抜けたり順序が崩れたりする場合は、TXTを選ぶか、元の編集画面から本文をコピーして貼り付けてください。EPUBは目次と本文を読み取ります。
-            </p>
-          </details>
+          <NotationSelect value={notation} onChange={setNotation} importHelp="work" />
           <label className="flex gap-2 text-sm">
             <input
               type="checkbox"

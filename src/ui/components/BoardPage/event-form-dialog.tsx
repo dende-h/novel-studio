@@ -48,6 +48,7 @@ type EventFormProps = {
 } & (
   | {
       existing?: undefined
+      authorMode?: CreateThreadInput['authorMode']
       onCreate: (
         input: CreateThreadInput,
       ) => Promise<BoardResult<{ threadId: string; startsAt?: number; endsAt?: number }>>
@@ -166,6 +167,9 @@ export function EventFormDialog(props: EventFormProps) {
           </DialogTitle>
           <DialogDescription>
             {ready ? ready.title : '開催日時は日本時間（JST）で指定してください。'}
+            {!ready && !props.existing && props.authorMode === 'staff' && (
+              <> 「運営」名義で公開します。</>
+            )}
           </DialogDescription>
         </DialogHeader>
         {ready && !props.existing ? (

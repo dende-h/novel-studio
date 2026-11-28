@@ -17,6 +17,7 @@ import {
   setDisplayName,
 } from '@/ui/_api/board'
 import { useAuth } from '@/ui/auth/auth-context'
+import { BoardModePicker, useBoardMode } from '@/ui/board/board-mode'
 import { excerptOf, formatBoardTime, KIND_UI } from '@/ui/board/board-ui'
 import { AppShell } from '@/ui/components/AppShell/app-shell'
 import { type NavKey, SideNav } from '@/ui/components/SideNav/side-nav'
@@ -134,6 +135,8 @@ export function BoardPage({
   const [listError, setListError] = useState<string | null>(null)
   const [loadingMore, setLoadingMore] = useState(false)
   const [me, setMe] = useState<BoardMeResponse | null>(null)
+  const staff = auth.isSignedIn && me?.profile?.role === 'staff' && !me.profile.deletedAt
+  const authorMode = useBoardMode()
   const [nameOpen, setNameOpen] = useState(false)
   const [newOpen, setNewOpen] = useState(false)
   const [eventOpen, setEventOpen] = useState(false)
@@ -292,7 +295,7 @@ export function BoardPage({
   }
 
   const handleCreateEvent = async (input: CreateThreadInput) => {
-    const result = await createThread(input, getToken)
+    const result = await createThread({ ...input, authorMode }, getToken)
     if (result.ok) {
       const group = input.event?.startsAt === 'now' ? 'active' : 'upcoming'
       setEventGroup(group)
@@ -308,7 +311,7 @@ export function BoardPage({
   }
 
   const handleCreateThread = async (input: CreateThreadInput): Promise<BoardResult<unknown>> => {
-    const result = await createThread(input, getToken)
+    const result = await createThread({ ...input, authorMode }, getToken)
     if (result.ok) {
       toast.show('スレッドを立てました')
       // **立てたスレが必ず目に入る状態にしてから読み直す。**
@@ -364,7 +367,10 @@ export function BoardPage({
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-9 md:px-10">
         <div className="mx-auto max-w-3xl pb-16">
           <header className="mb-5">
-            <h1 className="font-semibold font-serif text-[26px] text-on-surface">掲示板</h1>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h1 className="font-semibold font-serif text-[26px] text-on-surface">掲示板</h1>
+              {staff && <BoardModePicker />}
+            </div>
             <p className="mt-1 text-[13px] text-on-surface-variant">
               気づいたこと、困っていること、いま書いている作品の話。読むだけならログインは要りません
             </p>
@@ -486,16 +492,15 @@ export function BoardPage({
         initialName={me?.profile?.displayName ?? initialName}
         onSubmit={handleSetName}
       />
-      {/* 立場を渡さないと creatableKindOrder が「お知らせ」を落とすので、
-          staff でも画面から notice スレを立てられなくなる（D-BOARD-NOTICE）。 */}
       <NewThreadDialog
         open={newOpen}
         onOpenChange={setNewOpen}
         onSubmit={handleCreateThread}
-        role={me?.profile?.role}
+        role={authorMode}
       />
       {eventOpen && (
         <EventFormDialog
+          authorMode={authorMode}
           onClose={() => setEventOpen(false)}
           onCreate={handleCreateEvent}
           onOpenThread={onOpenThread}
