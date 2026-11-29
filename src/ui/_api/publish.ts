@@ -1,8 +1,15 @@
+import { prepareGroveBody } from '@/core/exporter/toGroveBody'
 import { buildNovelGamePlayer } from '@/core/exporter/toNovelGame'
 import type { Staging } from '@/core/game'
 import type { UserGameAsset } from '@/core/game/assets'
 import { publicTextOf } from '@/core/glossary'
-import type { Episode, GlossaryEntry, Work, WorkPlatform } from '@/core/schema'
+import {
+  type Episode,
+  type GlossaryEntry,
+  MAX_DESCRIPTION_LENGTH,
+  type Work,
+  type WorkPlatform,
+} from '@/core/schema'
 import { WorkPresentationSchema } from '@/core/schema/work-presentation'
 
 /**
@@ -26,14 +33,14 @@ type GetToken = () => Promise<string | null>
  * v2 で work.platform、v3 で episodes[].visibility（話ごとの公開状態）、
  * v4 で episodes[].game（サウンドノベルの自己完結プレイヤー HTML）、
  * v5 で work.gameAssets（素材の実体を**作品ぶん1回だけ**送り、話は `asset:<id>` で参照）、
- * v8 で work.platform.presentation（気分・キャッチコピー・装丁・帯）を追加。
+ * v8 で work.platform.presentation（気分・キャッチコピー・装丁・帯）と gameUpdate（プレイヤー更新の指定）を追加。
  * v7 は脚本の work.format を追加（小説では従来の版を維持）。
  * v6 で work.gameAssets に**音声**（運営テンプレの BGM・効果音ファイル・`data:audio/…`）を追加。
  *
  * 使わない機能の版は名乗らない（**最小の版で送る**）。先方が新しい版を知らないあいだも
  * 「本文の更新だけは通る」ようにしておく（新しすぎるバンドルは 409 で弾かれる契約）。
  */
-const SCHEMA_VERSION_WITH_PRESENTATION = 8
+const SCHEMA_VERSION_WITH_GAME_UPDATE = 8
 const SCHEMA_VERSION_WITH_FORMAT = 7
 const SCHEMA_VERSION_WITH_AUDIO_ASSETS = 6
 const SCHEMA_VERSION_WITH_SHARED_ASSETS = 5
@@ -191,11 +198,6 @@ export function novelGameEpisodeOf(
   return map?.[episodeId] === true
 }
 
-/** サウンドノベルにする話が1つでもあるか（作品ぜんたいの切り替えは持たない）。 */
-export function hasNovelGameEpisodes(map: Record<string, boolean> | undefined): boolean {
-  return Object.values(map ?? {}).some(Boolean)
-}
-
 /** 演出譜が「付いている」と言えるか（器だけ作られて中身が空のものは数えない）。 */
 export function hasStagingCues(staging: Staging | undefined): boolean {
   return (staging?.cues.length ?? 0) > 0
@@ -295,10 +297,13 @@ export function toBundleWork(work: Work, novelGame?: NovelGameBundleInput): Bund
   } = work
   const payload = toPlatformPayload(work.platform)
   const sendable = toBundleGlossary(glossary)
-  let episodes = toBundleEpisodes(work).episodes
+  let episodes = toBundleEpisodes(work).episodes.map((episode) => ({
+    ...episode,
+    blocks: prepareGroveBody(episode.blocks).blocks,
+  }))
   let gameAssets: BundleGameAsset[] = []
   if (novelGame) {
-    const attached = attachEpisodeGames(work, episodes, novelGame)
+    const attached = attachEpisodeGames({ ...work, episodes }, episodes, novelGame)
     episodes = attached.episodes
     gameAssets = attached.assets
   }
@@ -330,25 +335,32 @@ export function describePublishBlocked(reason: PublishBlockedReason): string {
   return '投稿は保存できましたが、この作品は コトノハ-grove- の運営が非表示にしているため公開できません。コトノハ-grove- の管理画面をご確認ください。'
 }
 
-/**
- * 作品を platform へ送る（work.platform に投稿設定を載せて渡す）。
- * novelGame を渡すと、公開する話へサウンドノベル（プレイヤー HTML）を添えて v4 で送る
- * （渡さなければ従来どおり v2/v3＝先方が v4 を知らなくても本文の更新は通る）。
- */
+/** 取り込み済みの作品やライブラリからの再送でも、投稿時に同じ上限を使う。 */
+export function validatePublishDescription(description: string): string | null {
+  return description.length > MAX_DESCRIPTION_LENGTH
+    ? `あらすじは${MAX_DESCRIPTION_LENGTH}字までです。公開の管理で短くしてから、もう一度お試しください。`
+    : null
+}
+
+/** 作品を送る。'preserve' は公開先にあるプレイヤーを維持する指定（契約 v8）。 */
 export async function publishWorkToPlatform(
   getToken: GetToken,
   work: Work,
-  novelGame?: NovelGameBundleInput,
+  game?: NovelGameBundleInput | 'preserve',
 ): Promise<PublishResult> {
   if (!PLATFORM_ORIGIN) {
     return { ok: false, message: '公開先が設定されていません' }
   }
+
+  const descriptionError = validatePublishDescription(work.description ?? '')
+  if (descriptionError) return { ok: false, message: descriptionError }
 
   const jwt = await getToken()
   if (!jwt) {
     return { ok: false, message: '公開するにはサインインが必要です' }
   }
 
+  const novelGame = game === 'preserve' ? undefined : game
   const bundleWork = toBundleWork(work, novelGame)
   // 「やめた」の宣言（enabled: false）でも v4 を名乗る＝先方が既存プレイヤーを消せる。
   // 宣言は作品が下書きでも有効（attachEpisodeGames の注記を参照）
@@ -358,28 +370,32 @@ export async function publishWorkToPlatform(
       work.episodes.length > 0 &&
       (work.platform?.visibility === 'public' || novelGame.enabled === false))
   const withPresentation = bundleWork.platform?.presentation !== undefined
+  // 脚本は v7 でも送れるが、下書き化で v7 を使うと grove が同梱されていないプレイヤーを外す。
+  const preserveGames =
+    game === 'preserve' ||
+    (bundleWork.format === 'script' && work.platform?.visibility === 'draft' && !withGame)
+  const withAudio = bundleWork.gameAssets?.some((a) => a.dataUrl.startsWith('data:audio/'))
+  const withImages = bundleWork.gameAssets?.some((a) => a.dataUrl.startsWith('data:image/'))
+  const schemaVersion = Math.max(
+    withPresentation || preserveGames ? SCHEMA_VERSION_WITH_GAME_UPDATE : SCHEMA_VERSION_BASE,
+    bundleWork.format ? SCHEMA_VERSION_WITH_FORMAT : SCHEMA_VERSION_BASE,
+    withAudio ? SCHEMA_VERSION_WITH_AUDIO_ASSETS : SCHEMA_VERSION_BASE,
+    bundleWork.gameAssets ? SCHEMA_VERSION_WITH_SHARED_ASSETS : SCHEMA_VERSION_BASE,
+    withGame ? SCHEMA_VERSION_WITH_GAME : SCHEMA_VERSION_BASE,
+    bundleWork.episodes.some((episode) => episode.visibility !== undefined)
+      ? SCHEMA_VERSION_WITH_EPISODES
+      : SCHEMA_VERSION_BASE,
+  )
   let res: Response
   try {
     res = await fetch(`${PLATFORM_ORIGIN}/api/import/kotonoha`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        // 脚本は v7。素材をまとめて送るときだけ v5、その中に音声（効果音ファイル）があるときだけ v6。
-        // テンプレだけの作品は v4 のまま＝使わない版は名乗らない
-        schemaVersion: withPresentation
-          ? SCHEMA_VERSION_WITH_PRESENTATION
-          : bundleWork.format
-            ? SCHEMA_VERSION_WITH_FORMAT
-            : bundleWork.gameAssets
-              ? bundleWork.gameAssets.some((a) => a.dataUrl.startsWith('data:audio/'))
-                ? SCHEMA_VERSION_WITH_AUDIO_ASSETS
-                : SCHEMA_VERSION_WITH_SHARED_ASSETS
-              : withGame
-                ? SCHEMA_VERSION_WITH_GAME
-                : toBundleEpisodes(work).declared
-                  ? SCHEMA_VERSION_WITH_EPISODES
-                  : SCHEMA_VERSION_BASE,
-        ...(withPresentation && withGame ? { gameUpdate: true } : {}),
+        schemaVersion,
+        ...(schemaVersion >= SCHEMA_VERSION_WITH_GAME_UPDATE && withGame
+          ? { gameUpdate: true }
+          : {}),
         work: bundleWork,
       }),
     })
@@ -410,19 +426,36 @@ export async function publishWorkToPlatform(
     }
   }
 
-  // 先方がまだこの版（v4＝サウンドノベル・v6＝音声の素材）を知らないときの案内
-  //（supported を添えて返る契約）。v5 までは知っていて v6 だけ知らないなら、BGM・効果音を外せば通る
   if (payload.error === 'unsupported-schema-version') {
     const supported = typeof payload.supported === 'number' ? payload.supported : 0
+    const steps: string[] = []
+    if (withPresentation && supported < SCHEMA_VERSION_WITH_GAME_UPDATE) {
+      steps.push('公開の管理で「見た目の送信設定をすべて外す」を選んでください。')
+    }
+    if (bundleWork.format && supported < SCHEMA_VERSION_WITH_FORMAT) {
+      steps.push('作品情報で形式を小説に変更してください。')
+    }
+    if (
+      withGame &&
+      (supported < SCHEMA_VERSION_WITH_GAME ||
+        (withImages && supported < SCHEMA_VERSION_WITH_SHARED_ASSETS))
+    ) {
+      if (novelGame?.enabled !== false)
+        steps.push('話ごとの「サウンドノベル」をすべて切ってください。')
+    } else if (withAudio && supported < SCHEMA_VERSION_WITH_AUDIO_ASSETS) {
+      steps.push('演出から BGM と効果音を外してください。')
+    }
+    if (
+      (preserveGames && supported < SCHEMA_VERSION_WITH_GAME_UPDATE) ||
+      (novelGame?.enabled === false && supported < SCHEMA_VERSION_WITH_GAME)
+    ) {
+      steps.push('プレイヤーの設定を反映するには、公開先の更新をお待ちください。')
+    }
     return {
       ok: false,
-      message: bundleWork.platform?.presentation
-        ? '公開先がまだ作品の見た目の設定に対応していません。設定を外せば投稿できます。'
-        : bundleWork.format && supported < SCHEMA_VERSION_WITH_FORMAT
-          ? '公開先がまだ脚本の体裁に対応していません。作品情報で形式を小説にしてから、もう一度お試しください。'
-          : supported >= SCHEMA_VERSION_WITH_SHARED_ASSETS
-            ? '公開先がまだ音の素材（BGM・効果音）に対応していません。演出から BGM と効果音を外してから、もう一度お試しください。'
-            : '公開先がまだサウンドノベル公開に対応していません。話ごとの「サウンドノベル」をすべて切ってから、もう一度お試しください。',
+      message:
+        '公開先がこの投稿形式に対応していません。' +
+        (steps.length ? steps.join('') : '公開先の更新をお待ちください。'),
     }
   }
   const message = typeof payload.message === 'string' ? payload.message : defaultMessage(res.status)

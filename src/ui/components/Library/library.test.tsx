@@ -330,8 +330,7 @@ describe('Library コトノハ-grove- への投稿導線', () => {
     })
   })
 
-  it('サウンドノベルにする話がある作品は、公開へ戻すときも v4 で送る', async () => {
-    // 作品ぜんたいの切り替えは無い。ここの判断も「話ごとの記録に true があるか」で決まる
+  it('サウンドノベルにする話がある作品も、公開へ戻すときは v8 でプレイヤーを維持する', async () => {
     const LibraryWithPlatform = await loadLibraryWithPlatform()
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ ok: true, published: true, manageUrl: '/dashboard' }), {
@@ -365,8 +364,6 @@ describe('Library コトノハ-grove- への投稿導線', () => {
         isMember={false}
         onboarded={false}
         activityRepo={fakeActivityRepo}
-        stagingRepo={{ get: async () => undefined, listByWork: async () => [] }}
-        gameAssetRepo={{ list: async () => [] }}
       />,
     )
 
@@ -377,10 +374,16 @@ describe('Library コトノハ-grove- への投稿導線', () => {
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     const sent = JSON.parse(init.body as string) as {
       schemaVersion: number
-      work: { episodes: { game?: { html: string } }[] }
+      work: { episodes: { visibility: string }[] }
     }
-    expect(sent.schemaVersion).toBe(4)
-    expect(sent.work.episodes[0]?.game?.html).toContain('<!doctype html>')
+    expect(sent.schemaVersion).toBe(8)
+    expect(sent).not.toHaveProperty('gameUpdate')
+    expect(sent.work).not.toHaveProperty('gameAssets')
+    expect(sent.work.episodes[0]).toMatchObject({ id: episodeId, visibility: 'public' })
+    expect(sent.work.episodes[0]).not.toHaveProperty('game')
+    await waitFor(() =>
+      expect(store.getSnapshot().work?.platform?.novelGameEpisodes).toEqual({ [episodeId]: true }),
+    )
   })
 
   it('公開中の作品は「非公開（下書き）に戻す」を出し、draft で送り直す', async () => {
@@ -412,6 +415,8 @@ describe('Library コトノハ-grove- への投稿導線', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     const sent = JSON.parse(init.body as string) as { work: { platform?: Record<string, unknown> } }
+    expect(sent).toMatchObject({ schemaVersion: 8 })
+    expect(sent).not.toHaveProperty('gameUpdate')
     expect(sent.work.platform).toMatchObject({ visibility: 'draft' })
     await waitFor(() => expect(screen.queryByText('公開中')).toBeNull())
   })

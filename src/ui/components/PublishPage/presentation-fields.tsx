@@ -9,15 +9,14 @@ import {
 import { Button } from '@/ui/components/ui/button'
 import { Input } from '@/ui/components/ui/input'
 import { Label } from '@/ui/components/ui/label'
-import { Switch } from '@/ui/components/ui/switch'
 
 type Mood = NonNullable<WorkPresentation['mood']>
 
 const moodDirections: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0],
   ArrowRight: [1, 0],
-  ArrowUp: [0, 1],
-  ArrowDown: [0, -1],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
 }
 
 function axis(value: number): number {
@@ -29,7 +28,7 @@ function MoodPad({
   onChange,
 }: {
   mood: WorkPresentation['mood']
-  onChange: (mood: Mood | null) => void
+  onChange: (mood: Mood | null | undefined) => void
 }) {
   const instructionsId = useId()
   const valueId = useId()
@@ -41,7 +40,7 @@ function MoodPad({
         キーボードでは矢印キーで移動し、Enter または Space で中央を選択・解除できます。
       </p>
       <div className="max-w-sm space-y-1 text-center text-on-surface-variant text-xs">
-        <div>テンポよく進む（会話多め）</div>
+        <div>じっくり読む（描写豊か）</div>
         <button
           type="button"
           aria-label="気分を選ぶ"
@@ -55,7 +54,7 @@ function MoodPad({
             const rect = event.currentTarget.getBoundingClientRect()
             if (rect.width === 0 || rect.height === 0) return
             const tone = axis(((event.clientX - rect.left) / rect.width) * 100)
-            const pace = axis((1 - (event.clientY - rect.top) / rect.height) * 100)
+            const pace = axis(((event.clientY - rect.top) / rect.height) * 100)
             onChange(mood?.tone === tone && mood.pace === pace ? null : { tone, pace })
           }}
           onKeyDown={(event) => {
@@ -85,7 +84,7 @@ function MoodPad({
               className="pointer-events-none absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface-container-lowest bg-primary"
               style={{
                 left: `clamp(8px, ${mood.tone}%, 100% - 8px)`,
-                top: `clamp(8px, ${100 - mood.pace}%, 100% - 8px)`,
+                top: `clamp(8px, ${mood.pace}%, 100% - 8px)`,
               }}
             />
           )}
@@ -94,7 +93,7 @@ function MoodPad({
           <span className="text-left">しっとり・落ち着いた</span>
           <span className="text-right">明るい・あたたかい</span>
         </div>
-        <div>じっくり読む（描写豊か）</div>
+        <div>テンポよく進む（会話多め）</div>
       </div>
       <p id={valueId} aria-live="polite" className="text-on-surface-variant text-xs tabular-nums">
         {mood
@@ -103,12 +102,31 @@ function MoodPad({
             ? '公開先の気分を解除'
             : '公開先の気分を維持'}
       </p>
-      {mood && (
-        <Button type="button" variant="outline" size="sm" onClick={() => onChange(null)}>
-          気分を解除
-        </Button>
-      )}
+      <div className="flex flex-wrap gap-2">
+        {mood && (
+          <Button type="button" variant="outline" size="sm" onClick={() => onChange(null)}>
+            気分を解除
+          </Button>
+        )}
+        {mood !== undefined && (
+          <KeepSettingButton label="気分" onClick={() => onChange(undefined)} />
+        )}
+      </div>
     </div>
+  )
+}
+
+function KeepSettingButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      aria-label={`${label}は公開先の設定を維持`}
+      onClick={onClick}
+    >
+      公開先の設定を維持
+    </Button>
   )
 }
 
@@ -121,7 +139,7 @@ function PresentationText({
   label: string
   max: number
   value: string | null | undefined
-  onChange: (value: string | null) => void
+  onChange: (value: string | null | undefined) => void
 }) {
   const id = useId()
   return (
@@ -136,9 +154,12 @@ function PresentationText({
         id={id}
         value={value ?? ''}
         aria-describedby={`${id}-remaining`}
-        placeholder={value === null ? '公開先の文言を解除' : undefined}
+        placeholder={value === null ? '公開先の文言を解除' : '公開先の設定を維持'}
         onChange={(event) => onChange([...event.target.value].slice(0, max).join('') || null)}
       />
+      {value !== undefined && (
+        <KeepSettingButton label={label} onClick={() => onChange(undefined)} />
+      )}
     </div>
   )
 }
@@ -237,20 +258,21 @@ export function PresentationFields({
             value={value.obiText}
             onChange={(obiText) => onChange({ ...value, obiText })}
           />
-          <div className="flex flex-wrap items-center gap-2">
-            <Switch
+          <div className="min-w-0 space-y-2">
+            <Label htmlFor={obiId}>帯の表示</Label>
+            <select
               id={obiId}
-              checked={value.showObi === true}
-              onCheckedChange={(showObi) => onChange({ ...value, showObi })}
-            />
-            <Label htmlFor={obiId}>帯を出す</Label>
-            <span className="text-on-surface-variant text-xs">
-              {value.showObi === undefined
-                ? '公開先の設定を維持'
-                : value.showObi
-                  ? '表示する'
-                  : '表示しない'}
-            </span>
+              className="block w-full rounded-md border border-outline-variant bg-surface-container-lowest p-2 text-on-surface text-sm"
+              value={value.showObi === undefined ? '' : String(value.showObi)}
+              onChange={(event) => {
+                const next = event.target.value
+                onChange({ ...value, showObi: next === '' ? undefined : next === 'true' })
+              }}
+            >
+              <option value="">公開先の設定を維持（既定は表示）</option>
+              <option value="true">表示する</option>
+              <option value="false">表示しない</option>
+            </select>
           </div>
         </div>
       </details>

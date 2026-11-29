@@ -207,12 +207,19 @@ describe('handleMcpMessage — 書き込み', () => {
     )
   })
 
-  it('get_work は記法のまま返し、そのまま set_episode へ書き戻してもルビ・傍点・参照が残る', async () => {
+  it('get_work と set_episode の往復で記法と文字としての《》が残る', async () => {
     const { deps: d, get } = makeDeps(snapshot([work()]))
-    const body = '｜結賀小夏《ゆいがこなつ》は顎《あご》を《《撫でた》》。[[アカリ]]'
+    const body =
+      '｜結賀小夏《ゆいがこなつ》は顎《あご》を《《撫でた》》。[[アカリ]] 漢字\\!《本文》'
     await handleMcpMessage(call('set_episode', { work_id: 'w1', episode_id: 'e1', body }), d)
     const read = contentText(await handleMcpMessage(call('get_work', { work_id: 'w1' }), d))
-    expect(read).toContain('結賀小夏《ゆいがこなつ》は顎《あご》を《《撫でた》》。[[アカリ]]')
+    expect(read).toContain(
+      '結賀小夏《ゆいがこなつ》は顎《あご》を《《撫でた》》。[[アカリ]] 漢字\\!《本文》',
+    )
+    expect(read).toContain('直後の記号を本文の文字として扱う印')
+    expect(MCP_TOOLS.find((tool) => tool.name === 'get_work')?.description).toContain(
+      '漢字\\!《かんじ》',
+    )
     const before = get()?.works[0]?.episodes[0]?.blocks.map((b) => b.inlines)
     const echoed = read.split('## 第一話\n\n')[1] ?? ''
     await handleMcpMessage(

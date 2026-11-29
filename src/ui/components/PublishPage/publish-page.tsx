@@ -8,6 +8,7 @@ import {
   LoaderCircle,
 } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { prepareGroveBody } from '@/core/exporter/toGroveBody'
 import { GAME_FEATURES } from '@/core/game/features'
 import { mergeBackgroundCatalog, mergeBgmCatalog, mergeSeCatalog } from '@/core/game/templates'
 import {
@@ -33,6 +34,7 @@ import {
   PLATFORM_ORIGIN,
   type PublishResult,
   publishWorkToPlatform,
+  validatePublishDescription,
 } from '@/ui/_api/publish'
 import { triggerDownload } from '@/ui/_utils/download'
 import { episodeKakuyomuExport, episodeNarouExport, workEpubExport } from '@/ui/_utils/exporters'
@@ -211,6 +213,15 @@ export function PublishPage({
   }, [isSignedIn, getToken])
 
   const episodes = work?.episodes ?? []
+  const manuscriptChanges = useMemo(
+    () =>
+      episodes.flatMap((episode) => {
+        const { changes } = prepareGroveBody(episode.blocks)
+        return changes.length > 0 ? [{ episode, changes }] : []
+      }),
+    [episodes],
+  )
+  const descriptionError = validatePublishDescription(description)
   const tags = parseTags(tagsText)
   const tagError = validateTags(tags)
   const declarationsOk = canPublishPublicly({
@@ -225,7 +236,12 @@ export function PublishPage({
   // 取れていないとき（未サインイン・通信断）は空文字＝名前の話をしない。
   const authorName = isSignedIn && author?.isAuthor ? author.penName : ''
   const canSubmit =
-    work !== null && isSignedIn && !pending && tagError === null && !blockedByDeclarations
+    work !== null &&
+    isSignedIn &&
+    !pending &&
+    tagError === null &&
+    descriptionError === null &&
+    !blockedByDeclarations
 
   const publicCount = useMemo(
     () =>
@@ -651,8 +667,15 @@ export function PublishPage({
               placeholder="読者が最初に読む紹介文（任意）"
               rows={4}
               maxLength={MAX_DESCRIPTION_LENGTH}
+              aria-invalid={descriptionError !== null}
+              aria-describedby={descriptionError ? `${uid}-description-error` : undefined}
               className="max-h-40"
             />
+            {descriptionError && (
+              <p id={`${uid}-description-error`} className="text-destructive text-xs">
+                あらすじを{MAX_DESCRIPTION_LENGTH}字以内に短くすると、投稿できます。
+              </p>
+            )}
           </div>
 
           <PresentationFields value={presentation} onChange={setPresentation} disabled={pending} />
@@ -792,6 +815,32 @@ export function PublishPage({
           )}
         </section>
 
+        {manuscriptChanges.length > 0 && (
+          <details className="space-y-3 rounded-xl border border-outline-variant/40 p-5 text-sm">
+            <summary className="cursor-pointer font-medium">
+              投稿時に変換する記法（{manuscriptChanges.length}話）
+            </summary>
+            <p className="text-on-surface-variant">
+              挿絵の位置には「【挿絵】」を入れます。装飾・改ページ・リンクなどのタグは外し、
+              章名や表示する文言は残します。
+            </p>
+            <ul className="max-h-64 space-y-3 overflow-y-auto">
+              {manuscriptChanges.map(({ episode, changes }) => (
+                <li key={episode.id}>
+                  <p className="font-medium">{episode.title}</p>
+                  <ul className="mt-1 space-y-1 text-on-surface-variant text-xs">
+                    {changes.map(({ line, offset, raw, replacement }) => (
+                      <li key={`${line}-${offset}`} className="break-all">
+                        {line}行目 <code>{raw}</code> → {replacement || '除去'}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+
         {result ? <PublishResultPanel result={result} /> : null}
 
         {/* 反映はここだけ。設定をいじった時点では何も起きない */}
@@ -829,15 +878,19 @@ export function PublishPage({
         onOpenChange={setConfirmOpen}
         title={visibility === 'public' ? 'この内容で公開しますか？' : '下書きに戻しますか？'}
         description={
-          visibility === 'public'
-            ? `「${work.title}」を${
-                authorName === '' ? '' : `、作者名「${authorName}」で`
-              }公開します。${publicCount}話が読者に見えるようになります${
-                episodes.length - publicCount > 0
-                  ? `（${episodes.length - publicCount}話は非公開のまま）`
-                  : ''
-              }。本文もいまの内容で置き換わります。`
-            : `「${work.title}」を下書きに戻します。読者からは見えなくなります（いいね・コメントは残ります）。`
+          <>
+            {visibility === 'public'
+              ? `「${work.title}」を${
+                  authorName === '' ? '' : `、作者名「${authorName}」で`
+                }公開します。${publicCount}話が読者に見えるようになります${
+                  episodes.length - publicCount > 0
+                    ? `（${episodes.length - publicCount}話は非公開のまま）`
+                    : ''
+                }。本文もいまの内容で置き換わります。`
+              : `「${work.title}」を下書きに戻します。読者からは見えなくなります（いいね・コメントは残ります）。`}
+            {manuscriptChanges.length > 0 &&
+              ' 本文は、公開の管理に表示したとおりに記法を変換して送ります。'}
+          </>
         }
         confirmLabel={visibility === 'public' ? '公開する' : '下書きに戻す'}
         destructive={false}

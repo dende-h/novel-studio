@@ -49,7 +49,7 @@ export function workToPlainText(work: Work, opts: { notation?: boolean } = {}): 
   if (work.author) meta.push(`著者: ${work.author}`)
   if (opts.notation)
     meta.push(
-      '本文の記法: ｜漢字《よみ》（漢字だけなら 漢字《よみ》）はルビ、《《語》》は傍点、[[名前]] は用語集への参照。set_episode へはこの記法のまま渡す。',
+      '本文の記法: ｜漢字《よみ》（漢字だけなら 漢字《よみ》）はルビ、《《語》》は傍点、[[名前]] は用語集への参照。\\! は直後の記号を本文の文字として扱う印（例: 漢字\\!《かんじ》）。set_episode へは \\! を残して記法のまま渡す。',
     )
 
   if (work.format === 'script')
