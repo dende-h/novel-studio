@@ -1,8 +1,8 @@
 import type { Block, Inline } from '../schema'
-import { hamelnTag } from '../sites/hameln-notation'
 import { type IllustrationReference, illustrationReferences } from '../sites/illustrations'
 import { writeLiteralNotation } from '../sites/literal-notation'
 import { type PostingSiteId, postingProfile } from '../sites/portability'
+import { postingTags } from '../sites/posting-tags'
 
 export interface PostingOptions {
   illustrations?: 'list' | 'markers'
@@ -83,25 +83,11 @@ export function toPostingSite(
         line += convertTags(value.slice(start), start)
         column += value.length
       }
-      const pixivTag =
-        /\[(?:newpage|(?:b|i|chapter|jump|jumpuri):[^\]\n]+)\]|\[\[jumpuri:[^\]\n]+\]\]|<\/?(?:b|i|u|s)>|\{(?:LINK|URL)[^}\n]+\}/gi
       function convertTags(value: string, offset: number) {
         let result = ''
         let start = 0
-        const tags = new RegExp(`${pixivTag.source}|${hamelnTag.source}`, 'gi')
-        for (const match of value.matchAll(tags)) {
+        for (const match of postingTags(value)) {
           const original = match[0]
-          const tag = /^《(\/?)([a-z]+)(?::[^《》]+)?》$/i.exec(original)
-          if (tag && tag[2] && tag[2] !== 'hr' && tag[2] !== 'id') {
-            const matching = tag[1]
-              ? new RegExp('《' + tag[2] + '(?::[^《》]+)?》', 'i').test(
-                  value.slice(0, match.index),
-                )
-              : value
-                  .toLowerCase()
-                  .includes('《/' + tag[2].toLowerCase() + '》', match.index + original.length)
-            if (!matching) continue
-          }
           result += plain(value.slice(start, match.index), offset + start)
           const styled = /^\[([bi]):([^\]]+)\]$/i.exec(original)
           if (site === 'pixiv' && original.startsWith('[')) result += original

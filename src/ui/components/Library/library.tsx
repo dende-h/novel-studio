@@ -17,15 +17,11 @@ import { localDateKey, summarize } from '@/core/activity'
 import { decideBackupNudge, type NudgeDecision } from '@/core/nudge/backup-nudge'
 import type { WorkFormat, WorkPlatform } from '@/core/schema'
 import type { ActivityRepository } from '@/core/storage/activityRepository'
-import type { GameAssetRepository } from '@/core/storage/gameAssetRepository'
-import type { StagingRepository } from '@/core/storage/stagingRepository'
 import type { WorkSummary } from '@/core/storage/workRepository'
 import { cn } from '@/lib/utils'
 import {
   describePublishBlocked,
-  hasNovelGameEpisodes,
   isPublishAvailable,
-  type NovelGameBundleInput,
   publishWorkToPlatform,
 } from '@/ui/_api/publish'
 import { triggerDownload } from '@/ui/_utils/download'
@@ -102,10 +98,6 @@ interface LibraryProps {
   activityRepo: ActivityRepository
   /** 案内モーダルの「クラウドバックアップを利用する場合はこちら」導線（無料の人向け・未指定なら非表示）。 */
   onOpenCloudPlan?: () => void
-  /** 保存済みの演出譜（サウンドノベル書き出し・公開切替の v4 再送に載せる）。 */
-  stagingRepo?: Pick<StagingRepository, 'get' | 'listByWork'>
-  /** 持ち込み背景（演出が指す分だけ zip・v4 バンドルに同梱される）。 */
-  gameAssetRepo?: Pick<GameAssetRepository, 'list'>
   /** 見出しの下に出す案内（解約後の復元猶予など）。無ければ何も出さない。 */
   notice?: React.ReactNode
 }
@@ -166,8 +158,6 @@ export function Library({
   onboarded,
   activityRepo,
   onOpenCloudPlan,
-  stagingRepo,
-  gameAssetRepo,
   notice,
 }: LibraryProps) {
   const state = useEditorStore(store)
@@ -306,22 +296,7 @@ export function Library({
         ...work.platform,
         visibility: summary.platform?.visibility === 'public' ? 'draft' : 'public',
       }
-      // サウンドノベルにする話がある作品を公開へ戻すときは、プレイヤーも作り直して v4 で送る。
-      // 渡さないと v3（先方は据え置き）になり、本文だけ新しくプレイヤーが古いまま残る。
-      // 前回は載せたが今は1話も選ばれていない作品でも v4 で送る＝先方が古い分を外せる
-      let gameInput: NovelGameBundleInput | undefined
-      if (
-        platform.visibility === 'public' &&
-        (hasNovelGameEpisodes(platform.novelGameEpisodes) || platform.novelGame === true) &&
-        stagingRepo &&
-        gameAssetRepo
-      ) {
-        gameInput = {
-          stagings: await stagingRepo.listByWork(work.id),
-          gameAssets: await gameAssetRepo.list(),
-        }
-      }
-      const res = await publishWorkToPlatform(getToken, { ...work, platform }, gameInput)
+      const res = await publishWorkToPlatform(getToken, { ...work, platform }, 'preserve')
       if (!res.ok) {
         show(res.message)
         return

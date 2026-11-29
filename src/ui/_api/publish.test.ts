@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { blocksToNotation } from '@/core/exporter/blocksToNotation'
+import { parseExternalNotation } from '@/core/importer/site-notation'
 import { parseEpisodeBody } from '@/core/parser/parseNotation'
 import type { Work } from '@/core/schema'
 
@@ -671,6 +673,15 @@ describe('契約 v5（素材は作品ぶん1回だけ・話は asset:<id> で参
     expression: '通常',
     createdAt: 1,
   }
+  const se = {
+    id: 'tpl-se-weather-rain',
+    kind: 'se' as const,
+    name: '雨（強）',
+    dataUrl: 'data:audio/mpeg;base64,SUQz',
+    tone: ['#000000', '#000000', '#000000'] as [string, string, string],
+    preset: 'preset:se/weather-rain',
+    createdAt: 1,
+  }
   const twoEpisodeWork = (): Work => ({
     id: 'w1',
     title: '作品',
@@ -732,15 +743,6 @@ describe('契約 v5（素材は作品ぶん1回だけ・話は asset:<id> で参
       .mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
 
-    const se = {
-      id: 'tpl-se-weather-rain',
-      kind: 'se' as const,
-      name: '雨（強）',
-      dataUrl: 'data:audio/mpeg;base64,SUQz',
-      tone: ['#000000', '#000000', '#000000'] as [string, string, string],
-      preset: 'preset:se/weather-rain',
-      createdAt: 1,
-    }
     await publishWorkToPlatform(async () => 'jwt', twoEpisodeWork(), {
       stagings: [
         {
@@ -761,20 +763,37 @@ describe('契約 v5（素材は作品ぶん1回だけ・話は asset:<id> で参
     expect(body.work.episodes[0].game.html).toContain('asset:tpl-se-weather-rain')
   })
 
-  it('先方が v5 までしか知らないときは、効果音を外せば通ると案内する', async () => {
+  it.each([
+    3, 4, 5, 6, 7,
+  ])('v%s の公開先への再送で必要な変更を一度に案内する', async (supported) => {
     const { publishWorkToPlatform } = await loadModule()
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify({ error: 'unsupported-schema-version', supported: 5 }), {
-          status: 409,
-        }),
-      ),
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: 'unsupported-schema-version', supported }), {
+        status: 409,
+      }),
     )
-    const res = await publishWorkToPlatform(async () => 'jwt', twoEpisodeWork(), novelGame())
-    expect(res.ok).toBe(false)
-    if (res.ok) return
-    expect(res.message).toContain('効果音')
+    vi.stubGlobal('fetch', fetchMock)
+    const source = twoEpisodeWork()
+    const game = novelGame()
+    const stagings = game.stagings.map((staging) => ({
+      ...staging,
+      cues: staging.cues.map((cue) => ({ ...cue, se: se.preset })),
+    }))
+    const result = await publishWorkToPlatform(
+      async () => 'jwt',
+      {
+        ...source,
+        format: 'script',
+        platform: { ...source.platform, presentation: { showObi: true } },
+      },
+      { stagings, gameAssets: [asset, se] },
+    )
+    expect(fetchMock).toHaveBeenCalledOnce()
+    if (result.ok) throw new Error('409 を受け取れませんでした')
+    expect(result.message).toContain('見た目の送信設定をすべて外す')
+    expect(result.message.includes('形式を小説に変更')).toBe(supported < 7)
+    expect(result.message.includes('サウンドノベル」をすべて切って')).toBe(supported < 5)
+    expect(result.message.includes('BGM と効果音を外して')).toBe(supported === 5)
   })
 
   it('持ち込み素材を使わない作品は v4 のまま（使わない版は名乗らない）', async () => {
@@ -857,8 +876,7 @@ it('v7未対応の公開先では脚本向けの案内を表示する', async ()
   )
   expect(await publishWorkToPlatform(async () => 'jwt', { ...work, format: 'script' })).toEqual({
     ok: false,
-    message:
-      '公開先がまだ脚本の体裁に対応していません。作品情報で形式を小説にしてから、もう一度お試しください。',
+    message: '公開先がこの投稿形式に対応していません。作品情報で形式を小説に変更してください。',
   })
 })
 
@@ -912,7 +930,8 @@ describe('作品の見た目（契約 v8）', () => {
       }),
     ).toEqual({
       ok: false,
-      message: '公開先がまだ作品の見た目の設定に対応していません。設定を外せば投稿できます。',
+      message:
+        '公開先がこの投稿形式に対応していません。公開の管理で「見た目の送信設定をすべて外す」を選んでください。',
     })
     await publishWorkToPlatform(async () => 'jwt', { ...script, platform: { presentation: {} } })
     const [first, second] = fetchMock.mock.calls.map(([, request]) => JSON.parse(request.body))
@@ -921,4 +940,66 @@ describe('作品の見た目（契約 v8）', () => {
     expect(second.schemaVersion).toBe(7)
     expect(second.work).not.toHaveProperty('platform')
   })
+})
+
+it.each([
+  false,
+  true,
+])('脚本の下書き化でプレイヤーの明示解除だけを反映する（解除: %s）', async (clear) => {
+  const { publishWorkToPlatform } = await loadModule()
+  const fetchMock = vi.fn().mockResolvedValue(new Response('{}'))
+  vi.stubGlobal('fetch', fetchMock)
+  await publishWorkToPlatform(
+    async () => 'jwt',
+    {
+      ...work,
+      format: 'script',
+      platform: { visibility: 'draft', novelGame: true, novelGameEpisodes: { e1: true } },
+      episodes: [{ id: 'e1', title: '第一話', blocks: parseEpisodeBody('「おはよう」') }],
+    },
+    clear ? { stagings: [], gameAssets: [], enabled: false } : undefined,
+  )
+  const body = JSON.parse(fetchMock.mock.calls[0]?.[1].body)
+  expect(body.schemaVersion).toBe(clear ? 7 : 8)
+  expect(body).not.toHaveProperty('gameUpdate')
+  expect(body.work.episodes[0]).not.toHaveProperty('game')
+  expect(body.work.platform.visibility).toBe('draft')
+})
+
+it('長いあらすじは公開の管理を経由しない送信でも止める', async () => {
+  const { publishWorkToPlatform } = await loadModule()
+  const fetchMock = vi.fn().mockResolvedValue(new Response('{}'))
+  vi.stubGlobal('fetch', fetchMock)
+  const getToken = vi.fn(async () => 'jwt')
+  const description = 'あ'.repeat(251)
+  const result = await publishWorkToPlatform(getToken, { ...work, description })
+  expect(result).toMatchObject({ ok: false, message: expect.stringContaining('250字まで') })
+  expect(getToken).not.toHaveBeenCalled()
+  expect(fetchMock).not.toHaveBeenCalled()
+  expect(
+    (await publishWorkToPlatform(getToken, { ...work, description: description.slice(1) })).ok,
+  ).toBe(true)
+  expect(fetchMock).toHaveBeenCalledOnce()
+})
+
+it('取り込んだタグを読者向け本文とプレイヤーで同じように変換する', async () => {
+  const { toBundleWork } = await loadModule()
+  const raw =
+    '[挿絵参照:art.png|123-1] {IMG3}\n[newpage]\n[chapter:朝][b:空] [[jumpuri:リンク > https://example.com]]\n《center》\n漢字《よみ》\n《/center》'
+  const expected = '【挿絵】 【挿絵】\n\n朝空 リンク\n\n漢字《よみ》\n'
+  // 正本記法で編集し直すと、タグ中のエスケープが別の text inline になる。
+  const blocks = parseEpisodeBody(blocksToNotation(parseExternalNotation(raw)))
+  const source: Work = {
+    ...work,
+    episodes: [{ id: 'e1', title: '第一話', blocks }],
+    platform: { visibility: 'public', novelGameEpisodes: { e1: true } },
+  }
+  const bundle = toBundleWork(source, { stagings: [], gameAssets: [] })
+  const sent = bundle.episodes[0]
+  if (!sent) throw new Error('バンドルに話がありません')
+  expect(blocksToNotation(sent.blocks)).toBe(expected)
+  expect(sent.blocks.map(({ id }) => id)).toEqual(blocks.map(({ id }) => id))
+  expect(sent.game?.html).toContain('【挿絵】')
+  expect(sent.game?.html).not.toContain('[newpage]')
+  expect(blocksToNotation(blocks)).toContain('[newpage]')
 })

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { parseExternalNotation } from '@/core/importer/site-notation'
 import { parseEpisodeBody } from '@/core/parser/parseNotation'
 import type { Work } from '@/core/schema'
 import { PublishPage } from './publish-page'
@@ -147,6 +148,34 @@ describe('公開状態の更新', () => {
     await waitFor(() => expect(onPersist).toHaveBeenCalledOnce())
     const persisted = onPersist.mock.calls[0]?.[1] as { platform: NonNullable<Work['platform']> }
     expect(persisted.platform.episodeVisibility).toEqual({ e2: 'draft' })
+  })
+
+  it('取り込み済みの長いあらすじは、短くするまで投稿を止める', async () => {
+    const long = 'あ'.repeat(251)
+    renderPage({ ...makeWork(publishable), description: long })
+    const input = await screen.findByLabelText('あらすじ')
+    expect(input).toHaveValue(long)
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    const update = screen.getByRole('button', { name: '公開状態を更新' })
+    expect(update).toBeDisabled()
+    expect(publishWorkToPlatform).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: long.slice(1) } })
+    expect(update).toBeEnabled()
+  })
+
+  it('取り込んだ記法の該当箇所を話名・行番号付きで示し、確認時にも知らせる', async () => {
+    const work = makeWork(publishable)
+    const episode = work.episodes[0]
+    if (!episode) throw new Error('テストの話がありません')
+    episode.blocks = parseExternalNotation('本文\n[挿絵参照:art.png|123-1]\n[newpage]')
+    renderPage(work)
+    const summary = await screen.findByText(/投稿時に変換する記法（1話）/)
+    summary.closest('details')?.setAttribute('open', '')
+    expect(screen.getByText('[挿絵参照:art.png|123-1]').parentElement).toHaveTextContent('2行目')
+    expect(screen.getByText('[newpage]').parentElement).toHaveTextContent('3行目')
+    fireEvent.click(screen.getByRole('button', { name: '公開状態を更新' }))
+    expect(await screen.findByText(/記法を変換して送ります/)).toBeInTheDocument()
+    expect(publishWorkToPlatform).not.toHaveBeenCalled()
   })
 
   it('誓約が欠けたまま公開は選べない（押せない理由をその場に出す）', async () => {
@@ -346,12 +375,16 @@ describe('作品の見た目', () => {
     vi.spyOn(pad, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 100, 100))
     const point = { detail: 1, clientX: 85, clientY: 40 }
     fireEvent.click(pad, point)
-    expect(screen.getByText(/明るさ 75 \/ テンポ 80/)).toBeVisible()
+    expect(screen.getByText(/明るさ 75 \/ テンポ 20/)).toBeVisible()
     fireEvent.click(pad, point)
     expect(screen.getByText('公開先の気分を解除')).toBeVisible()
     fireEvent.keyDown(pad, { key: 'ArrowLeft' })
     fireEvent.keyDown(pad, { key: 'ArrowUp', shiftKey: true })
-    expect(screen.getByText(/明るさ 49 \/ テンポ 60/)).toBeVisible()
+    expect(screen.getByText(/明るさ 49 \/ テンポ 40/)).toBeVisible()
+    fireEvent.click(pad, { ...point, clientY: 100 })
+    expect(screen.getByText(/明るさ 75 \/ テンポ 80/)).toBeVisible()
+    fireEvent.keyDown(pad, { key: 'ArrowDown' })
+    expect(screen.getByText(/明るさ 75 \/ テンポ 81/)).toBeVisible()
   })
 
   it('文字数を制限し、作者が設定した項目と明示的な解除だけを送って保存する', async () => {
@@ -377,8 +410,10 @@ describe('作品の見た目', () => {
     const obiText = screen.getByLabelText('帯の文言')
     fireEvent.change(obiText, { target: { value: '帯'.repeat(26) } })
     expect(obiText).toHaveValue('帯'.repeat(25))
-    fireEvent.click(screen.getByRole('switch', { name: '帯を出す' }))
-    fireEvent.click(screen.getByRole('switch', { name: '帯を出す' }))
+    const showObi = screen.getByLabelText('帯の表示')
+    expect(showObi).toHaveDisplayValue('公開先の設定を維持（既定は表示）')
+    fireEvent.change(showObi, { target: { value: 'true' } })
+    fireEvent.change(showObi, { target: { value: 'false' } })
 
     fireEvent.click(screen.getByRole('button', { name: '公開状態を更新' }))
     fireEvent.click(await screen.findByRole('button', { name: '公開する' }))
@@ -392,6 +427,35 @@ describe('作品の見た目', () => {
     await waitFor(() => expect(onPersist).toHaveBeenCalled())
     expect(publishWorkToPlatform.mock.calls[0]?.[1].platform.presentation).toEqual(presentation)
     expect(onPersist.mock.calls[0]?.[1].platform.presentation).toEqual(presentation)
+  })
+
+  it('見た目の項目を個別に据え置きにしても、ほかの設定を送る', async () => {
+    const { onPersist } = renderPage(
+      makeWork({
+        ...publishable,
+        presentation: {
+          mood: null,
+          catchcopy: null,
+          obiText: 'あらすじ',
+          showObi: false,
+          binding: 'moss',
+        },
+      }),
+    )
+    await screen.findByText('結')
+    const details = screen.getByText('装丁・モチーフ・帯（任意）').closest('details')
+    details?.setAttribute('open', '')
+    for (const field of ['気分', 'キャッチコピー', '帯の文言']) {
+      fireEvent.click(screen.getByRole('button', { name: `${field}は公開先の設定を維持` }))
+    }
+    fireEvent.change(screen.getByLabelText('帯の表示'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: '公開状態を更新' }))
+    fireEvent.click(await screen.findByRole('button', { name: '公開する' }))
+    await waitFor(() => expect(onPersist).toHaveBeenCalledOnce())
+    expect(publishWorkToPlatform.mock.calls[0]?.[1].platform.presentation).toEqual({
+      binding: 'moss',
+    })
+    expect(onPersist.mock.calls[0]?.[1].platform.presentation).toEqual({ binding: 'moss' })
   })
 
   it('送信設定を外して再投稿すると公開先に解除を送らず、leaf の設定からも外れる', async () => {
