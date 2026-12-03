@@ -23,7 +23,7 @@ import { NotationHelpButton } from '@/ui/components/NotationField/notation-help'
  * 行き場がなかった。ここはプロットと同じ器（Plot.world）に住むので公開バンドルには載らない＝
  * 安心して書ける。
  *
- * 画面はビートシートと同じ**左：項目の一覧／右：編集**の二枚看板にしてある。
+ * 画面はビートシートと同じく、左に項目の一覧、右に選択した項目を表示する。
  * 枠を縦に積む作りだと、案内文つきの入力欄が 11 個ぶん連なって、書くたびにスクロールで
  * 迷子になる（アコーディオンで畳んでも「開いた節の中で縦に長い」は消えなかった）。
  * 左は項目名と記入済みの印だけなので細くてよく、そのぶん右の入力欄に幅と**画面いっぱいの高さ**を
@@ -350,7 +350,7 @@ function NoteEditor({
         ) : null}
       </div>
       {/* 本文・プロットと同じ記法が使える：@／＠／[[ で用語集を呼び出し、無い語はその場で作れる。
-          書くのが主の画面なので既定は編集で開き、プレビュー（マークダウン描画）はタブで見る。 */}
+          項目を開くと、保存済みの本文はプレビュー、空の本文は編集欄に出る。 */}
       <NotationField
         id={`${uid}-body`}
         ariaLabel={label}
@@ -362,7 +362,6 @@ function NoteEditor({
         onCreateEntry={onCreateGlossaryEntry}
         onRefClick={onRefClick}
         fill
-        defaultMode="edit"
         textareaClassName="min-h-0 flex-1 px-3 py-2 text-[14px]"
       />
       <p className="mt-1.5 shrink-0 text-[11px] text-on-surface-variant/60">

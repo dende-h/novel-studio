@@ -25,7 +25,6 @@ export function NotationField({
   onRefClick,
   textareaClassName,
   fill = false,
-  defaultMode = 'auto',
 }: {
   value: string
   onCommit: (v: string) => void
@@ -48,16 +47,11 @@ export function NotationField({
    * （世界観設定のように欄が画面の高さを占める場所向け）。既定は内容ぶんに伸びる。
    */
   fill?: boolean
-  /**
-   * 'auto'（既定）＝中身があればプレビューで開く（読むのが主）。
-   * 'edit'＝常に編集で開く（世界観設定のような書くのが主の画面向け）。
-   */
-  defaultMode?: 'auto' | 'edit'
 }) {
   // 既定はプレビュー（読むのが主・記法の記号を出さない）。空のときだけ編集で開き、
   // すぐ書き始められるようにする。対象が変わるとパネルごと作り直されるのでここへ戻る。
-  const [mode, setMode] = useState<'edit' | 'preview'>(
-    defaultMode === 'edit' || value.trim() === '' ? 'edit' : 'preview',
+  const [mode, setMode] = useState<'edit' | 'preview'>(() =>
+    value.trim() === '' ? 'edit' : 'preview',
   )
   return (
     <div className={cn('flex flex-col gap-1', fill && 'min-h-0 flex-1')}>
