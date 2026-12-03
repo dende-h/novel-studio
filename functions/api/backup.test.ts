@@ -1,10 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
-import { onRequestPut, rejectsLiveOverwrite } from './backup'
+import { encryptPart, importKey } from './_lib/crypto'
+import { onRequestGet, onRequestPut, rejectsLiveOverwrite } from './backup'
 
 vi.mock('./_lib/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./_lib/auth')>()),
   verifyMember: async () => ({ userId: 'member', isMember: true }),
+  verifyBackupAccess: async () => ({ userId: 'member', isMember: true, canRestore: true }),
 }))
 
 /**
@@ -45,4 +47,24 @@ it('prevents acknowledging a snapshot that MCP updated after the download', asyn
   } as unknown as Parameters<typeof onRequestPut>[0])
   expect(response.status).toBe(412)
   expect(await response.json()).toEqual({ error: 'live_version_changed' })
+})
+
+it('returns the R2 snapshot version separately from the cache ETag', async () => {
+  const encryptionKey = Buffer.alloc(32).toString('base64')
+  const plaintext = '{"works":[]}'
+  const blob = await encryptPart(plaintext, await importKey(encryptionKey), 'member:live')
+  const get = vi.fn(async () => ({
+    arrayBuffer: async () => blob,
+    httpEtag: '"original"',
+  }))
+  const request = new Request('https://example.test/api/backup?live=1')
+  const response = await onRequestGet({
+    request,
+    env: { ENCRYPTION_KEY: encryptionKey, MEDIA: { get } },
+  } as unknown as Parameters<typeof onRequestGet>[0])
+
+  expect(get).toHaveBeenCalledWith('member/live')
+  expect(await response.text()).toBe(plaintext)
+  expect(response.headers.get('etag')).toBe('"original"')
+  expect(response.headers.get('x-leaf-live-version')).toBe('"original"')
 })
