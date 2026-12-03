@@ -87,24 +87,33 @@ describe('WorldView（世界観設定）', () => {
 
   it('入力欄は画面に 1 つだけ（項目ぶん縦に積まない）', () => {
     setup(plotWith({ slot: 'stage', body: '夏の街' }, { slot: 'style', body: '一人称' }))
+    fireEvent.click(screen.getByRole('button', { name: '書く' }))
     expect(screen.getAllByRole('textbox').filter((el) => el.tagName === 'TEXTAREA')).toHaveLength(1)
   })
 
-  it('既定は先頭の項目を開き、案内文と中身を右に出す', () => {
+  it('先頭に保存済みの本文があると案内文とプレビューを表示し、「書く」で編集できる', () => {
     setup(plotWith({ slot: 'stage', body: '夏の街' }))
-    // 入力欄が項目名と結びついている（見出しがラベルになっている）
-    expect(screen.getByLabelText(slot('stage').label)).toBe(editor())
+    expect(screen.getByRole('button', { name: 'プレビュー', pressed: true })).toBeInTheDocument()
     expect(screen.getByText(slot('stage').guide)).toBeInTheDocument()
-    expect(editor().value).toBe('夏の街')
+    expect(screen.getByText('夏の街')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '書く' }))
+    expect(screen.getByLabelText(slot('stage').label)).toBe(editor())
+    expect(editor()).toHaveValue('夏の街')
   })
 
-  it('項目を選ぶと右がその項目に入れ替わる', () => {
+  it('項目を切り替えるたびに、保存済みならプレビュー、空欄なら編集を開く', () => {
     setup(plotWith({ slot: 'stage', body: '夏の街' }, { slot: 'words', body: '敬語' }))
     pick(slot('words').label)
     expect(screen.getByText(slot('words').guide)).toBeInTheDocument()
-    expect(editor().value).toBe('敬語')
-    // 前の項目の案内文はもう出ていない＝1 項目だけを見て書ける
+    expect(screen.getByText('敬語')).toBeInTheDocument()
     expect(screen.queryByText(slot('stage').guide)).toBeNull()
+    pick(slot('style').label)
+    expect(screen.getByRole('button', { name: '書く', pressed: true })).toBeInTheDocument()
+    expect(editor()).toHaveValue('')
+    pick(slot('stage').label)
+    expect(screen.getByRole('button', { name: 'プレビュー', pressed: true })).toBeInTheDocument()
+    expect(screen.getByText('夏の街')).toBeInTheDocument()
   })
 
   it('入力して離れると保存される', () => {
@@ -115,6 +124,11 @@ describe('WorldView（世界観設定）', () => {
     fireEvent.blur(area)
     expect(onApply).toHaveBeenCalledTimes(1)
     expect(applied()?.world[0]).toMatchObject({ slot: 'stage', body: '現代の地方都市、夏' })
+    expect(editor()).toBe(area)
+    pick(slot('words').label)
+    pick(slot('stage').label)
+    expect(screen.getByRole('button', { name: 'プレビュー', pressed: true })).toBeInTheDocument()
+    expect(screen.getByText('現代の地方都市、夏')).toBeInTheDocument()
   })
 
   it('書きかけのまま別の項目へ移っても消えない', () => {
@@ -129,6 +143,7 @@ describe('WorldView（世界観設定）', () => {
 
   it('中身を変えずに離れても保存しない（無駄な更新を打たない）', () => {
     const { onApply } = setup(plotWith({ slot: 'stage', body: '夏の街' }))
+    fireEvent.click(screen.getByRole('button', { name: '書く' }))
     const area = editor()
     fireEvent.focus(area)
     fireEvent.blur(area)
@@ -138,6 +153,7 @@ describe('WorldView（世界観設定）', () => {
 
   it('Esc は書きかけを捨てる', () => {
     const { onApply } = setup(plotWith({ slot: 'stage', body: '夏の街' }))
+    fireEvent.click(screen.getByRole('button', { name: '書く' }))
     const area = editor()
     fireEvent.focus(area)
     fireEvent.change(area, { target: { value: '書きかけ' } })
@@ -173,6 +189,8 @@ describe('WorldView（世界観設定）', () => {
     // 右に開くのは足したメモ（保存が返るまでの一瞬で先頭の枠へ戻らない）
     expect(screen.getByLabelText('メモの見出し')).toHaveValue('新しいメモ')
     expect(screen.getByRole('button', { name: '見出しを変える' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '書く', pressed: true })).toBeInTheDocument()
+    expect(editor()).toHaveValue('')
   })
 
   // 飾りの印だと「押しても何も起きない」ので、鉛筆は必ず編集に入る操作を持つ。
@@ -196,6 +214,8 @@ describe('WorldView（世界観設定）', () => {
   it('自由枠だけ見出しを編集でき、削除できる', () => {
     const { applied } = setup(plotWith({ slot: 'custom', title: '食べ物', body: '麦' }))
     pick('食べ物')
+    expect(screen.getByRole('button', { name: 'プレビュー', pressed: true })).toBeInTheDocument()
+    expect(screen.getByText('麦')).toBeInTheDocument()
     const heading = screen.getByLabelText('メモの見出し') as HTMLInputElement
     expect(heading.value).toBe('食べ物')
     fireEvent.focus(heading)
@@ -257,6 +277,7 @@ describe('WorldView（世界観設定）', () => {
   // プレビュー（マークダウン描画）は NotationField 経由。器の配線が外れていないことを固定する。
   it('プレビューに切り替えるとマークダウンが描画され、書くへ戻れば編集できる', () => {
     setup(plotWith({ slot: 'stage', body: '## 街の構造\n- 上層区' }))
+    fireEvent.click(screen.getByRole('button', { name: '書く' }))
     fireEvent.click(screen.getByRole('button', { name: 'プレビュー' }))
     expect(screen.getByRole('heading', { level: 2, name: '街の構造' })).toBeInTheDocument()
     expect(screen.getByRole('listitem')).toHaveTextContent('上層区')
