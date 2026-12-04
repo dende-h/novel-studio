@@ -101,21 +101,47 @@ beforeEach(() => {
 })
 
 describe('話ごとの公開', () => {
-  it('作品が下書きのあいだは切り替えられない', async () => {
-    // 作品が非公開なら話の状態に意味が無い。触れると「公開したつもり」が生まれる
-    renderPage(makeWork({ visibility: 'draft' }))
+  it('旧形式の非公開作品からは公開指定を引き継がず、1話ずつ切り替えられる', async () => {
+    renderPage(makeWork({ visibility: 'draft', episodeVisibility: { e1: 'public' } }))
 
-    for (const title of ['第一話', '第二話']) {
-      expect(await screen.findByRole('switch', { name: `「${title}」を公開する` })).toBeDisabled()
-    }
+    expect(screen.queryByRole('heading', { name: '作品の公開状態' })).toBeNull()
+    const first = await screen.findByRole('switch', { name: '「第一話」を公開する' })
+    const second = screen.getByRole('switch', { name: '「第二話」を公開する' })
+    expect(first).not.toBeChecked()
+    expect(second).not.toBeChecked()
+    expect(first).toBeEnabled()
+    expect(screen.getByRole('status')).toHaveTextContent('作品は非公開（下書き）で保存されます')
+
+    fireEvent.click(first)
+    expect(first).toBeChecked()
+    expect(second).not.toBeChecked()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '公開する話が 1 話あるため、作品は公開されます',
+    )
   })
 
-  it('作品を公開に切り替えると操作でき、既定は全話公開になる', async () => {
-    renderPage(makeWork(publishable))
+  it('一括操作で全話を公開または下書きに変えられる', async () => {
+    renderPage(makeWork())
 
-    expect(await screen.findByText('2 / 2 話を公開')).toBeInTheDocument()
+    const allPublic = await screen.findByRole('button', { name: 'すべて公開' })
+    const allDraft = screen.getByRole('button', { name: 'すべて下書き' })
+    const first = screen.getByRole('switch', { name: '「第一話」を公開する' })
+    const second = screen.getByRole('switch', { name: '「第二話」を公開する' })
 
-    expect(screen.getByRole('switch', { name: '「第二話」を公開する' })).toBeEnabled()
+    fireEvent.click(allPublic)
+    expect(first).toBeChecked()
+    expect(second).toBeChecked()
+    expect(allPublic).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      '公開する話が 2 話あるため、作品は公開されます',
+    )
+
+    fireEvent.click(allDraft)
+    expect(first).not.toBeChecked()
+    expect(second).not.toBeChecked()
+    expect(allDraft).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('作品は非公開（下書き）で保存されます')
+    expect(publishWorkToPlatform).not.toHaveBeenCalled()
   })
 })
 
@@ -135,25 +161,77 @@ describe('公開状態の更新', () => {
 
     // 第二話だけ伏せる
     fireEvent.click(await screen.findByRole('switch', { name: '「第二話」を公開する' }))
-    expect(await screen.findByText('1 / 2 話を公開')).toBeInTheDocument()
+    expect(await screen.findByText(/公開する話が 1 話/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /公開状態を更新/ }))
     fireEvent.click(await screen.findByRole('button', { name: '公開する' }))
 
     await waitFor(() => expect(publishWorkToPlatform).toHaveBeenCalledOnce())
     const sent = publishWorkToPlatform.mock.calls[0]?.[1] as Work
-    expect(sent.platform?.episodeVisibility).toEqual({ e2: 'draft' })
+    expect(sent.platform).toMatchObject({
+      visibility: 'public',
+      episodeVisibility: { e1: 'public', e2: 'draft' },
+      declaredAllAges: true,
+      declaredOriginal: true,
+    })
     // 反映できた内容は作品にも残す（次に開いたときと再送に引き継ぐ）
     await waitFor(() => expect(onPersist).toHaveBeenCalledOnce())
     const persisted = onPersist.mock.calls[0]?.[1] as { platform: NonNullable<Work['platform']> }
-    expect(persisted.platform.episodeVisibility).toEqual({ e2: 'draft' })
+    expect(persisted.platform.episodeVisibility).toEqual({ e1: 'public', e2: 'draft' })
   })
 
-  it('誓約が欠けたまま公開は選べない（押せない理由をその場に出す）', async () => {
-    renderPage(makeWork({ visibility: 'public' }))
+  it('公開話があるときは2つの約束が揃うまで送信できない', async () => {
+    renderPage(makeWork())
 
-    expect(await screen.findByRole('button', { name: /公開状態を更新/ })).toBeDisabled()
-    expect(screen.getByText(/誓約2つにチェックが必要/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('switch', { name: '「第一話」を公開する' }))
+    const submit = screen.getByRole('button', { name: '公開状態を更新' })
+    expect(submit).toBeDisabled()
+    expect(submit).toHaveAccessibleDescription(/「全年齢」と「一次創作」の両方にチェック/)
+    const allAges = screen.getByRole('checkbox', { name: 'この作品は全年齢向けの内容です' })
+    const original = screen.getByRole('checkbox', {
+      name: 'この作品は自分自身による一次創作です（無断転載ではありません）',
+    })
+    expect(allAges).not.toBeChecked()
+    expect(original).not.toBeChecked()
+
+    fireEvent.click(allAges)
+    expect(submit).toBeDisabled()
+    fireEvent.click(original)
+    expect(submit).toBeEnabled()
+    fireEvent.click(allAges)
+    expect(submit).toBeDisabled()
+    expect(publishWorkToPlatform).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('全話下書きでも約束の確認値 %s を送信する', async (checked) => {
+    publishWorkToPlatform.mockResolvedValue({
+      ok: true,
+      manageUrl: 'https://platform.example/dashboard',
+      published: false,
+      publishBlocked: null,
+    })
+    const { onPersist } = renderPage(makeWork({ visibility: 'public' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'すべて下書き' }))
+    if (checked) {
+      fireEvent.click(screen.getByRole('checkbox', { name: /全年齢向け/ }))
+      fireEvent.click(screen.getByRole('checkbox', { name: /一次創作/ }))
+    }
+    fireEvent.click(screen.getByRole('button', { name: '公開状態を更新' }))
+    fireEvent.click(await screen.findByRole('button', { name: '下書きとして保存' }))
+
+    const expected = {
+      visibility: 'draft',
+      episodeVisibility: { e1: 'draft', e2: 'draft' },
+      declaredAllAges: checked,
+      declaredOriginal: checked,
+    }
+    await waitFor(() => expect(onPersist).toHaveBeenCalledOnce())
+    const sent = publishWorkToPlatform.mock.calls[0]?.[1] as Work
+    expect(sent.platform).toMatchObject(expected)
+    expect(onPersist).toHaveBeenCalledWith(
+      'w1',
+      expect.objectContaining({ platform: expect.objectContaining(expected) }),
+    )
   })
 })
 
@@ -228,9 +306,20 @@ describe('作者登録', () => {
 describe('話ごとのサウンドノベル', () => {
   const withGame: Work['platform'] = { ...publishable, novelGame: true }
 
-  it('作品が公開のときだけ、話ごとのスイッチが出る（作品ぜんたいの切り替えは持たない）', async () => {
+  it('公開する話が1話以上あるときだけ、サウンドノベルのスイッチが出る', async () => {
     renderWithGame(makeWork({ visibility: 'draft' }))
     await waitFor(() => expect(fetchAuthorStatus).toHaveBeenCalled())
+    expect(
+      screen.queryByRole('switch', { name: '「第一話」をサウンドノベルにする' }),
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('switch', { name: '「第一話」を公開する' }))
+    expect(
+      await screen.findByRole('switch', { name: '「第一話」をサウンドノベルにする' }),
+    ).toBeEnabled()
+    expect(screen.getByRole('switch', { name: '「第二話」をサウンドノベルにする' })).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'すべて下書き' }))
     expect(
       screen.queryByRole('switch', { name: '「第一話」をサウンドノベルにする' }),
     ).not.toBeInTheDocument()
@@ -290,6 +379,26 @@ describe('話ごとのサウンドノベル', () => {
     })
     const values = onPersist.mock.calls[0]?.[1] as { platform: Work['platform'] }
     expect(values.platform?.novelGame).toBeUndefined()
+  })
+
+  it.each([true, false])('下書き化では話の選択を尊重する（選択を残す: %s）', async (keepPlayer) => {
+    const { onPersist } = renderWithGame(
+      makeWork({
+        ...withGame,
+        novelGameEpisodes: { e1: true },
+      }),
+    )
+    const first = await screen.findByRole('switch', { name: '「第一話」をサウンドノベルにする' })
+    if (!keepPlayer) fireEvent.click(first)
+    fireEvent.click(screen.getByRole('button', { name: 'すべて下書き' }))
+    fireEvent.click(screen.getByRole('button', { name: '公開状態を更新' }))
+    fireEvent.click(await screen.findByRole('button', { name: '下書きとして保存' }))
+
+    await waitFor(() => expect(onPersist).toHaveBeenCalledOnce())
+    expect(publishWorkToPlatform.mock.calls[0]?.[2]).toEqual(
+      keepPlayer ? undefined : { stagings: [], gameAssets: [], enabled: false },
+    )
+    expect(onPersist.mock.calls[0]?.[1].platform.novelGame).toBe(keepPlayer ? true : undefined)
   })
 
   it('演出をまだ付けていない話を選んだら、そのことを伝える', async () => {

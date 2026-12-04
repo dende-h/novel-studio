@@ -1,13 +1,5 @@
-import {
-  BookText,
-  CloudUpload,
-  Download,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  LoaderCircle,
-} from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { BookText, CloudUpload, Download, ExternalLink, LoaderCircle } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { GAME_FEATURES } from '@/core/game/features'
 import { mergeBackgroundCatalog, mergeBgmCatalog, mergeSeCatalog } from '@/core/game/templates'
 import {
@@ -101,16 +93,6 @@ export function validateTags(tags: string[]): string | null {
   return null
 }
 
-/** 話ごとの公開状態を引く。記録の無い話は作品の状態に従う（＝公開なら公開）。 */
-export function episodeVisibilityOf(
-  map: Record<string, Visibility> | undefined,
-  episodeId: string,
-  workVisibility: Visibility,
-): Visibility {
-  if (workVisibility !== 'public') return 'draft'
-  return map?.[episodeId] ?? 'public'
-}
-
 /**
  * 公開ページ。作品ひとつぶんの「公開に関わること」を1枚にまとめる。
  *
@@ -118,10 +100,7 @@ export function episodeVisibilityOf(
  * が分からず、話ごとに伏せることもできなかった。ここでは
  * **全体を見渡してから、確認して、まとめて反映する**という順序にしている。
  *
- * 公開は取り消しの効かない行為なので、
- *   - 反映は「公開状態を更新」ボタン＋確認ダイアログを通ったときだけ
- *   - 話ごとの公開は、作品が公開のときだけ意味を持つ（作品が下書きなら触れない）
- * という線を引いている。
+ * 「公開状態を更新」の確認が済んだら、話ごとの公開状態をまとめて反映する。
  */
 export function PublishPage({
   work,
@@ -142,7 +121,6 @@ export function PublishPage({
   const [kind, setKind] = useState<'serial' | 'oneshot'>('serial')
   const [allAges, setAllAges] = useState(false)
   const [original, setOriginal] = useState(false)
-  const [visibility, setVisibility] = useState<Visibility>('draft')
   const [episodeVisibility, setEpisodeVisibility] = useState<Record<string, Visibility>>({})
   /** 話ごとのサウンドノベル（話ID → する / しない）。**ここに true がある話だけ**が対象 */
   const [novelGameEpisodes, setNovelGameEpisodes] = useState<Record<string, boolean>>({})
@@ -171,8 +149,18 @@ export function PublishPage({
     setKind(p?.kind ?? 'serial')
     setAllAges(p?.declaredAllAges === true)
     setOriginal(p?.declaredOriginal === true)
-    setVisibility(p?.visibility === 'public' ? 'public' : 'draft')
-    setEpisodeVisibility({ ...(p?.episodeVisibility ?? {}) })
+    // 旧形式の下書き作品には以前の公開指定が残ることがある。表示は保存済みの公開状態に合わせる。
+    const initialVisibility = p?.visibility ?? 'draft'
+    setEpisodeVisibility(
+      Object.fromEntries(
+        work.episodes.map((ep) => [
+          ep.id,
+          p?.visibility === 'draft'
+            ? 'draft'
+            : (p?.episodeVisibility?.[ep.id] ?? initialVisibility),
+        ]),
+      ),
+    )
     setNovelGameEpisodes({ ...(p?.novelGameEpisodes ?? {}) })
     setResult(null)
   }, [work])
@@ -207,6 +195,23 @@ export function PublishPage({
   }, [isSignedIn, getToken])
 
   const episodes = work?.episodes ?? []
+  const publicEpisodes = episodes.filter((ep) => episodeVisibility[ep.id] === 'public')
+  const publicCount = publicEpisodes.length
+  const visibility = publicCount > 0 ? 'public' : 'draft'
+  const setAllEpisodeVisibility = (next: Visibility) =>
+    setEpisodeVisibility(Object.fromEntries(episodes.map((ep) => [ep.id, next])))
+
+  const showGameSwitches = Boolean(stagingRepo && gameAssetRepo) && publicCount > 0
+  const gameEpisodes = publicEpisodes.filter((ep) => novelGameEpisodeOf(novelGameEpisodes, ep.id))
+  const gameCount = gameEpisodes.length
+  // 下書きにするだけなら、選択済みのプレイヤーは公開先に残す。
+  const clearGame =
+    Boolean(stagingRepo && gameAssetRepo) &&
+    work?.platform?.novelGame === true &&
+    gameCount === 0 &&
+    (publicCount > 0 || !episodes.some((ep) => novelGameEpisodeOf(novelGameEpisodes, ep.id)))
+  const unstagedGameCount = gameEpisodes.filter((ep) => !stagedEpisodeIds.has(ep.id)).length
+
   const tags = parseTags(tagsText)
   const tagError = validateTags(tags)
   const declarationsOk = canPublishPublicly({
@@ -214,7 +219,7 @@ export function PublishPage({
     declaredOriginal: original,
   })
   /** 公開に倒したいのに誓約が足りない。押させずに理由を出す。 */
-  const blockedByDeclarations = visibility === 'public' && !declarationsOk
+  const blockedByDeclarations = publicCount > 0 && !declarationsOk
   const needsAuthor = isSignedIn && author !== null && !author.isAuthor
   // コトノハ-grove- に出る作者名。**投稿バンドルの著者名は使われない**——コトノハ-grove- は
   // 登録済みのペンネーム（platform の profiles.display_name）を常に優先する。
@@ -222,39 +227,6 @@ export function PublishPage({
   const authorName = isSignedIn && author?.isAuthor ? author.penName : ''
   const canSubmit =
     work !== null && isSignedIn && !pending && tagError === null && !blockedByDeclarations
-
-  const publicCount = useMemo(
-    () =>
-      episodes.filter((e) => episodeVisibilityOf(episodeVisibility, e.id, visibility) === 'public')
-        .length,
-    [episodes, episodeVisibility, visibility],
-  )
-
-  /** 行ごとのサウンドノベルの切り替えを出すか（作品が公開のときだけ意味を持つ） */
-  const showGameSwitches = Boolean(stagingRepo && gameAssetRepo) && visibility === 'public'
-
-  /** いま何話がサウンドノベルになるか（公開する話のうち、作者が ON にした話） */
-  const gameCount = useMemo(
-    () =>
-      episodes.filter(
-        (e) =>
-          episodeVisibilityOf(episodeVisibility, e.id, visibility) === 'public' &&
-          novelGameEpisodeOf(novelGameEpisodes, e.id),
-      ).length,
-    [episodes, episodeVisibility, visibility, novelGameEpisodes],
-  )
-
-  /** 選んだ話のうち、まだ演出を付けていない話の数（＝文字だけで進む話） */
-  const unstagedGameCount = useMemo(
-    () =>
-      episodes.filter(
-        (e) =>
-          episodeVisibilityOf(episodeVisibility, e.id, visibility) === 'public' &&
-          novelGameEpisodeOf(novelGameEpisodes, e.id) &&
-          !stagedEpisodeIds.has(e.id),
-      ).length,
-    [episodes, episodeVisibility, visibility, novelGameEpisodes, stagedEpisodeIds],
-  )
 
   /** 送信・保存する投稿設定。画面の入力から毎回作り直す（前回値のマージは古い値を残す）。 */
   const buildPlatform = (): WorkPlatform => {
@@ -267,13 +239,12 @@ export function PublishPage({
       visibility,
       isCompleted,
       kind,
-      // 作品が下書きなら話ごとの記録は送らないが、こちらには残す
-      //（下書きへ戻して公開し直したときに、伏せた話が黙って表へ出ないように）
-      ...(Object.keys(episodeVisibility).length > 0 ? { episodeVisibility } : {}),
+      episodeVisibility: Object.fromEntries(
+        episodes.map((ep) => [ep.id, episodeVisibility[ep.id] ?? 'draft']),
+      ),
       // 作品ぜんたいの切り替えは持たない（対象は話ごとの記録だけで決まる）。
-      // この印は「今回の投稿にプレイヤーを載せた」の控え＝次に1話も選ばれなくなったとき、
-      // 先方へ「消してほしい」と宣言すべきかの判断に使う
-      ...(gameCount > 0 ? { novelGame: true } : {}),
+      // 公開先にプレイヤーがあるかの控え。下書き化で据え置く場合も残す。
+      ...(gameCount > 0 || (work?.platform?.novelGame && !clearGame) ? { novelGame: true } : {}),
       ...(Object.keys(novelGameEpisodes).length > 0 ? { novelGameEpisodes } : {}),
       ...(lastPublishedAt !== undefined ? { lastPublishedAt } : {}),
       ...(workUrl ? { workUrl } : {}),
@@ -288,11 +259,7 @@ export function PublishPage({
 
     const platform = buildPlatform()
     const desc = description.trim()
-    // サウンドノベル（契約 v4）：選ばれた話があるときだけ、演出譜と素材を集めてプレイヤーを同梱する。
-    // 前回は載せたのに今回は1話も無いときは v4 で「同梱なし」を宣言し、先方に前回のプレイヤーを
-    // 消してもらう（何も送らないと v3 になり、先方は据え置き＝解除が効かないため）。この宣言は
-    // **下書きへ戻す送信でも出す**——ここで落とすと、解除したまま再公開したとき
-    // 古いプレイヤーが先方で復活する。
+    // 公開対象のプレイヤーを同梱し、すべて外した場合は解除を明示する。
     let gameInput: NovelGameBundleInput | undefined
     if (stagingRepo && gameAssetRepo) {
       if (gameCount > 0) {
@@ -305,9 +272,8 @@ export function PublishPage({
         //（契約 v5＝作品ぶん1回）。選んだ話が使う分だけ見る。取れなければ控えを送らず止める
         //（先方は画像しか受け取らない＝tone の控えでは弾かれる）
         const manifest = await loadTemplateCatalog()
-        const selectedStagings = stagings.filter((s) =>
-          novelGameEpisodeOf(novelGameEpisodes, s.episodeId),
-        )
+        const gameEpisodeIds = new Set(gameEpisodes.map((ep) => ep.id))
+        const selectedStagings = stagings.filter((s) => gameEpisodeIds.has(s.episodeId))
         const templates = await resolveTemplateBackgrounds(
           templateBgKeysOf(selectedStagings),
           mergeBackgroundCatalog(manifest),
@@ -346,7 +312,7 @@ export function PublishPage({
             ...templateBgms.assets,
           ],
         }
-      } else if (work.platform?.novelGame === true) {
+      } else if (clearGame) {
         gameInput = { stagings: [], gameAssets: [], enabled: false }
       }
     }
@@ -368,7 +334,6 @@ export function PublishPage({
           ...(res.workUrl ? { workUrl: res.workUrl } : {}),
         },
       })
-      if (!res.published) setVisibility('draft')
     }
     if (!res.ok && res.needsAuthor) {
       // 登録が要ると分かったので、そのまま登録カードを出す
@@ -428,48 +393,6 @@ export function PublishPage({
         {/* 0. どの名前で公開されるか。押してから知る作りにしない */}
         {!needsAuthor && authorName !== '' ? <AuthorNameCard penName={authorName} /> : null}
 
-        {/* 1. 作品の公開状態。ここが「単話ではなく作品の話」だと分かる場所になる */}
-        <section className="rounded-xl border border-outline-variant/40 bg-surface-container-lowest p-5">
-          <h2 className="font-semibold font-serif text-[17px] text-on-surface">作品の公開状態</h2>
-          <p className="mt-1.5 text-[13px] text-on-surface-variant leading-relaxed">
-            作品ごとの設定です。下書きのあいだは、話をいくつ公開にしても読者には見えません。
-          </p>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            {(['draft', 'public'] as const).map((v) => (
-              <button
-                key={v}
-                type="button"
-                aria-pressed={visibility === v}
-                onClick={() => setVisibility(v)}
-                className={cn(
-                  'flex items-center gap-2 rounded-full border px-4 py-2 font-sans text-[13px] transition-colors',
-                  visibility === v
-                    ? 'border-primary bg-primary/10 text-primary'
-                    : 'border-outline-variant/50 text-on-surface-variant hover:bg-surface-container-high',
-                )}
-              >
-                {v === 'public' ? (
-                  <Eye className="size-4" aria-hidden />
-                ) : (
-                  <EyeOff className="size-4" aria-hidden />
-                )}
-                {v === 'public' ? '公開' : '下書き（非公開）'}
-              </button>
-            ))}
-          </div>
-          {work.platform?.lastPublishedAt !== undefined ? (
-            <p className="mt-3 text-[12px] text-on-surface-variant/70">
-              いま コトノハ-grove- に反映されているのは「
-              {work.platform.visibility === 'public' ? '公開' : '下書き'}」です。
-            </p>
-          ) : (
-            <p className="mt-3 text-[12px] text-on-surface-variant/70">
-              この作品はまだ コトノハ-grove-
-              へ送られていません。下の「公開状態を更新」で送られます。
-            </p>
-          )}
-        </section>
-
         {/* 2. サウンドノベル（契約 v4）。どの話を対象にするかは下の一覧で選ぶ */}
         {stagingRepo && gameAssetRepo ? (
           <section className="rounded-xl border border-outline-variant/40 bg-surface-container-lowest p-5">
@@ -481,9 +404,9 @@ export function PublishPage({
               ——演出を付けてある話でも、調整の途中なら手元に置いたままにできます。
               文章での読み方はそのまま残ります。スマートフォンでも遊べます。
             </p>
-            {visibility !== 'public' ? (
+            {publicCount === 0 ? (
               <p className="mt-3 text-[12px] text-on-surface-variant/70">
-                作品が下書きのあいだは選べません。上で「公開」を選ぶと操作できます。
+                話を公開にすると、その話のサウンドノベルを選べます。
               </p>
             ) : (
               <>
@@ -504,21 +427,43 @@ export function PublishPage({
           </section>
         ) : null}
 
-        {/* 3. 話ごとの公開。作品が公開のときだけ意味を持つ */}
         <section className="rounded-xl border border-outline-variant/40 bg-surface-container-lowest p-5">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold font-serif text-[17px] text-on-surface">話ごとの公開</h2>
-            <span className="text-[12px] text-on-surface-variant tabular-nums">
-              {visibility === 'public' ? `${publicCount} / ${episodes.length} 話を公開` : '—'}
-            </span>
+            {episodes.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={publicCount === episodes.length}
+                  onClick={() => setAllEpisodeVisibility('public')}
+                >
+                  すべて公開
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={publicCount === 0}
+                  onClick={() => setAllEpisodeVisibility('draft')}
+                >
+                  すべて下書き
+                </Button>
+              </div>
+            ) : null}
           </div>
-          <p className="mt-1.5 text-[13px] text-on-surface-variant leading-relaxed">
-            {visibility !== 'public'
-              ? '作品が下書きのあいだは変更できません。上で「公開」を選ぶと操作できます。'
-              : showGameSwitches
-                ? '公開しない話は伏せておけます。伏せた話も本文はこちらに残ります。右の「サウンドノベル」を入れた話だけが、遊べる形でも出ます。'
-                : '公開しない話は伏せておけます。伏せた話も本文はこちらに残ります。'}
+          <p role="status" className="mt-1.5 text-[13px] text-on-surface-variant leading-relaxed">
+            {publicCount > 0
+              ? `公開する話が ${publicCount} 話あるため、作品は公開されます。`
+              : '公開する話がないため、作品は非公開（下書き）で保存されます。'}
           </p>
+          {work.platform?.lastPublishedAt !== undefined ? (
+            <p className="mt-2 text-[12px] text-on-surface-variant/70">
+              現在の コトノハ-grove- での状態は「
+              {work.platform.visibility === 'public' ? '公開' : '下書き'}」です。
+            </p>
+          ) : null}
 
           {episodes.length === 0 ? (
             <p className="mt-4 text-[13px] text-on-surface-variant/70">
@@ -527,8 +472,7 @@ export function PublishPage({
           ) : (
             <ul className="mt-4 flex flex-col divide-y divide-outline-variant/30 border-outline-variant/30 border-y">
               {episodes.map((ep, index) => {
-                const epVisible =
-                  episodeVisibilityOf(episodeVisibility, ep.id, visibility) === 'public'
+                const epVisible = episodeVisibility[ep.id] === 'public'
                 const epGame = novelGameEpisodeOf(novelGameEpisodes, ep.id)
                 return (
                   <li
@@ -565,7 +509,6 @@ export function PublishPage({
                     )}
 
                     <div className="flex shrink-0 items-center gap-2">
-                      {/* サウンドノベルにする話を選ぶ。作品の切り替えが ON のときだけ意味を持つ */}
                       {showGameSwitches && (
                         <div className="mr-2 flex items-center gap-1.5">
                           <span
@@ -594,12 +537,11 @@ export function PublishPage({
                         aria-hidden
                         className="w-10 text-right font-sans text-[12px] text-on-surface-variant"
                       >
-                        {epVisible ? '公開' : '非公開'}
+                        {epVisible ? '公開' : '下書き'}
                       </span>
                       <Switch
                         aria-label={`「${ep.title || '無題'}」を公開する`}
                         checked={epVisible}
-                        disabled={visibility !== 'public'}
                         onCheckedChange={(next) =>
                           setEpisodeVisibility((prev) => ({
                             ...prev,
@@ -723,11 +665,15 @@ export function PublishPage({
             />
           </div>
 
-          {/* 誓約（規約同意）。既定オフ・自動チェックはしない。公開の可否だけがこれに依る */}
           <fieldset className="space-y-2 rounded-lg border border-outline-variant/30 p-3">
             <legend className="px-1 font-sans text-on-surface-variant text-xs">
-              公開するための誓約
+              投稿時の2つの約束
             </legend>
+            {publicCount === 0 && !declarationsOk ? (
+              <p className="text-on-surface-variant text-xs">
+                下書きの送信時にも確認できます。公開するには両方の確認が必要です。
+              </p>
+            ) : null}
             <label className="flex cursor-pointer items-start gap-2 font-sans text-on-surface text-sm">
               <input
                 type="checkbox"
@@ -736,9 +682,7 @@ export function PublishPage({
                 className="mt-0.5 size-4 accent-primary"
               />
               {/* 文は1つの要素にまとめる。flex 直下にテキストを置くと語ごとに項目化して折り返しが崩れる */}
-              <span>
-                この作品は<strong>全年齢向け</strong>です。
-              </span>
+              <span>この作品は全年齢向けの内容です</span>
             </label>
             <label className="flex cursor-pointer items-start gap-2 font-sans text-on-surface text-sm">
               <input
@@ -747,9 +691,7 @@ export function PublishPage({
                 onChange={(e) => setOriginal(e.target.checked)}
                 className="mt-0.5 size-4 accent-primary"
               />
-              <span>
-                この作品は<strong>自分が書いた一次創作</strong>で、無断転載ではありません。
-              </span>
+              <span>この作品は自分自身による一次創作です（無断転載ではありません）</span>
             </label>
           </fieldset>
         </section>
@@ -787,8 +729,8 @@ export function PublishPage({
         <div className="sticky bottom-0 -mx-6 border-outline-variant/30 border-t bg-background/95 px-6 py-4 backdrop-blur">
           <div className="flex flex-wrap items-center justify-end gap-3">
             {blockedByDeclarations ? (
-              <p className="text-[12px] text-on-surface-variant">
-                公開するには、上の誓約2つにチェックが必要です。
+              <p id={`${uid}-publish-blocked`} className="text-[12px] text-on-surface-variant">
+                公開するには、「全年齢」と「一次創作」の両方にチェックを入れてください。
               </p>
             ) : null}
             {needsAuthor ? (
@@ -800,6 +742,7 @@ export function PublishPage({
               type="button"
               onClick={() => setConfirmOpen(true)}
               disabled={!canSubmit}
+              aria-describedby={blockedByDeclarations ? `${uid}-publish-blocked` : undefined}
               className="gap-2"
             >
               {pending ? (
@@ -816,7 +759,7 @@ export function PublishPage({
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title={visibility === 'public' ? 'この内容で公開しますか？' : '下書きに戻しますか？'}
+        title={visibility === 'public' ? 'この内容で公開しますか？' : '下書きとして保存しますか？'}
         description={
           visibility === 'public'
             ? `「${work.title}」を${
@@ -826,9 +769,11 @@ export function PublishPage({
                   ? `（${episodes.length - publicCount}話は非公開のまま）`
                   : ''
               }。本文もいまの内容で置き換わります。`
-            : `「${work.title}」を下書きに戻します。読者からは見えなくなります（いいね・コメントは残ります）。`
+            : work.platform?.visibility === 'public'
+              ? `「${work.title}」の全話を コトノハ-grove- で下書きにします。読者からは見えなくなります（いいね・コメントは残ります）。`
+              : `「${work.title}」を コトノハ-grove- に下書きとして保存します。`
         }
-        confirmLabel={visibility === 'public' ? '公開する' : '下書きに戻す'}
+        confirmLabel={visibility === 'public' ? '公開する' : '下書きとして保存'}
         destructive={false}
         onConfirm={() => void submit()}
       />

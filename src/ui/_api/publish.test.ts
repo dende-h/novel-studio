@@ -48,7 +48,10 @@ describe('publishWorkToPlatform', () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe(`${ORIGIN}/api/import/kotonoha`)
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer jwt-token')
-    expect(JSON.parse(init.body as string)).toEqual({ schemaVersion: 2, work })
+    expect(JSON.parse(init.body as string)).toEqual({
+      schemaVersion: 2,
+      work: { ...work, platform: { visibility: 'draft' } },
+    })
     expect(result.ok).toBe(true)
     if (result.ok) {
       expect(result.created).toBe(true)
@@ -189,10 +192,10 @@ describe('toBundleWork（送信するバンドルの work）', () => {
     expect(bundle.platform).toEqual({ visibility: 'draft' })
   })
 
-  it('投稿設定を持たない作品は platform キーごと落とす（v1 と同じ扱い）', async () => {
+  it('公開話がない作品は投稿設定がなくても下書きにする', async () => {
     const { toBundleWork } = await loadModule()
     const bundle = toBundleWork({ ...work, platform: { lastPublishedAt: 999 } })
-    expect('platform' in bundle).toBe(false)
+    expect(bundle.platform).toEqual({ visibility: 'draft' })
   })
 
   // 用語集そのものは読者へ送る（先方が段階公開する）。その中の作者メモだけは非公開の器なので、
@@ -252,7 +255,7 @@ describe('toBundleWork（送信するバンドルの work）', () => {
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(JSON.parse(init.body as string)).toEqual({
       schemaVersion: 2,
-      work: { ...work, platform: { visibility: 'public' } },
+      work: { ...work, platform: { visibility: 'draft' } },
     })
   })
 })
@@ -266,30 +269,20 @@ describe('toBundleEpisodes（話ごとの公開状態・契約 v3）', () => {
     ],
   }
 
-  it('作品が公開なら全話ぶんを明示する（記録の無い話は公開）', async () => {
+  it('記録のない話には旧形式の作品の公開状態を使う', async () => {
     const { toBundleEpisodes } = await loadModule()
-    const { episodes, declared } = toBundleEpisodes({
+    const episodes = toBundleEpisodes({
       ...withEpisodes,
       platform: { visibility: 'public', episodeVisibility: { e2: 'draft' } },
     })
 
-    expect(declared).toBe(true)
     expect(episodes.map((e) => e.visibility)).toEqual(['public', 'draft'])
   })
 
-  it('作品が下書きなら話ごとの状態は載せない', async () => {
-    // 作品より先に話が表へ出ることはない。言う意味の無い宣言は送らない
-    const { toBundleEpisodes } = await loadModule()
-    const { episodes, declared } = toBundleEpisodes({
-      ...withEpisodes,
-      platform: { visibility: 'draft', episodeVisibility: { e1: 'public' } },
-    })
-
-    expect(declared).toBe(false)
-    expect(episodes.every((e) => !('visibility' in e))).toBe(true)
-  })
-
-  it('宣言を載せたときだけ schemaVersion 3 で送る', async () => {
+  it.each([
+    ['draft', 'public', 'public'],
+    ['public', 'draft', 'draft'],
+  ] as const)('作品の記録が %s でも、話の状態が %s と draft なら作品を %s として送る', async (previousVisibility, firstVisibility, expectedVisibility) => {
     const { publishWorkToPlatform } = await loadModule()
     const fetchMock = vi
       .fn()
@@ -298,28 +291,37 @@ describe('toBundleEpisodes（話ごとの公開状態・契約 v3）', () => {
 
     await publishWorkToPlatform(async () => 'jwt', {
       ...withEpisodes,
-      platform: { visibility: 'public', episodeVisibility: { e1: 'draft' } },
+      platform: {
+        visibility: previousVisibility,
+        episodeVisibility: { e1: firstVisibility, e2: 'draft', removed: 'public' },
+        declaredAllAges: true,
+        declaredOriginal: true,
+      },
     })
-    const [, published] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(JSON.parse(published.body as string).schemaVersion).toBe(3)
-
-    // 下書きのまま送る作品は v2 のまま。先方が v3 を知らない版でも本文の更新は通る
-    await publishWorkToPlatform(async () => 'jwt', {
-      ...withEpisodes,
-      platform: { visibility: 'draft' },
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(JSON.parse(init.body as string)).toEqual({
+      schemaVersion: 3,
+      work: {
+        ...withEpisodes,
+        platform: {
+          visibility: expectedVisibility,
+          declaredAllAges: true,
+          declaredOriginal: true,
+        },
+        episodes: withEpisodes.episodes.map((ep, i) => ({
+          ...ep,
+          visibility: i === 0 ? firstVisibility : 'draft',
+        })),
+      },
     })
-    const [, draft] = fetchMock.mock.calls[1] as [string, RequestInit]
-    expect(JSON.parse(draft.body as string).schemaVersion).toBe(2)
   })
 
-  it('話ごとの記録そのものは platform キーには載せない（送り先は episodes 側）', async () => {
+  it('投稿設定がなければ全話を下書きとして送る', async () => {
     const { toBundleWork } = await loadModule()
-    const bundle = toBundleWork({
-      ...withEpisodes,
-      platform: { visibility: 'public', episodeVisibility: { e1: 'draft' } },
-    })
+    const bundle = toBundleWork(withEpisodes)
 
-    expect(bundle.platform).toEqual({ visibility: 'public' })
+    expect(bundle.platform).toEqual({ visibility: 'draft' })
+    expect(bundle.episodes.map((ep) => ep.visibility)).toEqual(['draft', 'draft'])
   })
 })
 
@@ -450,10 +452,19 @@ describe('契約 v4（サウンドノベル：episodes[].game）', () => {
       .mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
 
-    await publishWorkToPlatform(async () => 'jwt', publicWork(), novelGame())
+    const work = publicWork()
+    await publishWorkToPlatform(
+      async () => 'jwt',
+      {
+        ...work,
+        platform: { ...work.platform, visibility: 'draft', episodeVisibility: { e1: 'public' } },
+      },
+      novelGame(),
+    )
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
     expect(body.schemaVersion).toBe(4)
+    expect(body.work.platform.visibility).toBe('public')
     const [e1, e2] = body.work.episodes
     expect(e1.game?.v).toBe(1)
     expect(typeof e1.game?.html).toBe('string')
@@ -579,18 +590,23 @@ describe('契約 v4（サウンドノベル：episodes[].game）', () => {
     expect(body.work.episodes.every((ep: { game?: unknown }) => ep.game === undefined)).toBe(true)
   })
 
-  it('下書き作品では novelGame を渡しても game は付かない（v2 のまま）', async () => {
+  it('全話下書きなら novelGame を渡しても game は付かない（v3 のまま）', async () => {
     const { publishWorkToPlatform } = await loadModule()
     const fetchMock = vi
       .fn()
       .mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
 
-    const draft: Work = { ...publicWork(), platform: { visibility: 'draft' } }
+    const work = publicWork()
+    const draft: Work = {
+      ...work,
+      platform: { ...work.platform, episodeVisibility: { e1: 'draft', e2: 'draft' } },
+    }
     await publishWorkToPlatform(async () => 'jwt', draft, novelGame())
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
-    expect(body.schemaVersion).toBe(2)
+    expect(body.schemaVersion).toBe(3)
+    expect(body.work.platform.visibility).toBe('draft')
     expect(body.work.episodes.every((ep: { game?: unknown }) => ep.game === undefined)).toBe(true)
   })
 })
@@ -762,7 +778,7 @@ describe('canPublishPublicly / describePublishBlocked（公開可否の判定）
 
   it('阻まれた理由を、何をすればよいか分かる日本語にする', async () => {
     const { describePublishBlocked } = await loadModule()
-    expect(describePublishBlocked('declarations-missing')).toContain('誓約')
+    expect(describePublishBlocked('declarations-missing')).toContain('2つの約束')
     expect(describePublishBlocked('moderated')).toContain('運営')
   })
 })
