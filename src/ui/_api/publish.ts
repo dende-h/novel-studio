@@ -16,7 +16,7 @@ import { WorkPresentationSchema } from '@/core/schema/work-presentation'
  *
  * 送信先は作品まるごと。再送すると platform 側で同じ作品へ完全上書きされるが、
  * 話は安定IDで突き合わせられるため、読者のいいね・投げ銭・コメントは保持される。
- * つまり「公開／下書きの切り替え」も、visibility だけ変えた再送で安全に行える。
+ * 話ごとの公開状態も作品と一緒に送り直す。
  */
 
 type GetToken = () => Promise<string | null>
@@ -153,7 +153,7 @@ export interface NovelGameBundleInput {
 export type BundleWork = Omit<Work, 'episodes' | 'platform' | 'format' | 'synopsis'> & {
   format?: 'script'
   episodes: BundleEpisode[]
-  platform?: PlatformPayload
+  platform: PlatformPayload
   /** 契約 v5：話から参照される素材の実体（使われた分だけ・1作品1回） */
   gameAssets?: BundleGameAsset[]
 }
@@ -161,21 +161,12 @@ export type BundleWork = Omit<Work, 'episodes' | 'platform' | 'format' | 'synops
 /**
  * 話ごとの公開状態を、送信する話の形（契約 v3 の `episodes[].visibility`）へ移す。
  *
- * 載せるのは**作品を公開するときだけ**。下書きのまま送る作品で話ごとの状態を宣言しても
- * 先方は効かせないし、こちらから「公開」と言い続ける理由も無い。
- * 記録の無い話は作品の公開状態（＝公開）に従うので、明示して全話ぶんの宣言にする
- * （契約は「1つでも載っていれば全話ぶんの宣言」＝部分更新はしない）。
+ * 下書きも含めて全話ぶんを明示する。記録の無い話には旧形式の作品の公開状態を使う。
  */
-export function toBundleEpisodes(work: Work): { episodes: BundleEpisode[]; declared: boolean } {
-  if (work.platform?.visibility !== 'public') {
-    return { episodes: work.episodes, declared: false }
-  }
-  const byId = work.platform.episodeVisibility ?? {}
-  return {
-    episodes: work.episodes.map((ep) => ({ ...ep, visibility: byId[ep.id] ?? 'public' })),
-    // 話が1つも無ければ何も宣言していないのと同じ（v2 のまま送る）
-    declared: work.episodes.length > 0,
-  }
+export function toBundleEpisodes(work: Work): BundleEpisode[] {
+  const fallback = work.platform?.visibility ?? 'draft'
+  const byId = work.platform?.episodeVisibility
+  return work.episodes.map((ep) => ({ ...ep, visibility: byId?.[ep.id] ?? fallback }))
 }
 
 /**
@@ -189,11 +180,6 @@ export function novelGameEpisodeOf(
   episodeId: string,
 ): boolean {
   return map?.[episodeId] === true
-}
-
-/** サウンドノベルにする話が1つでもあるか（作品ぜんたいの切り替えは持たない）。 */
-export function hasNovelGameEpisodes(map: Record<string, boolean> | undefined): boolean {
-  return Object.values(map ?? {}).some(Boolean)
 }
 
 /** 演出譜が「付いている」と言えるか（器だけ作られて中身が空のものは数えない）。 */
@@ -222,16 +208,13 @@ export function attachEpisodeGames(
   if (novelGame.enabled === false) {
     return { episodes, withGame: episodes.length > 0, assets: [], shared: false }
   }
-  if (work.platform?.visibility !== 'public') {
-    return { episodes, withGame: false, assets: [], shared: false }
-  }
   const stagingByEpisode = new Map(novelGame.stagings.map((s) => [s.episodeId, s]))
   const selected = work.platform?.novelGameEpisodes
   let withGame = false
   // 話をまたいで使われた素材の id。実体は作品ぶん1回だけ送る（契約 v5）
   const usedAssetIds = new Set<string>()
   const next = episodes.map((ep): BundleEpisode => {
-    if (ep.visibility === 'draft') return ep
+    if (ep.visibility !== 'public') return ep
     if (!novelGameEpisodeOf(selected, ep.id)) return ep
     const staging = stagingByEpisode.get(ep.id)
     const source = work.episodes.find((e) => e.id === ep.id)
@@ -293,23 +276,23 @@ export function toBundleWork(work: Work, novelGame?: NovelGameBundleInput): Bund
     manuscriptImport: _manuscriptImport,
     ...rest
   } = work
-  const payload = toPlatformPayload(work.platform)
   const sendable = toBundleGlossary(glossary)
-  let episodes = toBundleEpisodes(work).episodes
+  let episodes = toBundleEpisodes(work)
+  const visibility = episodes.some((ep) => ep.visibility === 'public') ? 'public' : 'draft'
   let gameAssets: BundleGameAsset[] = []
   if (novelGame) {
     const attached = attachEpisodeGames(work, episodes, novelGame)
     episodes = attached.episodes
     gameAssets = attached.assets
   }
-  const base: BundleWork = {
+  return {
     ...rest,
     ...(format === 'script' ? { format } : {}),
     ...(sendable ? { glossary: sendable } : {}),
     episodes,
+    platform: { ...toPlatformPayload(work.platform), visibility },
     ...(gameAssets.length > 0 ? { gameAssets } : {}),
   }
-  return payload ? { ...base, platform: payload } : base
 }
 
 /**
@@ -325,7 +308,7 @@ export function canPublishPublicly(
 /** 公開が阻まれた理由を、作者に「何が足りないか」が伝わる日本語にする。 */
 export function describePublishBlocked(reason: PublishBlockedReason): string {
   if (reason === 'declarations-missing') {
-    return '投稿は保存できましたが、まだ公開されていません。「全年齢向け」と「一次創作」の2つの誓約にチェックを入れて、もう一度「公開して投稿」してください。'
+    return '投稿は下書きとして保存されました。公開するには、「全年齢」と「一次創作」の2つの約束にチェックを入れて、もう一度「公開状態を更新」してください。'
   }
   return '投稿は保存できましたが、この作品は コトノハ-grove- の運営が非表示にしているため公開できません。コトノハ-grove- の管理画面をご確認ください。'
 }
@@ -355,9 +338,9 @@ export async function publishWorkToPlatform(
   const withGame =
     bundleWork.episodes.some((ep) => ep.game) ||
     (novelGame !== undefined &&
-      work.episodes.length > 0 &&
-      (work.platform?.visibility === 'public' || novelGame.enabled === false))
-  const withPresentation = bundleWork.platform?.presentation !== undefined
+      bundleWork.episodes.length > 0 &&
+      (bundleWork.platform.visibility === 'public' || novelGame.enabled === false))
+  const withPresentation = bundleWork.platform.presentation !== undefined
   let res: Response
   try {
     res = await fetch(`${PLATFORM_ORIGIN}/api/import/kotonoha`, {
@@ -376,7 +359,7 @@ export async function publishWorkToPlatform(
                 : SCHEMA_VERSION_WITH_SHARED_ASSETS
               : withGame
                 ? SCHEMA_VERSION_WITH_GAME
-                : toBundleEpisodes(work).declared
+                : bundleWork.episodes.length > 0
                   ? SCHEMA_VERSION_WITH_EPISODES
                   : SCHEMA_VERSION_BASE,
         ...(withPresentation && withGame ? { gameUpdate: true } : {}),

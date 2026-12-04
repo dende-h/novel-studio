@@ -1,5 +1,4 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProfileRepository } from '@/core/profile'
 import { SnapshotRepository } from '@/core/snapshot/snapshotRepository'
@@ -209,26 +208,18 @@ async function loadLibraryWithPlatform() {
   vi.stubEnv('VITE_PLATFORM_ORIGIN', PLATFORM_ORIGIN)
   vi.resetModules()
   const { Library: PublishableLibrary } = await import('./library')
-  // resetModules 後は auth-context も別インスタンスになるため、Provider もここで読み直す。
-  // 投稿は Clerk JWT を要求するので、サインイン済みの文脈を被せて描画する。
-  const { AuthContext, GUEST_AUTH_STATE } = await import('@/ui/auth/auth-context')
-  const signedIn = { ...GUEST_AUTH_STATE, getToken: async () => 'jwt' }
-  return (props: ComponentProps<typeof PublishableLibrary>) => (
-    <AuthContext.Provider value={signedIn}>
-      <PublishableLibrary {...props} />
-    </AuthContext.Provider>
-  )
+  return PublishableLibrary
 }
 
-/** 投稿済み（＝ライブラリから公開切替できる）状態の作品を 1 件だけ作る。 */
-async function seedPublishedWork(store: EditorStore, visibility: 'draft' | 'public') {
-  await store.createWork('投稿済み作')
-  // createWork は id を返さないので、一覧の先頭（＝いま作ったもの）から拾う。
+async function seedWork(store: EditorStore, visibility?: 'draft' | 'public') {
+  await store.createWork('投稿する作品')
   const created = store.getSnapshot().workList[0]
   if (!created) throw new Error('作品の作成に失敗した')
-  await store.updateWorkMeta(created.id, {
-    platform: { visibility, declaredAllAges: true, declaredOriginal: true, lastPublishedAt: 1 },
-  })
+  if (visibility) {
+    await store.updateWorkMeta(created.id, {
+      platform: { visibility, declaredAllAges: true, declaredOriginal: true, lastPublishedAt: 1 },
+    })
+  }
   return created.id
 }
 
@@ -238,9 +229,9 @@ describe('Library コトノハ-grove- への投稿導線', () => {
     vi.unstubAllGlobals()
   })
 
-  it('投稿先が未設定なら投稿・公開切替の項目を出さない', async () => {
+  it('投稿先が未設定なら投稿の項目を出さない', async () => {
     const store = makeStore()
-    await seedPublishedWork(store, 'draft')
+    await seedWork(store, 'draft')
     render(
       <Library
         store={store}
@@ -253,167 +244,43 @@ describe('Library コトノハ-grove- への投稿導線', () => {
       />,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: '「投稿済み作」のメニュー' }))
+    fireEvent.click(await screen.findByRole('button', { name: '「投稿する作品」のメニュー' }))
     expect(screen.queryByRole('menuitem', { name: 'コトノハ-grove- へ投稿' })).toBeNull()
+  })
+
+  it.each([
+    undefined,
+    'draft',
+    'public',
+  ] as const)('作品の公開状態が %s でも、投稿メニューは作品を開いて公開ページへ進む', async (visibility) => {
+    const LibraryWithPlatform = await loadLibraryWithPlatform()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const store = makeStore()
+    const id = await seedWork(store, visibility)
+    await store.createWork('別の作品')
+    const onEnterPublish = vi.fn(() => expect(store.getSnapshot().work?.id).toBe(id))
+
+    render(
+      <LibraryWithPlatform
+        store={store}
+        onEnterPublish={onEnterPublish}
+        onEnterEditor={() => {}}
+        localBackup={fakeLocalBackup}
+        isMember={false}
+        onboarded={false}
+        activityRepo={fakeActivityRepo}
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: '「投稿する作品」のメニュー' }))
     expect(screen.queryByRole('menuitem', { name: '公開する' })).toBeNull()
-  })
+    expect(screen.queryByRole('menuitem', { name: '非公開（下書き）に戻す' })).toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'コトノハ-grove- へ投稿' }))
 
-  it('未投稿の作品には公開切替を出さない（まず投稿ダイアログを通す）', async () => {
-    const LibraryWithPlatform = await loadLibraryWithPlatform()
-    const store = makeStore()
-    await store.createWork('未投稿作')
-    render(
-      <LibraryWithPlatform
-        store={store}
-        onEnterPublish={() => {}}
-        onEnterEditor={() => {}}
-        localBackup={fakeLocalBackup}
-        isMember={false}
-        onboarded={false}
-        activityRepo={fakeActivityRepo}
-      />,
-    )
-
-    fireEvent.click(await screen.findByRole('button', { name: '「未投稿作」のメニュー' }))
-    expect(screen.getByRole('menuitem', { name: 'コトノハ-grove- へ投稿' })).toBeInTheDocument()
-    expect(screen.queryByRole('menuitem', { name: '公開する' })).toBeNull()
-  })
-
-  it('「公開する」で visibility だけ差し替えて再送し、結果を作品へ記録する', async () => {
-    const LibraryWithPlatform = await loadLibraryWithPlatform()
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          ok: true,
-          published: true,
-          manageUrl: '/dashboard/works/x/episodes',
-          workUrl: '/works/x',
-        }),
-        { status: 200 },
-      ),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const store = makeStore()
-    const id = await seedPublishedWork(store, 'draft')
-    render(
-      <LibraryWithPlatform
-        store={store}
-        onEnterPublish={() => {}}
-        onEnterEditor={() => {}}
-        localBackup={fakeLocalBackup}
-        isMember={false}
-        onboarded={false}
-        activityRepo={fakeActivityRepo}
-      />,
-    )
-
-    fireEvent.click(await screen.findByRole('button', { name: '「投稿済み作」のメニュー' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '公開する' }))
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    const sent = JSON.parse(init.body as string) as { work: { platform?: Record<string, unknown> } }
-    // 誓約は前回の記録を引き継ぎ、visibility だけ変えて送る
-    expect(sent.work.platform).toEqual({
-      visibility: 'public',
-      declaredAllAges: true,
-      declaredOriginal: true,
-    })
-
-    // 公開できたら作品側にも反映し、カードに公開中を出す
-    expect(await screen.findByText('公開中')).toBeInTheDocument()
-    const saved = store.getSnapshot().workList.find((w) => w.id === id)
-    expect(saved?.platform).toMatchObject({
-      visibility: 'public',
-      workUrl: `${PLATFORM_ORIGIN}/works/x`,
-    })
-  })
-
-  it('サウンドノベルにする話がある作品は、公開へ戻すときも v4 で送る', async () => {
-    // 作品ぜんたいの切り替えは無い。ここの判断も「話ごとの記録に true があるか」で決まる
-    const LibraryWithPlatform = await loadLibraryWithPlatform()
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ ok: true, published: true, manageUrl: '/dashboard' }), {
-        status: 200,
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const store = makeStore()
-    const id = await seedPublishedWork(store, 'draft')
-    await store.openWork(id)
-    await store.createEpisode('第一話')
-    store.setDraft('「おはよう」')
-    await store.save()
-    const episodeId = store.getSnapshot().work?.episodes[0]?.id ?? ''
-    await store.updateWorkMeta(id, {
-      platform: {
-        visibility: 'draft',
-        declaredAllAges: true,
-        declaredOriginal: true,
-        lastPublishedAt: 1,
-        novelGameEpisodes: { [episodeId]: true },
-      },
-    })
-    render(
-      <LibraryWithPlatform
-        store={store}
-        onEnterPublish={() => {}}
-        onEnterEditor={() => {}}
-        localBackup={fakeLocalBackup}
-        isMember={false}
-        onboarded={false}
-        activityRepo={fakeActivityRepo}
-        stagingRepo={{ get: async () => undefined, listByWork: async () => [] }}
-        gameAssetRepo={{ list: async () => [] }}
-      />,
-    )
-
-    fireEvent.click(await screen.findByRole('button', { name: '「投稿済み作」のメニュー' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '公開する' }))
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    const sent = JSON.parse(init.body as string) as {
-      schemaVersion: number
-      work: { episodes: { game?: { html: string } }[] }
-    }
-    expect(sent.schemaVersion).toBe(4)
-    expect(sent.work.episodes[0]?.game?.html).toContain('<!doctype html>')
-  })
-
-  it('公開中の作品は「非公開（下書き）に戻す」を出し、draft で送り直す', async () => {
-    const LibraryWithPlatform = await loadLibraryWithPlatform()
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ ok: true, published: false, manageUrl: '/dashboard' }), {
-        status: 200,
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const store = makeStore()
-    await seedPublishedWork(store, 'public')
-    render(
-      <LibraryWithPlatform
-        store={store}
-        onEnterPublish={() => {}}
-        onEnterEditor={() => {}}
-        localBackup={fakeLocalBackup}
-        isMember={false}
-        onboarded={false}
-        activityRepo={fakeActivityRepo}
-      />,
-    )
-
-    fireEvent.click(await screen.findByRole('button', { name: '「投稿済み作」のメニュー' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '非公開（下書き）に戻す' }))
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
-    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    const sent = JSON.parse(init.body as string) as { work: { platform?: Record<string, unknown> } }
-    expect(sent.work.platform).toMatchObject({ visibility: 'draft' })
-    await waitFor(() => expect(screen.queryByText('公開中')).toBeNull())
+    await waitFor(() => expect(onEnterPublish).toHaveBeenCalledOnce())
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(store.getSnapshot().work?.platform?.visibility).toBe(visibility)
   })
 })
 
