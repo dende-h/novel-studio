@@ -77,6 +77,7 @@ Cloudflare Pages Functions
 | 掲示板に貼られた外部リンクの OGP（取得可否・画像の許可表） | `src/core/board/link.ts`（判定）+ `functions/api/_lib/board-link-fetch.ts`（取得とキャッシュ） |
 | **小説投稿サイトの紹介**（`#/sites`）に載せるサイトを足す・外す・紹介文を直す | 一覧は `src/core/sites/index.ts`（`POSTING_SITES`＝掲載の了承をいただいたサイトだけ・サイト名・URL・紹介文・バナー＝相手の og:image の URL。足すときに相手の OGP を読んで写す）、画面は `src/ui/components/PostingSitesPage/`（バナーは相手のサーバから直接読む・複製しない・切り抜かない）、導線はサイドバーのフッター（`SideNav`）。閲覧者のアクセスが相手に届くことは `public/privacy.html` の 4 章に書いてある＝**読み込み方を変えたらここも直す** |
 | **ペンネーム（表示名）**の扱い — ヘッダ・サイドバー・新しい作品の著者・掲示板の表示名は同じ 1 つ | 判定は `src/core/profile/account.ts`、配線は `src/ui/hooks/use-pen-name.ts`、編集は `src/ui/components/ProfileDialog/`（Root が 1 つだけ持つ）、正本はサーバの `board_profiles.display_name` |
+| コトノハ-grove- への直接投稿・話ごとの公開状態・2つの約束を変える | 投稿導線は `src/ui/components/Library/library.tsx`、設定と確認は `src/ui/components/PublishPage/publish-page.tsx`、公開状態の算出とバンドルは `src/ui/_api/publish.ts` |
 | **コトノハ-grove- （grove）の作者名** — コトノハ-leaf- のペンネームとは**別物**（D-PENNAME-GROVE）。語も分ける（ペンネーム／作者名） | `src/ui/components/PublishPage/publish-page.tsx` の `AuthorNameCard`（投稿前に名前を見せる）＋ `author-register-card.tsx`（登録）。取得は `src/ui/_api/author.ts`。変更の口は コトノハ-grove- の `/settings` |
 | **各ページの「はじめ方」**を変える | `src/ui/components/FeatureIntro/feature-intro.tsx`（共通表示・文言）、`src/ui/components/HelpPage/help-page.tsx`（読み返す入口） |
 | **朗読制作の初回案内**を変える | `src/ui/components/TopAppBar/top-app-bar.tsx` の `NarrationEntry`（端末内の初回表示フラグ） |

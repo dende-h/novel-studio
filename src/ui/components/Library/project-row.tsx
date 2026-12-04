@@ -22,8 +22,6 @@ export function ProjectRow({
   onEditMeta,
   onDelete,
   onPublish,
-  onTogglePublish,
-  publishBusy,
 }: ProjectRowProps) {
   const { id, title, episodeCount, charCount, author, updatedAt, coverImage, platform } = summary
   const initial = title.trim().charAt(0) || '無'
@@ -91,9 +89,6 @@ export function ProjectRow({
         onEditMeta={onEditMeta}
         onDelete={onDelete}
         onPublish={onPublish}
-        onTogglePublish={onTogglePublish}
-        publishBusy={publishBusy}
-        published={published}
       />
     </div>
   )

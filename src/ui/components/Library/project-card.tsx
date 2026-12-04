@@ -24,8 +24,6 @@ export function ProjectCard({
   onEditMeta,
   onDelete,
   onPublish,
-  onTogglePublish,
-  publishBusy,
 }: ProjectCardProps) {
   const { id, title, episodeCount, charCount, updatedAt, coverImage, platform } = summary
   const published = platform?.visibility === 'public'
@@ -86,9 +84,6 @@ export function ProjectCard({
               onEditMeta={onEditMeta}
               onDelete={onDelete}
               onPublish={onPublish}
-              onTogglePublish={onTogglePublish}
-              publishBusy={publishBusy}
-              published={published}
             />
           </span>
         </div>
