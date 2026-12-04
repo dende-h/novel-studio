@@ -15,22 +15,13 @@ import {
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { localDateKey, summarize } from '@/core/activity'
 import { decideBackupNudge, type NudgeDecision } from '@/core/nudge/backup-nudge'
-import type { WorkFormat, WorkPlatform } from '@/core/schema'
+import type { WorkFormat } from '@/core/schema'
 import type { ActivityRepository } from '@/core/storage/activityRepository'
-import type { GameAssetRepository } from '@/core/storage/gameAssetRepository'
-import type { StagingRepository } from '@/core/storage/stagingRepository'
 import type { WorkSummary } from '@/core/storage/workRepository'
 import { cn } from '@/lib/utils'
-import {
-  describePublishBlocked,
-  hasNovelGameEpisodes,
-  isPublishAvailable,
-  type NovelGameBundleInput,
-  publishWorkToPlatform,
-} from '@/ui/_api/publish'
+import { isPublishAvailable } from '@/ui/_api/publish'
 import { triggerDownload } from '@/ui/_utils/download'
 import { takeNotationHandoff } from '@/ui/_utils/notation-handoff'
-import { useAuth } from '@/ui/auth/auth-context'
 import type { LocalBackupService } from '@/ui/backup/backup-service'
 import { AppShell } from '@/ui/components/AppShell/app-shell'
 import { BackupDialog } from '@/ui/components/BackupDialog/backup-dialog'
@@ -102,10 +93,6 @@ interface LibraryProps {
   activityRepo: ActivityRepository
   /** 案内モーダルの「クラウドバックアップを利用する場合はこちら」導線（無料の人向け・未指定なら非表示）。 */
   onOpenCloudPlan?: () => void
-  /** 保存済みの演出譜（サウンドノベル書き出し・公開切替の v4 再送に載せる）。 */
-  stagingRepo?: Pick<StagingRepository, 'get' | 'listByWork'>
-  /** 持ち込み背景（演出が指す分だけ zip・v4 バンドルに同梱される）。 */
-  gameAssetRepo?: Pick<GameAssetRepository, 'list'>
   /** 見出しの下に出す案内（解約後の復元猶予など）。無ければ何も出さない。 */
   notice?: React.ReactNode
 }
@@ -166,13 +153,9 @@ export function Library({
   onboarded,
   activityRepo,
   onOpenCloudPlan,
-  stagingRepo,
-  gameAssetRepo,
   notice,
 }: LibraryProps) {
   const state = useEditorStore(store)
-  // コトノハ-grove- への投稿は Clerk JWT で認証する（執筆アカウント＝公開アカウント）。
-  const { getToken } = useAuth()
   // プロフィールの編集はアプリに 1 つ（Root が持つ）。ここは開く口を叩くだけ。
   const openProfile = useOpenProfile()
   const { show } = useToast()
@@ -182,8 +165,6 @@ export function Library({
     setNewFormat('novel')
     setNewOpen(true)
   }
-  /** 公開切り替えの通信中の作品 id（多重送信を防ぐ）。 */
-  const [publishBusyId, setPublishBusyId] = useState<string | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [textImportOpen, setTextImportOpen] = useState(false)
   const [manuscriptOpen, setManuscriptOpen] = useState(false)
@@ -288,66 +269,6 @@ export function Library({
   // 作成しても自動では遷移しない（一覧の先頭に出る）。執筆は「執筆」ボタンから。
   const handleCreate = (title: string) => void store.createWork(title, newFormat)
 
-  /**
-   * 投稿済み作品の公開／下書きを、ライブラリから切り替える。
-   * コトノハ-grove- は「作品まるごとの再送」で更新する仕様で、再送しても読者の反応は保持されるため、
-   * 現在の内容のまま visibility だけ差し替えて送り直す（別の API を用意しない）。
-   */
-  const handleTogglePublish = async (summary: WorkSummary) => {
-    if (publishBusyId !== null) return
-    setPublishBusyId(summary.id)
-    try {
-      await store.openWork(summary.id)
-      // openWork の直後は描画前なので、閉じ込めた state ではなく最新スナップショットから取る。
-      const work = store.getSnapshot().work
-      if (!work) return
-
-      const platform: WorkPlatform = {
-        ...work.platform,
-        visibility: summary.platform?.visibility === 'public' ? 'draft' : 'public',
-      }
-      // サウンドノベルにする話がある作品を公開へ戻すときは、プレイヤーも作り直して v4 で送る。
-      // 渡さないと v3（先方は据え置き）になり、本文だけ新しくプレイヤーが古いまま残る。
-      // 前回は載せたが今は1話も選ばれていない作品でも v4 で送る＝先方が古い分を外せる
-      let gameInput: NovelGameBundleInput | undefined
-      if (
-        platform.visibility === 'public' &&
-        (hasNovelGameEpisodes(platform.novelGameEpisodes) || platform.novelGame === true) &&
-        stagingRepo &&
-        gameAssetRepo
-      ) {
-        gameInput = {
-          stagings: await stagingRepo.listByWork(work.id),
-          gameAssets: await gameAssetRepo.list(),
-        }
-      }
-      const res = await publishWorkToPlatform(getToken, { ...work, platform }, gameInput)
-      if (!res.ok) {
-        show(res.message)
-        return
-      }
-      await store.updateWorkMeta(work.id, {
-        platform: {
-          ...platform,
-          // 誓約欠け・運営の非表示で公開されないことがあるので、記録は実際の結果に合わせる。
-          visibility: res.published ? 'public' : 'draft',
-          lastPublishedAt: Date.now(),
-          manageUrl: res.manageUrl,
-          ...(res.workUrl ? { workUrl: res.workUrl } : {}),
-        },
-      })
-      show(
-        res.publishBlocked
-          ? describePublishBlocked(res.publishBlocked)
-          : res.published
-            ? '公開しました'
-            : '下書きに戻しました',
-      )
-    } finally {
-      setPublishBusyId(null)
-    }
-  }
-
   // カード／リストで共有する作品ごとのハンドラ束。
   const itemProps = (w: WorkSummary) => ({
     summary: w,
@@ -358,12 +279,6 @@ export function Library({
     onDelete: () => setDeleteTarget(w),
     // 投稿先が未設定（VITE_PLATFORM_ORIGIN なし）のビルドでは投稿の導線ごと出さない。
     onPublish: isPublishAvailable ? () => void handlePublish(w.id) : undefined,
-    // 公開／下書きの切り替えは、一度でも投稿できた作品にだけ出す（未投稿は投稿ダイアログから）。
-    onTogglePublish:
-      isPublishAvailable && w.platform?.lastPublishedAt !== undefined
-        ? () => void handleTogglePublish(w)
-        : undefined,
-    publishBusy: publishBusyId === w.id,
   })
 
   return (
