@@ -884,7 +884,9 @@ describe('作品の見た目（契約 v8）', () => {
     expect(toBundleWork({ ...work, platform: { tags: [] } }).platform).not.toHaveProperty(
       'presentation',
     )
-    expect(toBundleWork({ ...work, platform: { presentation: {} } })).not.toHaveProperty('platform')
+    expect(toBundleWork({ ...work, platform: { presentation: {} } }).platform).toEqual({
+      visibility: 'draft',
+    })
     const presentation = {
       mood: { tone: 20 }, // 片方だけ
       catchcopy: '  星の手紙  ',
@@ -935,6 +937,6 @@ describe('作品の見た目（契約 v8）', () => {
     expect(first.schemaVersion).toBe(8)
     expect(first.work.platform.presentation).toEqual({ mood: null })
     expect(second.schemaVersion).toBe(7)
-    expect(second.work).not.toHaveProperty('platform')
+    expect(second.work.platform).toEqual({ visibility: 'draft' })
   })
 })
