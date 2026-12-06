@@ -45,11 +45,17 @@ export function PostingDestination({
   onChange: (site: PostingSiteId) => void
 }) {
   return (
-    <label className={stacked ? 'grid gap-1 text-sm' : 'flex flex-wrap items-center gap-2 text-sm'}>
+    <label
+      className={
+        stacked
+          ? 'grid min-w-0 grid-cols-1 gap-1 text-sm'
+          : 'flex min-w-0 flex-wrap items-center gap-2 text-sm'
+      }
+    >
       投稿先
       <select
         value={site}
-        className={selectClass + ' min-w-0 max-w-full'}
+        className={`${selectClass} min-w-0 max-w-full${stacked ? ' w-full truncate' : ''}`}
         onChange={(event) => onChange(event.target.value as PostingSiteId)}
       >
         {postingSites.map(([id, { label }]) => (
@@ -308,7 +314,7 @@ export function PostingExport({
       }}
     >
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,240px)_minmax(0,1fr)]">
-        <section className="space-y-3 rounded-lg border border-border bg-surface-container-lowest p-4">
+        <section className="min-w-0 space-y-3 rounded-lg border border-border bg-surface-container-lowest p-4">
           <h2 className="font-serif text-lg text-primary">投稿先と話を選ぶ</h2>
           <PostingDestination
             stacked
@@ -318,10 +324,11 @@ export function PostingExport({
             }
           />
           {episode ? (
-            <label className="grid gap-1 text-sm">
+            <label className="grid min-w-0 grid-cols-1 gap-1 text-sm">
               確認する話
               <select
-                className={selectClass}
+                className={`${selectClass} w-full min-w-0 max-w-full truncate`}
+                title={episode.title}
                 value={episode.id}
                 onChange={(event) => update({ episodeId: event.target.value })}
               >
@@ -419,10 +426,10 @@ export function PostingExport({
               </div>
               <div className="space-y-2 border-t border-border pt-3">
                 <div className="flex flex-wrap items-end gap-2">
-                  <label className="grid gap-1 text-sm">
+                  <label className="grid min-w-0 grid-cols-1 gap-1 text-sm">
                     保存形式
                     <select
-                      className={selectClass}
+                      className={`${selectClass} min-w-0 max-w-full`}
                       value={saveAs}
                       onChange={(event) =>
                         update({ saveAs: event.target.value === 'docx' ? 'docx' : 'txt' })
@@ -619,7 +626,7 @@ export function PostingExport({
                 <DialogTitle className="font-serif text-primary">
                   投稿先に貼り付ける本文
                 </DialogTitle>
-                <DialogDescription>
+                <DialogDescription className="wrap-anywhere">
                   {profile.label} · {episode.title}
                 </DialogDescription>
               </DialogHeader>
