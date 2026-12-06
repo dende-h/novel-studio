@@ -1,7 +1,8 @@
 import { BookText, CloudUpload, Download, ExternalLink, LoaderCircle } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { GAME_FEATURES } from '@/core/game/features'
 import { mergeBackgroundCatalog, mergeBgmCatalog, mergeSeCatalog } from '@/core/game/templates'
+import { type GrovePullResponse, mergePulledWork } from '@/core/grove'
 import {
   MAX_DESCRIPTION_LENGTH,
   PLATFORM_GENRES,
@@ -16,6 +17,7 @@ import type { GameAssetRepository } from '@/core/storage/gameAssetRepository'
 import type { StagingRepository } from '@/core/storage/stagingRepository'
 import { cn } from '@/lib/utils'
 import { type AuthorStatus, fetchAuthorStatus } from '@/ui/_api/author'
+import { fetchGroveWork } from '@/ui/_api/grove'
 import {
   canPublishPublicly,
   describePublishBlocked,
@@ -23,6 +25,8 @@ import {
   type NovelGameBundleInput,
   novelGameEpisodeOf,
   PLATFORM_ORIGIN,
+  type PublishConflict,
+  type PublishOptions,
   type PublishResult,
   publishWorkToPlatform,
 } from '@/ui/_api/publish'
@@ -31,6 +35,7 @@ import { episodeKakuyomuExport, episodeNarouExport, workEpubExport } from '@/ui/
 import { ConfirmDialog } from '@/ui/components/ConfirmDialog/confirm-dialog'
 import { PageLayout } from '@/ui/components/PageLayout/page-layout'
 import { AuthorRegisterCard } from '@/ui/components/PublishPage/author-register-card'
+import { GroveConflictDialog } from '@/ui/components/PublishPage/grove-conflict-dialog'
 import { PresentationFields } from '@/ui/components/PublishPage/presentation-fields'
 import { Button } from '@/ui/components/ui/button'
 import { Label } from '@/ui/components/ui/label'
@@ -54,6 +59,10 @@ type Visibility = 'draft' | 'public'
 export interface PublishPersistValues {
   description: string
   platform: WorkPlatform
+  /** 契約 v9：grove 側の作品 UUID */
+  groveWorkId?: string
+  /** 契約 v9：grove 側の最新更新日時（ISO 8601） */
+  groveSyncedAt?: string
 }
 
 interface PublishPageProps {
@@ -65,6 +74,8 @@ interface PublishPageProps {
   onSignIn?: () => void
   /** 入力内容と投稿結果を作品へ保存する。 */
   onPersist: (workId: string, values: PublishPersistValues) => void
+  /** コンフリクト時に コトノハ-grove- の最新内容をローカル作品へマージして保存する。 */
+  onApplyGrovePull?: (pulled: GrovePullResponse) => Promise<Work>
   /** 戻り先（既定は執筆画面）。 */
   backHref?: string
   backLabel?: string
@@ -110,6 +121,7 @@ export function PublishPage({
   isSignedIn,
   onSignIn,
   onPersist,
+  onApplyGrovePull,
   backHref = '#/write',
   backLabel = '執筆画面へ戻る',
   stagingRepo,
@@ -132,7 +144,10 @@ export function PublishPage({
 
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [pending, setPending] = useState(false)
-  const [result, setResult] = useState<PublishResult | null>(null)
+  const [result, setResult] = useState<Exclude<PublishResult, PublishConflict> | null>(null)
+  const [conflict, setConflict] = useState<PublishConflict | null>(null)
+  const [pullingConflict, setPullingConflict] = useState(false)
+  const [pulledNotice, setPulledNotice] = useState<string | null>(null)
 
   /** コトノハ-grove- 側の作者登録の状態。null＝まだ分からない（取得中・未サインイン等）。 */
   const [author, setAuthor] = useState<AuthorStatus | null>(null)
@@ -141,12 +156,10 @@ export function PublishPage({
   // （投稿が成功すると work が差し替わる。毎回同期すると、出したばかりの結果と入力が飛ぶ）。
   const syncedId = useRef<string | null>(null)
 
-  useEffect(() => {
-    if (!work || syncedId.current === work.id) return
-    syncedId.current = work.id
-    const p = work.platform
-    setDescription(work.description ?? '')
-    setPresentation(p?.presentation ?? {})
+  const syncFormFromWork = useCallback((target: Work) => {
+    const p = target.platform
+    setDescription(target.description ?? '')
+    setPresentation(p?.presentation ? { ...p.presentation } : {})
     setGenre(p?.genre ?? '')
     setTagsText((p?.tags ?? []).join('、'))
     setIsCompleted(p?.isCompleted ?? false)
@@ -157,7 +170,7 @@ export function PublishPage({
     const initialVisibility = p?.visibility ?? 'draft'
     setEpisodeVisibility(
       Object.fromEntries(
-        work.episodes.map((ep) => [
+        target.episodes.map((ep) => [
           ep.id,
           p?.visibility === 'draft'
             ? 'draft'
@@ -166,8 +179,16 @@ export function PublishPage({
       ),
     )
     setNovelGameEpisodes({ ...(p?.novelGameEpisodes ?? {}) })
+  }, [])
+
+  useEffect(() => {
+    if (!work || syncedId.current === work.id) return
+    syncedId.current = work.id
+    syncFormFromWork(work)
     setResult(null)
-  }, [work])
+    setConflict(null)
+    setPulledNotice(null)
+  }, [work, syncFormFromWork])
 
   // どの話に演出を付けてあるか。**選ぶ材料ではなく知らせる材料**——演出ゼロの話を
   // 選んでも公開はできる（文字だけで進む）ので、そうなっていることだけ伝える
@@ -258,10 +279,11 @@ export function PublishPage({
     }
   }
 
-  const submit = async () => {
+  const submit = async (options?: PublishOptions) => {
     if (!work || !canSubmit) return
     setPending(true)
     setResult(null)
+    setPulledNotice(null)
 
     const platform = buildPlatform()
     const desc = description.trim()
@@ -269,14 +291,8 @@ export function PublishPage({
     let gameInput: NovelGameBundleInput | undefined
     if (stagingRepo && gameAssetRepo) {
       if (gameCount > 0) {
-        // 別の端末で登録した素材（クラウド保管ぶん）を先に取り込む。
-        // ここを飛ばすと、その端末に無い背景・立ち絵が抜けたプレイヤーを公開してしまう
-        //（作者から見れば「公開したら絵が消えた」になる）。取れなくても公開は止めない
         await pullHostedAssets(gameAssetRepo, createAssetHostingApi(getToken)).catch(() => null)
         const stagings = await stagingRepo.listByWork(work.id)
-        // テンプレ背景の画像（目録にある分）は実体を取って、持ち込み素材と同じ形で載せる
-        //（契約 v5＝作品ぶん1回）。選んだ話が使う分だけ見る。取れなければ控えを送らず止める
-        //（先方は画像しか受け取らない＝tone の控えでは弾かれる）
         const manifest = await loadTemplateCatalog()
         const gameEpisodeIds = new Set(gameEpisodes.map((ep) => ep.id))
         const selectedStagings = stagings.filter((s) => gameEpisodeIds.has(s.episodeId))
@@ -285,13 +301,11 @@ export function PublishPage({
           mergeBackgroundCatalog(manifest),
           { fallback: 'none' },
         )
-        // 効果音の音声ファイルも同じ経路（先方は画像と音声しか受けない＝控えは送らない）
         const templateSes = await resolveTemplateSes(
           templateSeKeysOf(selectedStagings),
           mergeSeCatalog(manifest),
           { fallback: 'none' },
         )
-        // BGM（運営のオリジナル曲）も同じ経路で作品ぶん 1 回だけ載せる（音声なので契約 v6）
         const templateBgms = await resolveTemplateBgms(
           templateBgmKeysOf(selectedStagings),
           mergeBgmCatalog(manifest),
@@ -322,13 +336,14 @@ export function PublishPage({
         gameInput = { stagings: [], gameAssets: [], enabled: false }
       }
     }
-    const res = await publishWorkToPlatform(
-      getToken,
-      { ...work, description: desc, platform },
-      gameInput,
-    )
+    const payloadWork: Work = { ...work, description: desc, platform }
+    const res = options
+      ? await publishWorkToPlatform(getToken, payloadWork, gameInput, options)
+      : await publishWorkToPlatform(getToken, payloadWork, gameInput)
 
     if (res.ok) {
+      const nextGroveWorkId = res.workId ?? work.groveWorkId
+      const nextGroveSyncedAt = res.serverUpdatedAt ?? work.groveSyncedAt
       onPersist(work.id, {
         description: desc,
         platform: {
@@ -339,14 +354,58 @@ export function PublishPage({
           manageUrl: res.manageUrl,
           ...(res.workUrl ? { workUrl: res.workUrl } : {}),
         },
+        ...(nextGroveWorkId ? { groveWorkId: nextGroveWorkId } : {}),
+        ...(nextGroveSyncedAt ? { groveSyncedAt: nextGroveSyncedAt } : {}),
+      })
+      setConflict(null)
+      setResult(res)
+    } else if (res.conflict) {
+      setConflict(res)
+      setResult(null)
+    } else {
+      if (res.needsAuthor) {
+        // 登録が要ると分かったので、そのまま登録カードを出す
+        setAuthor({ isAuthor: false, suspended: false, penName: '' })
+      }
+      setResult(res)
+    }
+    setPending(false)
+  }
+
+  const handlePullFromConflict = async () => {
+    if (!work || !conflict) return
+    setPullingConflict(true)
+    const targetGroveWorkId = conflict.workId || work.groveWorkId || ''
+    const pulled = await fetchGroveWork(getToken, targetGroveWorkId)
+    if (!pulled.ok) {
+      setConflict(null)
+      setResult({ ok: false, message: pulled.message })
+      setPullingConflict(false)
+      return
+    }
+    const merged = onApplyGrovePull
+      ? await onApplyGrovePull(pulled.data)
+      : mergePulledWork(pulled.data, work, { platformOrigin: PLATFORM_ORIGIN })
+    if (!onApplyGrovePull) {
+      onPersist(work.id, {
+        description: merged.description ?? '',
+        platform: merged.platform ?? buildPlatform(),
+        ...(merged.groveWorkId ? { groveWorkId: merged.groveWorkId } : {}),
+        ...(merged.groveSyncedAt ? { groveSyncedAt: merged.groveSyncedAt } : {}),
       })
     }
-    if (!res.ok && res.needsAuthor) {
-      // 登録が要ると分かったので、そのまま登録カードを出す
-      setAuthor({ isAuthor: false, suspended: false, penName: '' })
-    }
-    setResult(res)
-    setPending(false)
+    syncFormFromWork(merged)
+    setConflict(null)
+    setResult(null)
+    setPulledNotice(
+      'コトノハ-grove- の最新内容を取り込みました。内容を確認して、必要ならもう一度「公開状態を更新」してください。',
+    )
+    setPullingConflict(false)
+  }
+
+  const handleForceOverwrite = () => {
+    setConflict(null)
+    void submit({ forceOverwrite: true })
   }
 
   if (!work) {
@@ -464,10 +523,10 @@ export function PublishPage({
               ? `公開する話が ${publicCount} 話あるため、作品は公開されます。`
               : '公開する話がないため、作品は非公開（下書き）で保存されます。'}
           </p>
-          {work.platform?.lastPublishedAt !== undefined ? (
+          {work.platform?.lastPublishedAt !== undefined || work.groveWorkId ? (
             <p className="mt-2 text-[12px] text-on-surface-variant/70">
               現在の コトノハ-grove- での状態は「
-              {work.platform.visibility === 'public' ? '公開' : '下書き'}」です。
+              {work.platform?.visibility === 'public' ? '公開' : '下書き'}」です。
             </p>
           ) : null}
 
@@ -587,34 +646,16 @@ export function PublishPage({
               id={`${uid}-description`}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="読者が最初に読む紹介文（任意）"
+              placeholder="作品の紹介文。検索の対象にもなります。（任意）"
               rows={4}
               maxLength={MAX_DESCRIPTION_LENGTH}
               className="max-h-40"
             />
           </div>
 
-          <PresentationFields value={presentation} onChange={setPresentation} disabled={pending} />
-
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor={`${uid}-genre`}>ジャンル</Label>
-              <select
-                id={`${uid}-genre`}
-                value={genre}
-                onChange={(e) => setGenre(e.target.value)}
-                className="h-9 w-full rounded-md border border-input bg-surface-container-lowest px-3 font-sans text-base text-on-surface outline-none transition-colors focus:border-primary md:text-sm"
-              >
-                <option value="">未選択</option>
-                {PLATFORM_GENRES.map((g) => (
-                  <option key={g} value={g}>
-                    {g}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-2">
-              <span className="font-medium text-sm">形式</span>
+              <span className="font-medium text-sm">種別</span>
               <div className="flex gap-2">
                 {(['serial', 'oneshot'] as const).map((k) => (
                   <button
@@ -634,11 +675,49 @@ export function PublishPage({
                 ))}
               </div>
             </div>
+            <div className="flex items-center justify-between gap-3 rounded-md border border-outline-variant/30 p-3">
+              <Label htmlFor={`${uid}-completed`} className="font-normal text-on-surface text-sm">
+                完結済みにする
+                <span className="mt-0.5 block text-on-surface-variant text-xs">
+                  完結済みとして読者に伝わります。あとから変えられます。
+                </span>
+              </Label>
+              <Switch
+                id={`${uid}-completed`}
+                checked={isCompleted}
+                onCheckedChange={setIsCompleted}
+              />
+            </div>
           </div>
+
+          <fieldset className="space-y-2">
+            <legend className="font-medium text-sm">ジャンル（固定タグ・1つ選択）</legend>
+            <div className="flex flex-wrap gap-2">
+              {PLATFORM_GENRES.map((g) => {
+                const selected = genre === g
+                return (
+                  <button
+                    key={g}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setGenre(selected ? '' : g)}
+                    className={cn(
+                      'rounded-full border px-3.5 py-1 text-xs transition-colors',
+                      selected
+                        ? 'border-primary bg-primary text-white'
+                        : 'border-outline-variant/50 bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-high',
+                    )}
+                  >
+                    {g}
+                  </button>
+                )
+              })}
+            </div>
+          </fieldset>
 
           <div className="space-y-2">
             <Label htmlFor={`${uid}-tags`}>
-              タグ（読点区切り・{PLATFORM_MAX_TAGS}件まで・任意）
+              自由タグ（読点区切り・{PLATFORM_MAX_TAGS}件まで・任意）
             </Label>
             <Textarea
               id={`${uid}-tags`}
@@ -654,24 +733,19 @@ export function PublishPage({
               </p>
             ) : (
               <p className="text-on-surface-variant/70 text-xs">
-                ジャンルに収まらない言葉はタグへ。1件{PLATFORM_MAX_TAG_LENGTH}字まで。
+                ジャンルに収まらない言葉は自由タグへ。1件{PLATFORM_MAX_TAG_LENGTH}字まで。
               </p>
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-3 rounded-md border border-outline-variant/30 p-3">
-            <Label htmlFor={`${uid}-completed`} className="font-normal text-on-surface text-sm">
-              この作品は完結している
-              <span className="mt-0.5 block text-on-surface-variant text-xs">
-                完結済みとして読者に伝わります。あとから変えられます。
-              </span>
-            </Label>
-            <Switch
-              id={`${uid}-completed`}
-              checked={isCompleted}
-              onCheckedChange={setIsCompleted}
-            />
-          </div>
+          <PresentationFields
+            workId={work.groveWorkId ?? work.id}
+            title={work.title}
+            coverImage={work.coverImage}
+            value={presentation}
+            onChange={setPresentation}
+            disabled={pending}
+          />
 
           <fieldset className="space-y-2 rounded-lg border border-outline-variant/30 p-3">
             <legend className="px-1 font-sans text-on-surface-variant text-xs">
@@ -731,6 +805,12 @@ export function PublishPage({
           )}
         </section>
 
+        {pulledNotice ? (
+          <div className="rounded-xl border border-primary/30 bg-primary/5 p-4">
+            <p className="font-sans text-on-surface text-sm leading-relaxed">{pulledNotice}</p>
+          </div>
+        ) : null}
+
         {result ? <PublishResultPanel result={result} /> : null}
 
         {/* 反映はここだけ。設定をいじった時点では何も起きない */}
@@ -785,6 +865,20 @@ export function PublishPage({
         destructive={false}
         onConfirm={() => void submit()}
       />
+
+      <GroveConflictDialog
+        open={conflict !== null}
+        onOpenChange={(open) => {
+          if (!open) setConflict(null)
+        }}
+        message={
+          conflict?.message ??
+          'コトノハ-grove- 側で新しい変更が行われています。先に変更を取り込むか、上書き送信を選んでください。'
+        }
+        busy={pullingConflict || pending}
+        onPull={() => void handlePullFromConflict()}
+        onForceOverwrite={handleForceOverwrite}
+      />
     </PageLayout>
   )
 }
@@ -805,7 +899,7 @@ function ExportButton({ label, onClick }: { label: string; onClick: () => void }
 }
 
 /** 反映の結果（公開されたか・失敗理由）と、次に開く先の導線。 */
-function PublishResultPanel({ result }: { result: PublishResult }) {
+function PublishResultPanel({ result }: { result: Exclude<PublishResult, PublishConflict> }) {
   if (!result.ok) {
     return (
       <div role="alert" className="space-y-2 rounded-xl border border-destructive/40 p-4">

@@ -2,6 +2,7 @@ import { blocksToNotation } from '../../core/exporter/blocksToNotation'
 import { renameEntry, resolveRef } from '../../core/glossary'
 import { DIALOG_VERSION } from '../../core/glossary/dialog'
 import { applyGlossaryFieldPatch, type GlossaryFieldPatch } from '../../core/glossary/patch'
+import { type GrovePullResponse, mergePulledWork } from '../../core/grove'
 import {
   referencedAssetPaths,
   unambiguousAssets,
@@ -113,6 +114,8 @@ export interface EditorStore {
   /** 作品メタ（タイトル・著者・あらすじ）を更新して永続化する。 */
   updateWorkMeta(id: string, meta: WorkMeta): Promise<void>
   importWorks(works: Work[]): Promise<void>
+  /** コトノハ-grove- から Pull した作品を取り込み、既存作品があれば leaf 独自領域を保ってマージする。 */
+  applyGrovePull(pulled: GrovePullResponse, options?: { platformOrigin?: string }): Promise<Work>
   appendImportedEpisodes(workId: string, imported: Work): Promise<void>
   applyImportedBody(input: {
     workId: string
@@ -121,6 +124,8 @@ export interface EditorStore {
     body: string
   }): Promise<void>
   getAllWorks(): Promise<Work[]>
+  /** ゴミ箱に入っている作品の ID 一覧（grove 自動取り込みの重複復活防止に使う）。 */
+  getTrashedWorkIds(): Promise<string[]>
   /** 辞書 entry を新規作成して永続化し、作成した entry を返す（name/別名の完全同名は拒否）。 */
   addGlossaryEntry(input: NewGlossaryEntry): Promise<GlossaryEntry>
   /** 辞書 entry の name 以外のフィールドを更新（name 変更は renameGlossaryEntry）。 */
@@ -185,6 +190,10 @@ export interface WorkMeta {
   platform?: WorkPlatform
   /** 表紙画像の data URL。空文字 '' は削除（キーを落とす）、undefined は据え置き。 */
   coverImage?: string
+  /** コトノハ-grove- 側の作品 UUID（契約 v9）。undefined は据え置き。 */
+  groveWorkId?: string
+  /** コトノハ-grove- と最後に同期したサーバー側更新日時（ISO 8601）。undefined は据え置き。 */
+  groveSyncedAt?: string
 }
 
 export interface EditorStoreDeps {
@@ -684,7 +693,7 @@ export function createEditorStore({
       const existing = await repo.getWork(id)
       if (!existing) return
       // coverImage は空文字 '' を「削除」とする（undefined＝据え置きと区別するため別扱い）。
-      const { coverImage, format, synopsis, ...rest } = meta
+      const { coverImage, format, synopsis, groveWorkId, groveSyncedAt, ...rest } = meta
       const work: Work = { ...existing, ...rest, updatedAt: now() }
       if (format === 'novel') delete work.format
       else if (format !== undefined) work.format = format
@@ -692,6 +701,8 @@ export function createEditorStore({
       else if (synopsis !== undefined) work.synopsis = synopsis
       if (coverImage === '') delete work.coverImage
       else if (coverImage !== undefined) work.coverImage = coverImage
+      if (groveWorkId !== undefined) work.groveWorkId = groveWorkId
+      if (groveSyncedAt !== undefined) work.groveSyncedAt = groveSyncedAt
       await repo.saveWork(work)
       if (state.work?.id === id) set({ work })
       await refreshList()
@@ -700,6 +711,44 @@ export function createEditorStore({
     async importWorks(works) {
       for (const w of works) await repo.saveWork(w)
       await refreshList()
+    },
+
+    async applyGrovePull(pulled, options) {
+      let targetId = pulled.work.id
+      if (!(await repo.getWork(targetId))) {
+        const list = await repo.listWorks()
+        const byGrove = list.find((w) => w.groveWorkId === pulled.groveWorkId)
+        if (byGrove) targetId = byGrove.id
+      }
+      const merged = await withWorkMutationLock(targetId, async () => {
+        const existing = await repo.getWork(targetId)
+        if (existing) {
+          // 取り込み直前の版を履歴へ残す（意図せず上書きしても戻せる安全網）
+          await snapshotRepo.append(existing, now(), genId())
+        }
+        const next = mergePulledWork(pulled, existing, {
+          now: now(),
+          defaultAuthor: state.profile.penName,
+          platformOrigin: options?.platformOrigin,
+        })
+        await repo.saveWork(next)
+        if (state.work?.id === next.id) {
+          const keep = next.episodes.some((e) => e.id === state.currentEpisodeId)
+          const epId = keep ? state.currentEpisodeId : (next.episodes[0]?.id ?? null)
+          const ep = next.episodes.find((e) => e.id === epId)
+          set({
+            work: next,
+            currentEpisodeId: epId,
+            draft: ep ? blocksToNotation(ep.blocks) : '',
+            dirty: false,
+            status: 'idle',
+            snapshots: await snapshotRepo.list(next.id),
+          })
+        }
+        return next
+      })
+      await refreshList()
+      return merged
     },
 
     async appendImportedEpisodes(workId, imported) {
@@ -774,6 +823,11 @@ export function createEditorStore({
       const list = await repo.listWorks()
       const works = await Promise.all(list.map((w) => repo.getWork(w.id)))
       return works.filter((w): w is Work => w !== undefined)
+    },
+
+    async getTrashedWorkIds() {
+      const trash = await repo.listTrash()
+      return trash.map((t) => t.id)
     },
 
     addGlossaryEntry(input) {
@@ -934,6 +988,7 @@ export function createEditorStore({
     'reorderEpisodes',
     'updateWorkMeta',
     'importWorks',
+    'applyGrovePull',
     'appendImportedEpisodes',
     'applyImportedBody',
     'addGlossaryEntry',
@@ -989,12 +1044,15 @@ export function createEditorStore({
             return invoke(...args)
           }
           try {
-            // Bulk imports acquire individual locks, rather than re-entering the current work lock.
+            // Bulk imports and grove pulls acquire their own work locks.
             if (name === 'importWorks') {
               for (const work of args[0] as Work[])
                 await withWorkMutationLock(work.id, () => repo.saveWork(work))
               await refreshList()
               return
+            }
+            if (name === 'applyGrovePull') {
+              return await invoke(...args)
             }
             if (name === 'emptyTrash') {
               for (const trash of state.trashList)
