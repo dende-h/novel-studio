@@ -18,15 +18,21 @@ function escapeAttr(s: string): string {
 }
 
 /**
- * 縦書き時に半角数字が横倒し（text-orientation: mixed の既定挙動）になるのを防ぐため、
- * 1〜2 桁の連続半角数字を縦中横（CSS text-combine-upright）用の span で包む。
- * 3 桁以上はそのまま（縦中横で 1 マスに潰すと読めないため、漢数字推奨という組版慣習に従う）。
- * 入力は HTML エスケープ済み文字列を渡すこと（数字は実体参照に含まれないため順序は安全）。
+ * 縦書き時に半角数字や半角の感嘆符・疑問符（! / ?）が横倒し（text-orientation: mixed の既定挙動）になるのを防ぐため、
+ * 縦中横（CSS text-combine-upright）用の span で包む。
+ * - 半角数字：1〜2 桁は 1 つの span.tcy で縦中横。3 桁以上はそのまま（漢数字推奨の組版慣習）。
+ * - 半角 `!` / `?`：1 文字（`!` `?`）と 2 文字連続（`!!` `!?` `?!` `??`）は 1 つの span.tcy で正立／縦中横。
+ *   3 文字以上（`!!!` など）は 1 マスに潰さず 1 文字ずつ span.tcy で包んで縦に正立させる。
+ * 入力は HTML エスケープ済み文字列を渡すこと（数字・`!`・`?` は実体参照に含まれないため順序は安全）。
  */
 export function wrapTcy(escaped: string): string {
-  return escaped.replace(/\d+/g, (run) =>
-    run.length <= 2 ? `<span class="tcy">${run}</span>` : run,
-  )
+  return escaped.replace(/\d+|[!?]+/g, (run) => {
+    if (run.length <= 2) return `<span class="tcy">${run}</span>`
+    if (run[0] === '!' || run[0] === '?') {
+      return Array.from(run, (ch) => `<span class="tcy">${ch}</span>`).join('')
+    }
+    return run
+  })
 }
 
 /**

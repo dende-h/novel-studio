@@ -1,5 +1,6 @@
 import type { GameAssetRepository } from '@/core/storage/gameAssetRepository'
 import type { StagingRepository } from '@/core/storage/stagingRepository'
+import { PLATFORM_ORIGIN } from '@/ui/_api/publish'
 import { PublishPage } from '@/ui/components/PublishPage/publish-page'
 import { useEditorStore } from '@/ui/hooks/use-editor-store'
 import type { EditorStore } from '@/ui/store/editorStore'
@@ -43,7 +44,12 @@ export function PublishRoute({
         void store.updateWorkMeta(workId, {
           description: values.description,
           platform: values.platform,
+          ...(values.groveWorkId ? { groveWorkId: values.groveWorkId } : {}),
+          ...(values.groveSyncedAt ? { groveSyncedAt: values.groveSyncedAt } : {}),
         })
+      }
+      onApplyGrovePull={(pulled) =>
+        store.applyGrovePull(pulled, { platformOrigin: PLATFORM_ORIGIN })
       }
     />
   )

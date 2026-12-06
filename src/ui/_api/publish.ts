@@ -3,6 +3,7 @@ import type { Staging } from '@/core/game'
 import type { UserGameAsset } from '@/core/game/assets'
 import { publicTextOf } from '@/core/glossary'
 import type { Episode, GlossaryEntry, Work, WorkPlatform } from '@/core/schema'
+import { WorkPresentationSchema } from '@/core/schema/work-presentation'
 
 /**
  * novel platform への直接投稿クライアント。
@@ -25,18 +26,15 @@ type GetToken = () => Promise<string | null>
  * v2 で work.platform、v3 で episodes[].visibility（話ごとの公開状態）、
  * v4 で episodes[].game（サウンドノベルの自己完結プレイヤー HTML）、
  * v5 で work.gameAssets（素材の実体を**作品ぶん1回だけ**送り、話は `asset:<id>` で参照）、
- * v7 は脚本の work.format を追加（小説では従来の版を維持）。
- * v6 で work.gameAssets に**音声**（運営テンプレの BGM・効果音ファイル・`data:audio/…`）を追加。
- *
- * 使わない機能の版は名乗らない（**最小の版で送る**）。先方が新しい版を知らないあいだも
- * 「本文の更新だけは通る」ようにしておく（新しすぎるバンドルは 409 で弾かれる契約）。
+ * v6 で work.gameAssets に**音声**（運営テンプレの BGM・効果音ファイル・`data:audio/…`）を追加、
+ * v7 で脚本の work.format を追加、
+ * v8 で work.platform.presentation（表紙デザイン・帯・キャッチコピー・作品の雰囲気）と `gameUpdate` を追加、
+ * v9 で双方向同期（groveWorkId・baseUpdatedAt・forceOverwrite・409 sync-conflict）に対応。
  */
+export const SCHEMA_VERSION_GROVE_SYNC = 9
+const SCHEMA_VERSION_WITH_PRESENTATION = 8
 const SCHEMA_VERSION_WITH_FORMAT = 7
-const SCHEMA_VERSION_WITH_AUDIO_ASSETS = 6
 const SCHEMA_VERSION_WITH_SHARED_ASSETS = 5
-const SCHEMA_VERSION_WITH_GAME = 4
-const SCHEMA_VERSION_WITH_EPISODES = 3
-const SCHEMA_VERSION_BASE = 2
 
 /**
  * プレイヤー HTML が参照するフォントの配信パス（コトノハ-grove- 側が同名で持つ契約 v4）。
@@ -52,10 +50,17 @@ export const isPublishAvailable = Boolean(PLATFORM_ORIGIN)
 /** 取り込みは成功したが公開はされなかった理由（契約 v2）。 */
 export type PublishBlockedReason = 'declarations-missing' | 'moderated'
 
-/** 契約 v2 の `work.platform` に載せてよいキー。ここに無いものはローカル専用。 */
+/** 契約の `work.platform` に載せてよいキー。ここに無いものはローカル専用。 */
 export type PlatformPayload = Pick<
   WorkPlatform,
-  'genre' | 'tags' | 'declaredAllAges' | 'declaredOriginal' | 'visibility' | 'isCompleted' | 'kind'
+  | 'genre'
+  | 'tags'
+  | 'declaredAllAges'
+  | 'declaredOriginal'
+  | 'visibility'
+  | 'isCompleted'
+  | 'kind'
+  | 'presentation'
 >
 
 export type PublishSuccess = {
@@ -71,10 +76,27 @@ export type PublishSuccess = {
   publishBlocked: PublishBlockedReason | null
   /** 公開後に読者として開く先（v2・platform の絶対URL）。返らなければ undefined */
   workUrl?: string
+  /** 契約 v9：grove 側の作品 UUID */
+  workId?: string
+  /** 契約 v9：grove 側の最新更新日時（ISO 8601） */
+  serverUpdatedAt?: string
+  /** 契約 v9：Pull API のパス */
+  pullUrl?: string
+}
+
+/** 契約 v9：grove 側で新しい変更があり、巻き戻り防止のため 409 で拒否された応答。 */
+export type PublishConflict = {
+  ok: false
+  conflict: true
+  message: string
+  workId: string
+  serverUpdatedAt?: string
+  pullUrl?: string
 }
 
 export type PublishFailure = {
   ok: false
+  conflict?: false
   /** UI にそのまま出せる日本語メッセージ */
   message: string
   /** 作者登録が必要なとき、その導線（platform の絶対URL） */
@@ -83,7 +105,12 @@ export type PublishFailure = {
   needsAuthor?: boolean
 }
 
-export type PublishResult = PublishSuccess | PublishFailure
+export type PublishResult = PublishSuccess | PublishConflict | PublishFailure
+
+export interface PublishOptions {
+  /** コンフリクト時にユーザーが明示的に「leaf の内容で上書きする」を選んだときだけ true */
+  forceOverwrite?: boolean
+}
 
 /**
  * 契約に定義されたキーだけを取り出す。ローカル専用（lastPublishedAt / workUrl / manageUrl）を
@@ -93,7 +120,9 @@ export type PublishResult = PublishSuccess | PublishFailure
 export function toPlatformPayload(platform: WorkPlatform | undefined): PlatformPayload | undefined {
   if (!platform) return undefined
   const { genre, tags, declaredAllAges, declaredOriginal, visibility, isCompleted, kind } = platform
+  const presentation = WorkPresentationSchema.parse(platform.presentation)
   const payload: PlatformPayload = {
+    ...(presentation ? { presentation } : {}),
     ...(genre !== undefined ? { genre } : {}),
     ...(tags !== undefined ? { tags } : {}),
     ...(declaredAllAges !== undefined ? { declaredAllAges } : {}),
@@ -138,7 +167,16 @@ export interface NovelGameBundleInput {
 }
 
 /** 送信する作品。ローカル専用キーを落とし、話に公開状態を載せた形。 */
-export type BundleWork = Omit<Work, 'episodes' | 'platform' | 'format' | 'synopsis'> & {
+export type BundleWork = Omit<
+  Work,
+  | 'episodes'
+  | 'platform'
+  | 'format'
+  | 'synopsis'
+  | 'manuscriptImport'
+  | 'groveWorkId'
+  | 'groveSyncedAt'
+> & {
   format?: 'script'
   episodes: BundleEpisode[]
   platform: PlatformPayload
@@ -255,6 +293,7 @@ function toBundleGlossary(glossary: GlossaryEntry[] | undefined): GlossaryEntry[
 /** 送信するバンドルの work を組み立てる（契約に無いローカル専用キーを落とす）。 */
 export function toBundleWork(work: Work, novelGame?: NovelGameBundleInput): BundleWork {
   // 梗概（結末まで書く提出用のあらすじ）は読者に見せない。契約にも無い。
+  // groveWorkId / groveSyncedAt は POST ボディのトップレベルへ載せるため work からは外す。
   const {
     platform: _local,
     episodes: _episodes,
@@ -262,6 +301,8 @@ export function toBundleWork(work: Work, novelGame?: NovelGameBundleInput): Bund
     format,
     synopsis: _synopsis,
     manuscriptImport: _manuscriptImport,
+    groveWorkId: _groveWorkId,
+    groveSyncedAt: _groveSyncedAt,
     ...rest
   } = work
   const sendable = toBundleGlossary(glossary)
@@ -302,14 +343,16 @@ export function describePublishBlocked(reason: PublishBlockedReason): string {
 }
 
 /**
- * 作品を platform へ送る（work.platform に投稿設定を載せて渡す）。
- * novelGame を渡すと、公開する話へサウンドノベル（プレイヤー HTML）を添えて v4 で送る
- * （渡さなければ従来どおり v2/v3＝先方が v4 を知らなくても本文の更新は通る）。
+ * 作品を platform へ送る（契約 v9：双方向同期・巻き戻り防止対応）。
+ * `work.groveWorkId` と `work.groveSyncedAt`（`baseUpdatedAt`）をトップレベルに添える。
+ * 競合（409 `sync-conflict`）が返ったら `conflict: true` で返し、ユーザーが明示的に上書きを
+ * 選んだときだけ `options.forceOverwrite: true` で再送する。
  */
 export async function publishWorkToPlatform(
   getToken: GetToken,
   work: Work,
   novelGame?: NovelGameBundleInput,
+  options?: PublishOptions,
 ): Promise<PublishResult> {
   if (!PLATFORM_ORIGIN) {
     return { ok: false, message: '公開先が設定されていません' }
@@ -321,34 +364,27 @@ export async function publishWorkToPlatform(
   }
 
   const bundleWork = toBundleWork(work, novelGame)
-  // 「やめた」の宣言（enabled: false）でも v4 を名乗る＝先方が既存プレイヤーを消せる。
-  // 宣言は作品が下書きでも有効（attachEpisodeGames の注記を参照）
+  // v8/v9 ではトップレベル `gameUpdate: true` のときだけ grove がサウンドノベルの更新を適用する。
   const withGame =
     bundleWork.episodes.some((ep) => ep.game) ||
     (novelGame !== undefined &&
       bundleWork.episodes.length > 0 &&
       (bundleWork.platform.visibility === 'public' || novelGame.enabled === false))
+  const requestBody: Record<string, unknown> = {
+    schemaVersion: SCHEMA_VERSION_GROVE_SYNC,
+    ...(withGame ? { gameUpdate: true } : {}),
+    work: bundleWork,
+    ...(work.groveWorkId ? { groveWorkId: work.groveWorkId } : {}),
+    ...(work.groveSyncedAt ? { baseUpdatedAt: work.groveSyncedAt } : {}),
+    ...(options?.forceOverwrite ? { forceOverwrite: true } : {}),
+  }
+
   let res: Response
   try {
     res = await fetch(`${PLATFORM_ORIGIN}/api/import/kotonoha`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${jwt}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        // 脚本は v7。素材をまとめて送るときだけ v5、その中に音声（効果音ファイル）があるときだけ v6。
-        // テンプレだけの作品は v4 のまま＝使わない版は名乗らない
-        schemaVersion: bundleWork.format
-          ? SCHEMA_VERSION_WITH_FORMAT
-          : bundleWork.gameAssets
-            ? bundleWork.gameAssets.some((a) => a.dataUrl.startsWith('data:audio/'))
-              ? SCHEMA_VERSION_WITH_AUDIO_ASSETS
-              : SCHEMA_VERSION_WITH_SHARED_ASSETS
-            : withGame
-              ? SCHEMA_VERSION_WITH_GAME
-              : bundleWork.episodes.length > 0
-                ? SCHEMA_VERSION_WITH_EPISODES
-                : SCHEMA_VERSION_BASE,
-        work: bundleWork,
-      }),
+      body: JSON.stringify(requestBody),
     })
   } catch {
     return { ok: false, message: '公開先に接続できませんでした。通信環境を確認してください' }
@@ -374,21 +410,45 @@ export async function publishWorkToPlatform(
       ...(typeof payload.workUrl === 'string'
         ? { workUrl: `${PLATFORM_ORIGIN}${payload.workUrl}` }
         : {}),
+      ...(typeof payload.workId === 'string' ? { workId: payload.workId } : {}),
+      ...(typeof payload.serverUpdatedAt === 'string'
+        ? { serverUpdatedAt: payload.serverUpdatedAt }
+        : {}),
+      ...(typeof payload.pullUrl === 'string' ? { pullUrl: payload.pullUrl } : {}),
     }
   }
 
-  // 先方がまだこの版（v4＝サウンドノベル・v6＝音声の素材）を知らないときの案内
-  //（supported を添えて返る契約）。v5 までは知っていて v6 だけ知らないなら、BGM・効果音を外せば通る
+  // 契約 v9：grove 側で新しい変更が行われている（409 sync-conflict）。
+  if (res.status === 409 && payload.error === 'sync-conflict') {
+    const workId = typeof payload.workId === 'string' ? payload.workId : (work.groveWorkId ?? '')
+    return {
+      ok: false,
+      conflict: true,
+      message:
+        typeof payload.message === 'string'
+          ? payload.message
+          : 'コトノハ-grove- 側で新しい変更が行われています。先に変更を取り込むか、上書き送信を選んでください。',
+      workId,
+      ...(typeof payload.serverUpdatedAt === 'string'
+        ? { serverUpdatedAt: payload.serverUpdatedAt }
+        : {}),
+      ...(typeof payload.pullUrl === 'string' ? { pullUrl: payload.pullUrl } : {}),
+    }
+  }
+
+  // 先方がまだこの版を知らないときの案内（supported を添えて返る契約）。
   if (payload.error === 'unsupported-schema-version') {
     const supported = typeof payload.supported === 'number' ? payload.supported : 0
     return {
       ok: false,
       message:
-        bundleWork.format && supported < SCHEMA_VERSION_WITH_FORMAT
-          ? '公開先がまだ脚本の体裁に対応していません。作品情報で形式を小説にしてから、もう一度お試しください。'
-          : supported >= SCHEMA_VERSION_WITH_SHARED_ASSETS
-            ? '公開先がまだ音の素材（BGM・効果音）に対応していません。演出から BGM と効果音を外してから、もう一度お試しください。'
-            : '公開先がまだサウンドノベル公開に対応していません。話ごとの「サウンドノベル」をすべて切ってから、もう一度お試しください。',
+        bundleWork.platform.presentation && supported < SCHEMA_VERSION_WITH_PRESENTATION
+          ? '公開先がまだ表紙デザイン・帯・雰囲気の設定に対応していません。設定を外してから、もう一度お試しください。'
+          : bundleWork.format && supported < SCHEMA_VERSION_WITH_FORMAT
+            ? '公開先がまだ脚本の体裁に対応していません。作品情報で形式を小説にしてから、もう一度お試しください。'
+            : supported >= SCHEMA_VERSION_WITH_SHARED_ASSETS
+              ? '公開先がまだ音の素材（BGM・効果音）に対応していません。演出から BGM と効果音を外してから、もう一度お試しください。'
+              : '公開先がまだサウンドノベル公開に対応していません。話ごとの「サウンドノベル」をすべて切ってから、もう一度お試しください。',
     }
   }
   const message = typeof payload.message === 'string' ? payload.message : defaultMessage(res.status)

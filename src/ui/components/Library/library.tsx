@@ -7,19 +7,22 @@ import {
   LayoutGrid,
   List,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Undo2,
   Upload,
 } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { localDateKey, summarize } from '@/core/activity'
+import { type GroveWorkListItem, planGroveListSync } from '@/core/grove'
 import { decideBackupNudge, type NudgeDecision } from '@/core/nudge/backup-nudge'
 import type { WorkFormat } from '@/core/schema'
 import type { ActivityRepository } from '@/core/storage/activityRepository'
 import type { WorkSummary } from '@/core/storage/workRepository'
 import { cn } from '@/lib/utils'
-import { isPublishAvailable } from '@/ui/_api/publish'
+import { fetchGroveWork, fetchGroveWorks } from '@/ui/_api/grove'
+import { isPublishAvailable, PLATFORM_ORIGIN } from '@/ui/_api/publish'
 import { triggerDownload } from '@/ui/_utils/download'
 import { takeNotationHandoff } from '@/ui/_utils/notation-handoff'
 import type { LocalBackupService } from '@/ui/backup/backup-service'
@@ -95,6 +98,12 @@ interface LibraryProps {
   onOpenCloudPlan?: () => void
   /** 見出しの下に出す案内（解約後の復元猶予など）。無ければ何も出さない。 */
   notice?: React.ReactNode
+  /** Clerk にサインイン済みか（コトノハ-grove- との自動同期・一覧取り込みに使う）。 */
+  isSignedIn?: boolean
+  /** Clerk セッション JWT を取得する関数（コトノハ-grove- 同期用）。 */
+  getToken?: () => Promise<string | null>
+  /** 一時通知（トースト）を表示するコールバック。未指定時は useToast() を使う。 */
+  onNotify?: (message: string) => void
 }
 
 /** データ管理メニューの 1 項目。 */
@@ -154,6 +163,9 @@ export function Library({
   activityRepo,
   onOpenCloudPlan,
   notice,
+  isSignedIn = false,
+  getToken,
+  onNotify,
 }: LibraryProps) {
   const state = useEditorStore(store)
   // プロフィールの編集はアプリに 1 つ（Root が持つ）。ここは開く口を叩くだけ。
@@ -203,6 +215,107 @@ export function Library({
   const [dataMenuOpen, setDataMenuOpen] = useState(false)
   const dataMenuId = useId()
   const now = Date.now()
+  const notify = onNotify ?? show
+
+  // コトノハ-grove- 双方向同期（契約 v9）：ログイン済みかつ公開先構成済みのときのみ有効。
+  const groveSyncEnabled = Boolean(isPublishAvailable && isSignedIn && getToken)
+  const [groveSyncing, setGroveSyncing] = useState(false)
+  const [groveUpdates, setGroveUpdates] = useState<Record<string, GroveWorkListItem>>({})
+  const [pullingWorkId, setPullingWorkId] = useState<string | null>(null)
+  const groveSyncInFlightRef = useRef(false)
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const syncWithGrove = useCallback(
+    async (manual: boolean) => {
+      if (!groveSyncEnabled || !getToken || groveSyncInFlightRef.current) return
+      groveSyncInFlightRef.current = true
+      if (mountedRef.current) setGroveSyncing(true)
+      try {
+        const listRes = await fetchGroveWorks(getToken)
+        if (!listRes.ok) {
+          if (manual) notify(listRes.message)
+          return
+        }
+        const [localWorks, trashedIds] = await Promise.all([
+          store.getAllWorks(),
+          store.getTrashedWorkIds(),
+        ])
+        const plan = planGroveListSync(listRes.works, localWorks, trashedIds)
+        let importedCount = 0
+        for (const item of plan.toAutoImport) {
+          const pulled = await fetchGroveWork(getToken, item.workId)
+          if (pulled.ok) {
+            await store.applyGrovePull(pulled.data, { platformOrigin: PLATFORM_ORIGIN })
+            importedCount++
+          }
+        }
+        if (!mountedRef.current) return
+        setGroveUpdates(plan.remoteUpdates)
+        const updateCount = Object.keys(plan.remoteUpdates).length
+        if (manual) {
+          if (importedCount > 0 && updateCount > 0) {
+            notify(
+              `コトノハ-grove- から${importedCount}件を取り込みました（更新あり${updateCount}件）`,
+            )
+          } else if (importedCount > 0) {
+            notify(`コトノハ-grove- から${importedCount}件を取り込みました`)
+          } else if (updateCount > 0) {
+            notify(`コトノハ-grove- に新しい変更が${updateCount}件あります`)
+          } else {
+            notify('コトノハ-grove- と最新の状態です')
+          }
+        } else if (importedCount > 0) {
+          notify(`コトノハ-grove- から${importedCount}件を取り込みました`)
+        }
+      } finally {
+        groveSyncInFlightRef.current = false
+        if (mountedRef.current) setGroveSyncing(false)
+      }
+    },
+    [groveSyncEnabled, getToken, store, notify],
+  )
+
+  // ログイン済みの状態でライブラリを開いたときに一度だけ grove 一覧を確認する。
+  const autoSyncedRef = useRef(false)
+  useEffect(() => {
+    if (!groveSyncEnabled) {
+      autoSyncedRef.current = false
+      setGroveUpdates({})
+      return
+    }
+    if (autoSyncedRef.current) return
+    autoSyncedRef.current = true
+    void syncWithGrove(false)
+  }, [groveSyncEnabled, syncWithGrove])
+
+  const handlePullFromGrove = async (summary: WorkSummary) => {
+    const targetGroveId = groveUpdates[summary.id]?.workId ?? summary.groveWorkId
+    if (!getToken || !targetGroveId || pullingWorkId !== null) return
+    setPullingWorkId(summary.id)
+    try {
+      const pulled = await fetchGroveWork(getToken, targetGroveId)
+      if (!pulled.ok) {
+        notify(pulled.message)
+        return
+      }
+      await store.applyGrovePull(pulled.data, { platformOrigin: PLATFORM_ORIGIN })
+      if (!mountedRef.current) return
+      setGroveUpdates((prev) => {
+        const next = { ...prev }
+        delete next[summary.id]
+        return next
+      })
+      notify('コトノハ-grove- から取り込みました')
+    } finally {
+      if (mountedRef.current) setPullingWorkId(null)
+    }
+  }
 
   const visibleWorks = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -270,16 +383,23 @@ export function Library({
   const handleCreate = (title: string) => void store.createWork(title, newFormat)
 
   // カード／リストで共有する作品ごとのハンドラ束。
-  const itemProps = (w: WorkSummary) => ({
-    summary: w,
-    now,
-    onWrite: () => void handleWrite(w.id),
-    onExport: onEnterExport ? () => onEnterExport(w.id) : undefined,
-    onEditMeta: () => setMetaTarget(w),
-    onDelete: () => setDeleteTarget(w),
-    // 投稿先が未設定（VITE_PLATFORM_ORIGIN なし）のビルドでは投稿の導線ごと出さない。
-    onPublish: isPublishAvailable ? () => void handlePublish(w.id) : undefined,
-  })
+  const itemProps = (w: WorkSummary) => {
+    const hasGroveUpdate = Boolean(groveUpdates[w.id])
+    const canPull = groveSyncEnabled && (hasGroveUpdate || Boolean(w.groveWorkId))
+    return {
+      summary: w,
+      now,
+      onWrite: () => void handleWrite(w.id),
+      onExport: onEnterExport ? () => onEnterExport(w.id) : undefined,
+      onEditMeta: () => setMetaTarget(w),
+      onDelete: () => setDeleteTarget(w),
+      // 投稿先が未設定（VITE_PLATFORM_ORIGIN なし）のビルドでは投稿の導線ごと出さない。
+      onPublish: isPublishAvailable ? () => void handlePublish(w.id) : undefined,
+      hasGroveUpdate,
+      pullingFromGrove: pullingWorkId === w.id,
+      onPullFromGrove: canPull ? () => void handlePullFromGrove(w) : undefined,
+    }
+  }
 
   return (
     <AppShell
@@ -375,6 +495,22 @@ export function Library({
                 </div>
               </div>
               <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+                {groveSyncEnabled ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={groveSyncing}
+                    onClick={() => void syncWithGrove(true)}
+                    className="gap-1.5"
+                  >
+                    <RefreshCw
+                      className={cn('size-3.5', groveSyncing && 'animate-spin')}
+                      aria-hidden
+                    />
+                    コトノハ-grove- と同期
+                  </Button>
+                ) : null}
                 <Button
                   variant="outline"
                   size="sm"

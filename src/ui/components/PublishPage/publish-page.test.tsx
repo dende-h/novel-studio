@@ -10,12 +10,17 @@ import { PublishPage } from './publish-page'
  */
 
 const publishWorkToPlatform = vi.fn()
+const fetchGroveWork = vi.fn()
 const fetchAuthorStatus = vi.fn()
 const registerAuthorApi = vi.fn()
 
 vi.mock('@/ui/_api/publish', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/ui/_api/publish')>()),
   publishWorkToPlatform: (...args: unknown[]) => publishWorkToPlatform(...args),
+}))
+vi.mock('@/ui/_api/grove', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/ui/_api/grove')>()),
+  fetchGroveWork: (...args: unknown[]) => fetchGroveWork(...args),
 }))
 
 vi.mock('@/ui/_api/game-templates', () => ({
@@ -94,6 +99,7 @@ beforeEach(() => {
     published: true,
     publishBlocked: null,
   })
+  fetchGroveWork.mockReset()
   fetchAuthorStatus
     .mockReset()
     .mockResolvedValue({ ok: true, status: { isAuthor: true, suspended: false, penName: '結' } })
@@ -386,6 +392,7 @@ describe('話ごとのサウンドノベル', () => {
       makeWork({
         ...withGame,
         novelGameEpisodes: { e1: true },
+        presentation: { catchcopy: '星の手紙' },
       }),
     )
     const first = await screen.findByRole('switch', { name: '「第一話」をサウンドノベルにする' })
@@ -423,5 +430,254 @@ describe('話ごとのサウンドノベル', () => {
 
     await waitFor(() => expect(gameSwitch).toBeDisabled())
     expect(gameSwitch).not.toBeChecked()
+  })
+})
+
+describe('表紙デザイン・帯・雰囲気（コトノハ-grove- 投稿画面と揃えた項目）', () => {
+  it('「作品の見た目」という表現を使わず、2Dボード（上=じっくり／下=テンポ）で座標選択・キーボード調整・解除ができる', async () => {
+    renderPage(makeWork(publishable))
+    await screen.findByText('結')
+    expect(screen.queryByText(/作品の見た目/)).toBeNull()
+    expect(screen.getByRole('heading', { name: '表紙デザイン・帯・雰囲気' })).toBeInTheDocument()
+
+    const pad = screen.getByRole('button', { name: '作品の雰囲気を2Dボードから選ぶ' })
+    vi.spyOn(pad, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 100, 100))
+    fireEvent.click(pad, { detail: 1, clientX: 85, clientY: 40 })
+    // tone=75（明るい・あたたかい）, pace=20（じっくり読む）
+    expect(pad).toHaveAttribute('data-mood-point', '75,20')
+    expect(screen.getByText(/明るい・あたたかい／じっくり読む（描写豊か）/)).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: '雰囲気を未設定にする' }))
+    expect(screen.getByText('公開先の雰囲気を未設定にします')).toBeVisible()
+
+    fireEvent.keyDown(pad, { key: 'Enter' })
+    expect(pad).toHaveAttribute('data-mood-point', '50,50')
+    fireEvent.keyDown(pad, { key: 'ArrowLeft' })
+    fireEvent.keyDown(pad, { key: 'ArrowUp', shiftKey: true })
+    // 50 - 4 = 46, 50 - 16 = 34
+    expect(pad).toHaveAttribute('data-mood-point', '46,34')
+  })
+
+  it('文字数を制限し、grove 正式名称の表紙デザイン・モチーフ・帯・キャッチコピーを送って保存する', async () => {
+    const { onPersist } = renderPage(
+      makeWork({
+        ...publishable,
+        presentation: { mood: { tone: 12, pace: 32 }, catchcopy: '以前の紹介' },
+      }),
+    )
+    expect(screen.getByText(/しっとり・落ち着いた／じっくり読む（描写豊か）/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '雰囲気を未設定にする' }))
+
+    const catchcopy = screen.getByLabelText('キャッチコピー（任意）')
+    expect(catchcopy).toHaveValue('以前の紹介')
+    fireEvent.change(catchcopy, { target: { value: '🌿'.repeat(121) } })
+    expect(catchcopy).toHaveValue('🌿'.repeat(120))
+    expect(screen.getByText('120 / 120字')).toBeVisible()
+    fireEvent.change(catchcopy, { target: { value: '' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /フォレスト/ }))
+    fireEvent.click(screen.getByRole('button', { name: '星座' }))
+    const obiText = screen.getByLabelText('帯の文言（任意）')
+    fireEvent.change(obiText, { target: { value: '帯'.repeat(26) } })
+    expect(obiText).toHaveValue('帯'.repeat(25))
+    fireEvent.click(screen.getByLabelText('表紙に帯を表示する'))
+
+    fireEvent.click(screen.getByRole('button', { name: '公開状態を更新' }))
+    fireEvent.click(await screen.findByRole('button', { name: '公開する' }))
+    const presentation = {
+      mood: null,
+      catchcopy: null,
+      binding: 'moss',
+      motif: 'stars',
+      obiText: '帯'.repeat(25),
+      showObi: false,
+    }
+    await waitFor(() => expect(onPersist).toHaveBeenCalled())
+    expect(publishWorkToPlatform.mock.calls[0]?.[1].platform.presentation).toEqual(presentation)
+    expect(onPersist.mock.calls[0]?.[1].platform.presentation).toEqual(presentation)
+  })
+
+  it('送信設定を外して再投稿すると公開先に解除を送らず、leaf の設定からも外れる', async () => {
+    const { onPersist } = renderPage(
+      makeWork({
+        ...publishable,
+        presentation: { motif: null, showObi: false },
+      }),
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: '表紙デザイン・帯・雰囲気の送信設定をすべて外す' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: '公開状態を更新' }))
+    fireEvent.click(await screen.findByRole('button', { name: '公開する' }))
+    await waitFor(() => expect(onPersist).toHaveBeenCalled())
+    expect(publishWorkToPlatform.mock.calls[0]?.[1].platform).not.toHaveProperty('presentation')
+    expect(onPersist.mock.calls[0]?.[1].platform).not.toHaveProperty('presentation')
+  })
+})
+
+describe('双方向同期（契約 v9：メタ更新・409 sync-conflict）', () => {
+  it('送信成功時に返った workId と serverUpdatedAt を同期メタとして保存する', async () => {
+    publishWorkToPlatform.mockResolvedValue({
+      ok: true,
+      created: false,
+      episodesUpserted: 2,
+      episodesRemoved: 0,
+      manageUrl: 'https://platform.example/dashboard/works/grove-uuid-1/episodes',
+      published: true,
+      publishBlocked: null,
+      workId: 'grove-uuid-1',
+      serverUpdatedAt: '2026-12-05T03:20:00.000Z',
+    })
+    const { onPersist } = renderPage(makeWork(publishable))
+
+    fireEvent.click(await screen.findByRole('button', { name: /公開状態を更新/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '公開する' }))
+
+    await waitFor(() => expect(onPersist).toHaveBeenCalledOnce())
+    expect(onPersist).toHaveBeenCalledWith(
+      'w1',
+      expect.objectContaining({
+        groveWorkId: 'grove-uuid-1',
+        groveSyncedAt: '2026-12-05T03:20:00.000Z',
+      }),
+    )
+  })
+
+  it('409 sync-conflict 時にモーダルを出し、「最新内容を取り込む」で Pull して反映する', async () => {
+    publishWorkToPlatform.mockResolvedValueOnce({
+      ok: false,
+      conflict: true,
+      message: 'grove 側で新しい変更が行われています。',
+      workId: 'grove-uuid-1',
+      serverUpdatedAt: '2026-12-05T03:10:00.000Z',
+      pullUrl: '/api/kotonoha/works/grove-uuid-1',
+    })
+    const pulledResponse = {
+      ok: true as const,
+      schemaVersion: 9,
+      groveWorkId: 'grove-uuid-1',
+      serverUpdatedAt: '2026-12-05T03:10:00.000Z',
+      work: {
+        id: 'w1',
+        title: '銀河の詩',
+        description: 'grove 側で書き換えたあらすじ',
+        format: null,
+        coverUrl: null,
+        updatedAt: 1_796_440_200_000,
+        platform: {
+          genre: 'SF',
+          tags: ['宇宙'],
+          declaredAllAges: true,
+          declaredOriginal: true,
+          visibility: 'public' as const,
+          isCompleted: false,
+          kind: 'serial' as const,
+        },
+        episodes: [
+          {
+            id: 'e1',
+            title: '第一話',
+            position: 1,
+            visibility: 'public' as const,
+            blocks: parseEpisodeBody('grove の最新本文'),
+          },
+          {
+            id: 'e2',
+            title: '第二話',
+            position: 2,
+            visibility: 'draft' as const,
+            blocks: parseEpisodeBody('あるところに'),
+          },
+        ],
+        glossary: [],
+      },
+    }
+    fetchGroveWork.mockResolvedValueOnce({ ok: true, data: pulledResponse })
+
+    const onPersist = vi.fn()
+    const onApplyGrovePull = vi.fn().mockResolvedValue({
+      ...makeWork({
+        ...publishable,
+        genre: 'SF',
+        tags: ['宇宙'],
+        episodeVisibility: { e1: 'public', e2: 'draft' },
+      }),
+      description: 'grove 側で書き換えたあらすじ',
+      groveWorkId: 'grove-uuid-1',
+      groveSyncedAt: '2026-12-05T03:10:00.000Z',
+    })
+
+    render(
+      <PublishPage
+        work={{
+          ...makeWork(publishable),
+          groveWorkId: 'grove-uuid-1',
+          groveSyncedAt: '2026-12-05T03:00:00.000Z',
+        }}
+        getToken={getToken}
+        isSignedIn
+        onPersist={onPersist}
+        onApplyGrovePull={onApplyGrovePull}
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /公開状態を更新/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '公開する' }))
+
+    expect(await screen.findByText('コトノハ-grove- に新しい変更があります')).toBeInTheDocument()
+    fireEvent.click(
+      screen.getByRole('button', { name: /コトノハ-grove- の最新内容を取り込む（推奨）/ }),
+    )
+
+    await waitFor(() => expect(fetchGroveWork).toHaveBeenCalledWith(getToken, 'grove-uuid-1'))
+    await waitFor(() => expect(onApplyGrovePull).toHaveBeenCalledWith(pulledResponse))
+    expect(await screen.findByLabelText('あらすじ')).toHaveValue('grove 側で書き換えたあらすじ')
+    expect(screen.getByText(/コトノハ-grove- の最新内容を取り込みました/)).toBeInTheDocument()
+  })
+
+  it('409 sync-conflict 時に「コトノハ-leaf- の内容で上書きする」を選ぶと forceOverwrite: true で再送する', async () => {
+    publishWorkToPlatform
+      .mockResolvedValueOnce({
+        ok: false,
+        conflict: true,
+        message: 'grove 側で新しい変更が行われています。',
+        workId: 'grove-uuid-1',
+        serverUpdatedAt: '2026-12-05T03:10:00.000Z',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        created: false,
+        episodesUpserted: 2,
+        episodesRemoved: 0,
+        manageUrl: 'https://platform.example/dashboard/works/grove-uuid-1/episodes',
+        published: true,
+        publishBlocked: null,
+        workId: 'grove-uuid-1',
+        serverUpdatedAt: '2026-12-05T03:15:00.000Z',
+      })
+
+    const { onPersist } = renderPage({
+      ...makeWork(publishable),
+      groveWorkId: 'grove-uuid-1',
+      groveSyncedAt: '2026-12-05T03:00:00.000Z',
+    })
+
+    fireEvent.click(await screen.findByRole('button', { name: /公開状態を更新/ }))
+    fireEvent.click(await screen.findByRole('button', { name: '公開する' }))
+
+    expect(await screen.findByText('コトノハ-grove- に新しい変更があります')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /コトノハ-leaf- の内容で上書きする/ }))
+
+    await waitFor(() => expect(publishWorkToPlatform).toHaveBeenCalledTimes(2))
+    expect(publishWorkToPlatform.mock.calls[1]?.[3]).toEqual({ forceOverwrite: true })
+    await waitFor(() =>
+      expect(onPersist).toHaveBeenCalledWith(
+        'w1',
+        expect.objectContaining({
+          groveWorkId: 'grove-uuid-1',
+          groveSyncedAt: '2026-12-05T03:15:00.000Z',
+        }),
+      ),
+    )
   })
 })

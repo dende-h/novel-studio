@@ -608,6 +608,9 @@ function RootRoutes({ store }: RootProps) {
             isMember={isMember}
             onboarded={onboarded}
             activityRepo={activityRepo}
+            isSignedIn={isSignedIn}
+            getToken={getTokenStable}
+            onNotify={show}
             // 無料の人向けクラウド導線＝サインアップ（→購読）。Clerk 未構成時はリンクを出さない。
             onOpenCloudPlan={available ? openSignUp : undefined}
             notice={

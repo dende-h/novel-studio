@@ -77,7 +77,7 @@ Cloudflare Pages Functions
 | 掲示板に貼られた外部リンクの OGP（取得可否・画像の許可表） | `src/core/board/link.ts`（判定）+ `functions/api/_lib/board-link-fetch.ts`（取得とキャッシュ） |
 | **小説投稿サイトの紹介**（`#/sites`）に載せるサイトを足す・外す・紹介文を直す | 一覧は `src/core/sites/index.ts`（`POSTING_SITES`＝掲載の了承をいただいたサイトだけ・サイト名・URL・紹介文・バナー＝相手の og:image の URL。足すときに相手の OGP を読んで写す）、画面は `src/ui/components/PostingSitesPage/`（バナーは相手のサーバから直接読む・複製しない・切り抜かない）、導線はサイドバーのフッター（`SideNav`）。閲覧者のアクセスが相手に届くことは `public/privacy.html` の 4 章に書いてある＝**読み込み方を変えたらここも直す** |
 | **ペンネーム（表示名）**の扱い — ヘッダ・サイドバー・新しい作品の著者・掲示板の表示名は同じ 1 つ | 判定は `src/core/profile/account.ts`、配線は `src/ui/hooks/use-pen-name.ts`、編集は `src/ui/components/ProfileDialog/`（Root が 1 つだけ持つ）、正本はサーバの `board_profiles.display_name` |
-| コトノハ-grove- への直接投稿・話ごとの公開状態・2つの約束を変える | 投稿導線は `src/ui/components/Library/library.tsx`、設定と確認は `src/ui/components/PublishPage/publish-page.tsx`、公開状態の算出とバンドルは `src/ui/_api/publish.ts` |
+| コトノハ-grove- への直接投稿・双方向同期（契約 v9・Pull/Push・409 競合）・表紙デザイン／帯／雰囲気・話ごとの公開状態・2つの約束を変える | 装丁・雰囲気の定義は `src/core/schema/work-presentation.ts`、突合と安全マージは `src/core/grove/index.ts`（`planGroveListSync` `mergePulledWork`）、一覧/Pull API は `src/ui/_api/grove.ts`、Push v9 とバンドルは `src/ui/_api/publish.ts`、自動取り込み・更新バッジは `src/ui/components/Library/library.tsx`、設定・確認・競合解消は `src/ui/components/PublishPage/publish-page.tsx`・`presentation-fields.tsx`・`cover-preview.tsx`・`grove-conflict-dialog.tsx` |
 | **コトノハ-grove- （grove）の作者名** — コトノハ-leaf- のペンネームとは**別物**（D-PENNAME-GROVE）。語も分ける（ペンネーム／作者名） | `src/ui/components/PublishPage/publish-page.tsx` の `AuthorNameCard`（投稿前に名前を見せる）＋ `author-register-card.tsx`（登録）。取得は `src/ui/_api/author.ts`。変更の口は コトノハ-grove- の `/settings` |
 | **朗読制作の初回案内**を変える | `src/ui/components/TopAppBar/top-app-bar.tsx` の `NarrationEntry`（端末内の初回表示フラグ） |
 | **更新のお知らせ（リリースノート）**を足す（リリースのたびに 1 件・本番に出た日 JST・利用者に見える変更だけ） | `public/updates.html`（`/updates`・いちばん上へ足す・書き方は先頭のコメントと toc-copy）。導線は静的ページのフッター・`src/ui/components/PageLayout/`・LP のフッター・ヘルプの FAQ・`public/sitemap.xml`・`public/llms.txt` |
@@ -105,7 +105,7 @@ Cloudflare Pages Functions
 |---|---|---|
 | `script/` | 脚本の行判別（柱・ト書き・セリフ・***場面転換）・話者分割・字下げ除去・原稿用紙の組版 | `classifyScriptBlock` `splitSpeaker` `stripLeadingSpace` `ScriptLine`、`proofread.ts` の `proofreadScript`（書式の確認候補）、`layout.ts` の `layoutScriptBlocks` `paginate` `composeScriptSheet` `normalizeScriptText`（20字×20行などへの流し込み・禁則・頁割り・表紙／登場人物表／梗概） |
 | `proofread/` | 小説の推敲（COT-30→COT-40）。作法ルール（`rules.ts`・`checkLine`＝出現ごと・位置つき）・表記ゆれ辞書と集計（`variants.ts`・`VARIANT_GROUPS` `countVariants` `mergeCounts` `variantFindingsForLine`）・入口（`index.ts`・`proofreadNovel`＝`Finding[]` `countVariantsInBlocks` `createVariantCountCache`）・型（`types.ts`・`Finding` `NovelRuleId` `NOVEL_RULES` `MORPH_RULES` `novelRuleLabel` `ProofNotice`）・判断（`decisions.ts`・`ProofreadRecordSchema` `decide` `openFixes` `locateFix` `occurrencesOf`）・品詞ルール（`morph/`）・セリフと地の文（`dialogue-ratio.ts` `quotes.ts`）・ユーザー辞書（`user-dict.ts`）・名前の候補（`morph/name-candidates.ts`・COT-59）・辞書に足す語の選び方（`morph/dict-supplement.ts`・build-dict.mjs が読むので import を持たない）・外した語（`name-dismissals.ts`・`NameDismissalsSchema` `dismissName` `restoreName`）・作品の決まり（`work-rules.ts`・COT-62）。脚本の `script/proofread.ts` とは別 | 純TS・React 非依存・lindera を import しない（トークン列を受け取る）。`tools/novel-textlint/fixtures/` と `morph/__fixtures__/` を回帰に使う |
-| `schema/` | **正本 block スキーマ（Zod）**。全データの型の源 | `Block` `Inline` `Episode` `Work` `WorkFormat` `WorkFormatSchema`（`Work.synopsis`＝脚本の梗概） `GlossaryEntry`（`authorNote`・`dialog` は公開時に落とす） `DialogAnswer` `WorkPlatform` `PLATFORM_GENRES` |
+| `schema/` | **正本 block スキーマ（Zod）**。全データの型の源（`work-presentation.ts`＝コトノハ-grove- の表紙デザイン8種・モチーフ8種・帯・キャッチコピー・2D雰囲気ボードの定義と純ロジック） | `Block` `Inline` `Episode` `Work` `WorkFormat` `WorkFormatSchema`（`Work.synopsis`＝脚本の梗概） `GlossaryEntry`（`authorNote`・`dialog` は公開時に落とす） `DialogAnswer` `WorkPlatform` `WorkPresentation` `PLATFORM_GENRES` |
 | `plot/` | プロット（幕/ライン/ビート/伏線/秘密）＋**世界観設定**（`Plot.world`・作者専用） | `PlotSection` `PlotLine` `PlotBeat` `Foreshadow` `Secret` / `beatsInStoryOrder` `sectionOfBeat` `linesOfBeat` `foreshadowsOfBeat` `secretsHiddenAt` / `WorldNote` `WORLD_SLOTS` `WORLD_CUSTOM_SLOT` `worldNoteLabel` `worldNotesInOrder` `setWorldNote` `removeWorldNote` |
 | `structure/` | 構造レイヤー（outline/chart/mindmap）のノード・辺 | `StructureNode` `StructureEdge` `StructureKind` `emptyStructure` `addNode` `pickPrimaryStructure` |
 | `idea/` | ネタ帳のメモ | `IdeaNote` `normalizeIdeaText` |
@@ -158,6 +158,7 @@ Cloudflare Pages Functions
 | `src/core/sync/syncBaseRepository.ts` | 最後に同期した版の記録 |
 | `src/core/sync/syncLostRepository.ts` | 競合で退避した版の保管（`SyncLostEntry`・最大 20 件） |
 | `src/core/sync/activityMerge.ts` | 執筆記録の端末間マージ |
+| `src/core/grove/index.ts` | コトノハ-grove- 双方向同期（契約 v9）の応答スキーマ・突合計画・安全マージ（`planGroveListSync` `mergePulledWork` `isRemoteNewer` `findLocalWorkForRemote`） |
 | `backup/` | クラウド全体バックアップの直列化（`CloudBackup` v1） |
 | `src/core/nudge/backup-nudge.ts` | バックアップ促しの判定（節目・クールダウン） |
 | `src/core/billing/stripe-event.ts` | Stripe イベント → `StripeAction` 解釈 |
@@ -287,7 +288,7 @@ Cloudflare Pages Functions
 ### 補助
 | ディレクトリ | 責務 |
 |---|---|
-| `_api/` | サーバ呼び出しの薄いクライアント（`sync` `backup` `billing` `publish` `author` `mcp` `board` `game-assets` `game-templates`＝目録/実体の取得と staff の管理 API） |
+| `_api/` | サーバ呼び出しの薄いクライアント（`sync` `backup` `billing` `publish` `grove` `author` `mcp` `board` `game-assets` `game-templates`＝目録/実体の取得と staff の管理 API） |
 | `_utils/` | 純関数（`caretCoordinates` `focus-when-ready` `imageResizer` `exporters` `download` `format` `clipboard` `cover-tone` `audioMeta`＝音声ファイルの data URL 化と長さ計測・`sePlayer`＝効果音の試聴・`bgmPlayer`＝BGM の試聴（Web Audio・ループ区間つき・トグルで 1 曲だけ）） |
 | `hooks/` | React ライフサイクル依存のみ（`use-autosave` `use-auto-sync` `use-auto-backup` `use-live-snapshot` `use-preferences` `use-proofread-prefs` `use-proofread-record` `use-name-dismissals` `use-proofread-rules` `use-morph-analyzer` `use-narrow` `use-keyboard-inset` `use-pen-name` `use-staff`＝運営か・`enabled` のときだけ `/api/board/me` を見る 等） |
 | `sync/` | 同期クライアント。`src/ui/sync/sync-service.ts` が本体（約800行）・`sync-gate` `sync-status` `sync-touch` |
