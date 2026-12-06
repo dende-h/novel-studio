@@ -169,3 +169,29 @@ it('refreshes an open plot after import without leaving the Plot view', async ()
   expect(screen.getByRole('heading', { name: 'プロット' })).toBeInTheDocument()
   expect(window.location.hash).toBe('#/write')
 })
+
+it('shows the global AI update button across Library, Import, Export, and Settings pages', async () => {
+  await openWork()
+  await receiveMcpUpdate()
+  fireEvent.click(screen.getByRole('button', { name: '通知を閉じる' }))
+
+  // マイライブラリでもヘッダーに出る
+  fireEvent.click(screen.getByRole('button', { name: 'マイライブラリ' }))
+  await screen.findByRole('heading', { name: 'マイライブラリ' })
+  expect(screen.getByRole('button', { name: 'MCPの未取り込みの更新を確認' })).toBeInTheDocument()
+
+  // 取り込みページでもヘッダーに出る
+  fireEvent.click(screen.getByRole('button', { name: '取り込み' }))
+  await screen.findByRole('heading', { name: '原稿を取り込む' })
+  expect(screen.getByRole('button', { name: 'MCPの未取り込みの更新を確認' })).toBeInTheDocument()
+
+  // 設定ページ（PageLayout）でもヘッダーに出て、その場で取り込みダイアログを開ける
+  await act(async () => {
+    window.location.hash = '/settings'
+    window.dispatchEvent(new Event('hashchange'))
+  })
+  await screen.findByRole('heading', { name: '設定' })
+  const btn = screen.getByRole('button', { name: 'MCPの未取り込みの更新を確認' })
+  fireEvent.click(btn)
+  expect(await screen.findByRole('dialog', { name: 'AIの変更を取り込む' })).toBeInTheDocument()
+})

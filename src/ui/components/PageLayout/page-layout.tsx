@@ -1,6 +1,7 @@
 import { ArrowLeft } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
+import { McpUpdateButton } from '@/ui/components/McpUpdateButton/mcp-update-button'
 
 interface PageLayoutProps {
   title: string
@@ -29,8 +30,8 @@ export function PageLayout({
 }: PageLayoutProps) {
   return (
     <div className="min-h-dvh bg-background text-foreground">
-      {/* ヘッダー（ブランド＝ホームへ戻る） */}
-      <header className="flex h-14 items-center border-outline-variant/30 border-b bg-surface-container-lowest px-5">
+      {/* ヘッダー（ブランド＝ホームへ戻る＋AI更新通知） */}
+      <header className="flex h-14 items-center justify-between gap-3 border-outline-variant/30 border-b bg-surface-container-lowest px-5">
         <a
           href="#/"
           className="font-bold font-serif text-[19px] text-on-surface no-underline tracking-[0.01em] transition-opacity hover:opacity-80"
@@ -40,6 +41,7 @@ export function PageLayout({
             -leaf-
           </span>
         </a>
+        <McpUpdateButton />
       </header>
 
       <main className={cn('mx-auto px-6 py-12 pb-20', wide ? 'max-w-[900px]' : 'max-w-[720px]')}>

@@ -72,6 +72,7 @@ interface AppProps {
   /** 入口（ライブラリ）へ戻る */
   onExit?: () => void
   onNavigateExport?: (workId: string, episodeId?: string) => void
+  onNavigateImport?: () => void
   onPullMcpUpdate?: () => void
   initialScreen?: 'episodes' | 'staging'
   /** 公開ページへ。投稿はダイアログで完結させず、全体を見渡せる一枚に集約する。 */
@@ -160,6 +161,7 @@ export function App({
   onExit,
   onNavigatePublish,
   onNavigateExport,
+  onNavigateImport,
   onPullMcpUpdate,
   initialScreen = 'episodes',
   onNavigateActivity,
@@ -537,6 +539,19 @@ export function App({
   const paragraphCount = state.draft === '' ? 0 : state.draft.split('\n').length
   const charCount = state.draft.length
 
+  const openNarration =
+    work?.format !== 'script' && work
+      ? () => {
+          void store.save().then(() => {
+            window.location.hash =
+              '/narration/' +
+              encodeURIComponent(work.id) +
+              '/' +
+              encodeURIComponent(episode?.id ?? '')
+          })
+        }
+      : undefined
+
   return (
     <div ref={appInteractionRef} className="h-full" aria-busy={state.workOperation !== 'idle'}>
       <AppShell
@@ -554,19 +569,7 @@ export function App({
         workTitle={work?.title}
         episodeTitle={activeScreen === 'episodes' && episode ? episode.title : undefined}
         saveStatus={{ dirty: state.dirty, status: state.status }}
-        onNarration={
-          work?.format !== 'script' && work
-            ? () => {
-                void store.save().then(() => {
-                  window.location.hash =
-                    '/narration/' +
-                    encodeURIComponent(work.id) +
-                    '/' +
-                    encodeURIComponent(episode?.id ?? '')
-                })
-              }
-            : undefined
-        }
+        onNarrationMenuItem={openNarration}
         onExport={onNavigateExport ? () => void openExport() : undefined}
         onPullMcpUpdate={onPullMcpUpdate}
         onImportBody={onEpisodes && currentDraft ? () => setImportDraft(currentDraft) : undefined}
@@ -611,6 +614,7 @@ export function App({
             onNavigateOutline={structureAvailable ? () => setActiveScreen('outline') : undefined}
             onNavigatePlot={plotAvailable ? () => setActiveScreen('plot') : undefined}
             onNavigateStaging={stagingAvailable ? () => setActiveScreen('staging') : undefined}
+            onNavigateNarration={openNarration}
             onNavigateProofread={proofreadAvailable ? () => void enterProofread() : undefined}
             cta={{
               label: '新しいエピソード',
@@ -899,42 +903,12 @@ export function App({
                       </FieldHelp>
                     ) : null}
                   </div>
-                  {/* 集中・行を中央に・本文の縦横は PC だけの機能（スマホは横書き・通常表示に固定）。 */}
+                  {/* 集中・行を中央には PC だけの機能（スマホは横書き・通常表示に固定）。 */}
                   {narrow ? null : (
-                    <>
-                      <WritingModeControls
-                        mode={writingMode}
-                        onFocusEditor={() => editorRef.current?.focus()}
-                      />
-                      <fieldset
-                        aria-label="本文の組み方向"
-                        className="m-0 flex shrink-0 items-center gap-1 border-0 p-0"
-                      >
-                        {(['horizontal', 'vertical'] as const).map((direction) => {
-                          const vertical = direction === 'vertical'
-                          const selected = writingMode.vertical === vertical
-                          return (
-                            <button
-                              key={direction}
-                              type="button"
-                              aria-pressed={selected}
-                              onClick={() => {
-                                if (!selected) writingMode.toggleVertical()
-                                editorRef.current?.focus()
-                              }}
-                              className={cn(
-                                'flex h-11 items-center rounded-md px-2.5 font-sans text-xs transition-colors md:h-[26px]',
-                                selected
-                                  ? 'bg-primary text-white'
-                                  : 'text-on-surface-variant hover:bg-surface-container-high',
-                              )}
-                            >
-                              {vertical ? '縦書き' : '横書き'}
-                            </button>
-                          )
-                        })}
-                      </fieldset>
-                    </>
+                    <WritingModeControls
+                      mode={writingMode}
+                      onFocusEditor={() => editorRef.current?.focus()}
+                    />
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
@@ -968,41 +942,6 @@ export function App({
                     <Replace className="size-4" aria-hidden />
                     <span className="max-lg:hidden">検索・置換</span>
                   </Button>
-                  {/* 組み方向の切替（プレビュー）。狭幅では本文タブの時に意味を持たないので畳む。 */}
-                  <fieldset
-                    aria-label="プレビューの組み方向"
-                    className={cn(
-                      'm-0 flex items-center gap-1 border-0 p-0',
-                      pane === 'editor' && 'max-lg:hidden',
-                    )}
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={orientation === 'horizontal'}
-                      onClick={() => setOrientation('horizontal')}
-                      className={cn(
-                        'flex h-11 items-center rounded-md px-2.5 font-sans text-xs transition-colors md:h-[26px]',
-                        orientation === 'horizontal'
-                          ? 'bg-primary text-white'
-                          : 'text-on-surface-variant hover:bg-surface-container-high',
-                      )}
-                    >
-                      横書き
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={orientation === 'vertical'}
-                      onClick={() => setOrientation('vertical')}
-                      className={cn(
-                        'flex h-11 items-center rounded-md px-2.5 font-sans text-xs transition-colors md:h-[26px]',
-                        orientation === 'vertical'
-                          ? 'bg-primary text-white'
-                          : 'text-on-surface-variant hover:bg-surface-container-high',
-                      )}
-                    >
-                      縦書き
-                    </button>
-                  </fieldset>
                   {canUseStructure && plotRepo ? (
                     <Button
                       variant="ghost"
@@ -1053,6 +992,42 @@ export function App({
                     focusMode && 'border-r-0! bg-surface-container-lowest',
                   )}
                 >
+                  {/* 本文ペインのヘッダー（組み方向トグルを本文の直上に近接配置。PC のみ・集中時は隠す）。 */}
+                  {!narrow && !focusMode ? (
+                    <div className="flex h-9 shrink-0 items-center justify-between border-outline-variant/30 border-b bg-surface-container-low/70 px-4">
+                      <span className="font-medium font-sans text-on-surface-variant text-xs">
+                        本文
+                      </span>
+                      <fieldset
+                        aria-label="本文の組み方向"
+                        className="m-0 flex shrink-0 items-center gap-1 border-0 p-0"
+                      >
+                        {(['horizontal', 'vertical'] as const).map((direction) => {
+                          const vertical = direction === 'vertical'
+                          const selected = writingMode.vertical === vertical
+                          return (
+                            <button
+                              key={direction}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => {
+                                if (!selected) writingMode.toggleVertical()
+                                editorRef.current?.focus()
+                              }}
+                              className={cn(
+                                'flex h-[24px] items-center rounded-md px-2.5 font-sans text-xs transition-colors',
+                                selected
+                                  ? 'bg-primary text-white'
+                                  : 'text-on-surface-variant hover:bg-surface-container-high',
+                              )}
+                            >
+                              {vertical ? '縦書き' : '横書き'}
+                            </button>
+                          )
+                        })}
+                      </fieldset>
+                    </div>
+                  ) : null}
                   <EditorPane
                     ref={editorRef}
                     focusMode={focusMode}
@@ -1110,22 +1085,61 @@ export function App({
                 </div>
                 <div
                   className={cn(
-                    'min-w-0 flex-[1_1_0%]',
+                    'flex min-w-0 flex-[1_1_0%] flex-col',
                     pane !== 'preview' && 'max-lg:hidden',
                     focusMode && 'hidden!',
                   )}
                 >
-                  {scriptPages ? (
-                    <ScriptSheetView pages={scriptPages} preset={sheetPreset} />
-                  ) : (
-                    <PreviewPane
-                      html={previewHtml}
-                      position={previewPosition?.value === state.draft ? previewPosition : null}
-                      followActive={!focusMode && (!narrow || pane === 'preview')}
-                      onRefClick={onRefClick}
-                      orientation={orientation}
-                    />
-                  )}
+                  {/* プレビューペインのヘッダー（組み方向トグルをプレビューの直上に近接配置）。 */}
+                  <div className="flex h-9 shrink-0 items-center justify-between border-outline-variant/30 border-b bg-surface-container-low/70 px-4">
+                    <span className="font-medium font-sans text-on-surface-variant text-xs">
+                      プレビュー
+                    </span>
+                    <fieldset
+                      aria-label="プレビューの組み方向"
+                      className="m-0 flex items-center gap-1 border-0 p-0"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={orientation === 'horizontal'}
+                        onClick={() => setOrientation('horizontal')}
+                        className={cn(
+                          'flex h-[24px] items-center rounded-md px-2.5 font-sans text-xs transition-colors',
+                          orientation === 'horizontal'
+                            ? 'bg-primary text-white'
+                            : 'text-on-surface-variant hover:bg-surface-container-high',
+                        )}
+                      >
+                        横書き
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={orientation === 'vertical'}
+                        onClick={() => setOrientation('vertical')}
+                        className={cn(
+                          'flex h-[24px] items-center rounded-md px-2.5 font-sans text-xs transition-colors',
+                          orientation === 'vertical'
+                            ? 'bg-primary text-white'
+                            : 'text-on-surface-variant hover:bg-surface-container-high',
+                        )}
+                      >
+                        縦書き
+                      </button>
+                    </fieldset>
+                  </div>
+                  <div className="min-h-0 flex-1">
+                    {scriptPages ? (
+                      <ScriptSheetView pages={scriptPages} preset={sheetPreset} />
+                    ) : (
+                      <PreviewPane
+                        html={previewHtml}
+                        position={previewPosition?.value === state.draft ? previewPosition : null}
+                        followActive={!focusMode && (!narrow || pane === 'preview')}
+                        onRefClick={onRefClick}
+                        orientation={orientation}
+                      />
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -1252,6 +1266,7 @@ export function App({
             opened={importDraft}
             current={currentDraft}
             onClose={() => setImportDraft(null)}
+            onOpenFullImport={onNavigateImport}
             onCommit={async (draft, body) => {
               await store.applyImportedBody({ ...draft, expected: draft.draft, body })
               setUndoImport({ draft, imported: body })

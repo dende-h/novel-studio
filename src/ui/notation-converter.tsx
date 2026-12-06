@@ -159,7 +159,7 @@ function Converter() {
                 setError('')
                 try {
                   await handoffNotation(text, source)
-                  window.location.assign('/')
+                  window.location.assign('/#/import')
                 } catch {
                   setError(
                     '原稿を引き継げませんでした。ブラウザでデータを保存できるか確認してください',

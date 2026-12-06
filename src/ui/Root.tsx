@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
+import type { WorkFormat } from '@/core/schema'
 import { IdbStore } from '@/core/storage/idbStore'
 import { SyncLostRepository } from '@/core/sync/syncLostRepository'
 import { BoardModeProvider } from '@/ui/board/board-mode'
@@ -46,6 +47,7 @@ import { useAutoSync } from './hooks/use-auto-sync'
 import { useHashRoute } from './hooks/use-hash-route'
 import { useLiveSnapshot } from './hooks/use-live-snapshot'
 import { useLocalFlag } from './hooks/use-local-flag'
+import { McpUpdateContext } from './hooks/use-mcp-update-context'
 import {
   PenNameContext,
   ProfileEditContext,
@@ -83,6 +85,10 @@ const NarrationRoute = lazy(() =>
 
 const ExportRoute = lazy(() =>
   import('./components/ExportPage/export-route').then((m) => ({ default: m.ExportRoute })),
+)
+
+const ImportRoute = lazy(() =>
+  import('./components/ImportPage/import-route').then((m) => ({ default: m.ImportRoute })),
 )
 
 const BoardPage = lazy(() =>
@@ -138,6 +144,14 @@ function exportPath(workId?: string, origin?: { episodeId?: string }) {
   if (origin) params.set('from', 'editor')
   if (origin?.episodeId) params.set('episode', origin.episodeId)
   return '/export?' + params.toString()
+}
+
+function importPath(options?: { tab?: 'manuscript' | 'backup'; format?: WorkFormat }) {
+  const params = new URLSearchParams()
+  if (options?.tab && options.tab !== 'manuscript') params.set('tab', options.tab)
+  if (options?.format && options.format !== 'novel') params.set('format', options.format)
+  const query = params.toString()
+  return query ? `/import?${query}` : '/import'
 }
 
 interface RootProps {
@@ -291,6 +305,10 @@ function RootRoutes({ store }: RootProps) {
   const openAiPull = useCallback(() => {
     setAiPullSource(mcpUpdateService)
   }, [mcpUpdateService])
+  const mcpUpdateContextValue = useMemo(
+    () => ({ pending: mcpNoticeVisible, openPull: openAiPull }),
+    [mcpNoticeVisible, openAiPull],
+  )
   const announcedMcpUpdate = useRef<typeof backupService>(null)
 
   useEffect(() => {
@@ -461,6 +479,34 @@ function RootRoutes({ store }: RootProps) {
       )
     }
 
+    if (path === '/import') {
+      const params = new URLSearchParams(search)
+      const tab = params.get('tab') === 'backup' ? 'backup' : 'manuscript'
+      const defaultFormat: WorkFormat = params.get('format') === 'script' ? 'script' : 'novel'
+      return (
+        <Suspense fallback={<PageLoading />}>
+          <ImportRoute
+            store={store}
+            localBackup={localBackup}
+            tab={tab}
+            defaultFormat={defaultFormat}
+            onSelectTab={(nextTab) => {
+              const next = new URLSearchParams(params)
+              if (nextTab === 'manuscript') next.delete('tab')
+              else next.set('tab', nextTab)
+              const q = next.toString()
+              navigate(q ? `/import?${q}` : '/import', { replace: true })
+            }}
+            onBackToLibrary={() => navigate('/')}
+            onOpenEditor={async (workId) => {
+              await store.openWork(workId)
+              navigate('/write')
+            }}
+          />
+        </Suspense>
+      )
+    }
+
     if (path === '/export') {
       const params = new URLSearchParams(search)
       const requestedWorkId = params.get('work') || undefined
@@ -566,6 +612,7 @@ function RootRoutes({ store }: RootProps) {
             store={store}
             onExit={() => navigate('/')}
             onNavigateExport={(workId, episodeId) => navigate(exportPath(workId, { episodeId }))}
+            onNavigateImport={() => navigate('/import')}
             onPullMcpUpdate={mcpNoticeVisible ? openAiPull : undefined}
             initialScreen={
               new URLSearchParams(search).get('screen') === 'staging' ? 'staging' : 'episodes'
@@ -591,6 +638,7 @@ function RootRoutes({ store }: RootProps) {
             store={store}
             onEnterEditor={() => navigate('/write')}
             onEnterExport={(id) => navigate(exportPath(id))}
+            onEnterImport={(opts) => navigate(importPath(opts))}
             onEnterPublish={() => navigate('/publish')}
             onOpenCloudBackup={backupService ? () => setBackupOpen(true) : undefined}
             // AI の取り込み・MCP は会員だけ（猶予中はサーバが 402 で弾く）。
@@ -668,7 +716,7 @@ function RootRoutes({ store }: RootProps) {
   }
 
   return (
-    <>
+    <McpUpdateContext.Provider value={mcpUpdateContextValue}>
       {renderRoute()}
       {mcpUpdateService && (
         <AiPullDialog
@@ -704,7 +752,7 @@ function RootRoutes({ store }: RootProps) {
           }}
         />
       )}
-    </>
+    </McpUpdateContext.Provider>
   )
 }
 

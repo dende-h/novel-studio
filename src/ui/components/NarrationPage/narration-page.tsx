@@ -24,6 +24,7 @@ import type { StagingRepository } from '@/core/storage/stagingRepository'
 import { triggerDownload } from '@/ui/_utils/download'
 import { useAuth } from '@/ui/auth/auth-context'
 import { ConfirmDialog } from '@/ui/components/ConfirmDialog/confirm-dialog'
+import { McpUpdateButton } from '@/ui/components/McpUpdateButton/mcp-update-button'
 import { Button } from '@/ui/components/ui/button'
 import { useEditorStore } from '@/ui/hooks/use-editor-store'
 import { assembleNarration } from '@/ui/narration/audio'
@@ -631,6 +632,7 @@ function NarrationPage({
             朗読制作
           </h1>
         </div>
+        <McpUpdateButton />
         <details className="narration-popover">
           <summary className="narration-quota-trigger">
             <span className="narration-model">{model && NARRATION_MODEL_LABELS[model]}</span>

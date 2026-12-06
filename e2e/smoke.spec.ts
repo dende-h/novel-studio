@@ -513,7 +513,7 @@ test('脚本形式を保存し、縦横プレビュー・再読込・小説へ�
   await page.getByRole('button', { name: '保存', exact: true }).click()
   // ダイアログが閉じる前はラジオのラベル「脚本」も一致するので、閉じてから一覧のバッジを見る。
   await expect(page.getByLabel('作品情報')).toBeHidden()
-  await expect(page.getByText('脚本', { exact: true })).toBeVisible()
+  await expect(page.getByRole('article').getByText('脚本', { exact: true })).toBeVisible()
   await openWriter(page, '脚本E2E')
   await addEpisode(page, '第一話')
   await expect(page.getByRole('button', { name: '柱', exact: true })).toBeVisible()

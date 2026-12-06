@@ -41,10 +41,9 @@ Cloudflare Pages Functions
 | 記法（ルビ・傍点・`[[参照]]`）の解釈を変える | `src/core/parser/parseNotation.ts` + `src/core/schema/index.ts` |
 | プレビューのマークダウン（見出し・リスト・表・引用）を変える | `src/core/markdown/index.ts`（本文は非対応。効くのはプロット・世界観・用語集の記法つき欄） |
 | 書き出し（EPUB/なろう/カクヨム/HTML）の出力を変える | `src/core/exporter/` 配下（形式ごとに1ファイル） |
-| 投稿サイト原稿の取込・Web投稿・公開記法変換 | プロファイルは `src/core/sites/portability.ts`、記号のエスケープは `src/core/sites/literal-notation.ts`、取込は `src/core/importer/manuscript.ts`（TXT/ZIP・入力パスと容量集計）・`src/core/importer/site-formats.ts`（目次・話境界）・`src/core/importer/markup.ts`（EPUB/HTML）・`src/ui/_utils/manuscript-pdf.ts`（PDF）。ホームと各話の入口は `src/ui/components/TextImportDialog/`、ファイル読取の中断は `src/ui/_utils/manuscript-file.ts`、出力は `src/core/exporter/toPostingSite.ts` と `src/core/exporter/posting-files.ts`、公開ページは `src/ui/notation-converter.tsx` |
-| テキスト（.txt／貼り付け）の取り込み＝見出し行で話に分けて新しい作品にする（COT-31） | 分割・文字コード判別・Work 組み立ては `src/core/importer/`（`splitEpisodes` `decodeTextFile` `buildImportedWork`）、画面は `src/ui/components/TextImportDialog/`、入口はライブラリ「データ管理」→「テキストから作品を作る」（`src/ui/components/Library/library.tsx`）。JSON バックアップの取り込みは別（`ImportDialog/`） |
+| 投稿サイト原稿の取込・Web投稿・公開記法変換 | プロファイルは `src/core/sites/portability.ts`、記号のエスケープは `src/core/sites/literal-notation.ts`、取込は `src/core/importer/manuscript.ts`（TXT/ZIP・入力パスと容量集計）・`src/core/importer/site-formats.ts`（目次・話境界）・`src/core/importer/markup.ts`（EPUB/HTML）・`src/ui/_utils/manuscript-pdf.ts`（PDF）。入口は単独ページ `src/ui/components/ImportPage/`（`#/import`・原稿取込とバックアップ復元を統合）・各話への差し替えは `src/ui/components/TextImportDialog/episode-import-dialog.tsx`、ファイル読取の中断は `src/ui/_utils/manuscript-file.ts`、出力は `src/core/exporter/toPostingSite.ts`・`src/core/exporter/posting-files.ts` と単独ページ `src/ui/components/ExportPage/`（`#/export`）、公開ページは `src/ui/notation-converter.tsx` |
+| テキスト（.txt／貼り付け）の取り込み＝見出し行・罫線区切りで話に分けて新しい作品にする（COT-31） | 分割・文字コード判別・Work 組み立ては `src/core/importer/`（`splitEpisodes` `decodeTextFile` `buildImportedWork`）と `src/ui/components/TextImportDialog/manuscript-episodes.ts`。画面は単独ページ `src/ui/components/ImportPage/`（`#/import`・原稿取り込み／バックアップ復元タブ）、各話への1話差し替えは `src/ui/components/TextImportDialog/episode-import-dialog.tsx` |
 | **朗読制作・MP3書き出し**を変える | 専用ルート `#/narration/<workId>/<episodeId>` は `src/ui/Root.tsx`、画面は `src/ui/components/NarrationPage/narration-page.tsx`（ひとり朗読のみ・一話全体/1ブロック選択・上書き再生成・7日一時保存のみ・1話MP3保存のみ）、共通プレーヤーは `src/ui/components/NarrationPage/narration-player.tsx`、画面から独立した状態・生成・即上書き採用・通信は `src/ui/narration/service.ts`。話別設定・冒頭試聴範囲は `src/core/narration/resolve.ts`、API用テキストは `src/core/narration/provider.ts`、音声結合は `src/ui/narration/audio.ts` と `src/core/narration/mp3.ts`。端末の設定・採用音声キャッシュは `src/core/storage/narrationRepository.ts`（クラウド耐久音声保管 `/api/narration-assets` は廃止・設定JSONのみ同期）。APIは `functions/api/narration.ts`、プランと声の許可リストは `functions/api/_lib/narration.ts`。実行と期限切れ削除は `workers/narration/worker.ts`（同時並列2に抑制） |
-# CODEMAP — novel-studio コード地図
 | ビジュアルノベル書き出し（ゲーム化・演出譜）を変える | `src/core/game/`（判別・演出譜・テンプレ背景・持ち込み背景・`continuity.ts`）+ `src/core/exporter/toNovelGame.ts`（プレイヤー本体は `novelGamePlayer.ts`）。**機能フラグ `GAME_FEATURES`（`src/core/game/features.ts`）は `{ se: false, bgm: false, sprite: false }`**＝背景・話者・場面の切れ目に特化（旧データのスキーマ欄は optional で後方互換維持）。演出エディタは `src/ui/components/StagingView/`（話者クイックチップ・未設定セリフジャンプ・キーボード上下移動・引き継ぎ背景プレビュー・持ち込み背景管理）、テンプレ配信は `VITE_GAME_TEMPLATES_ORIGIN` 指定で R2 公開 CDN 直配信（未指定時は `functions/game-templates/[[path]].ts`＋Edge Cache）。永続化は `src/core/storage/stagingRepository.ts`（演出譜）と `gameAssetRepository.ts`（持ち込み背景） |
 | サウンドノベルの効果音（合成SE＋運営テンプレの音声ファイル）を変える／**出す・しまう** | **いまは画面・MCP・書き出しから外している**（D-GAME-SE-HOLD）。出し入れは `src/core/game/features.ts` の `GAME_FEATURES.se` だけ（演出エディタの欄とレーン・`resolveTemplateSes`・exporter の `se` 読み飛ばし・MCP のスキーマと `setStagingCues`・管理ページのタブが揃って切り替わる。フラグを立てた状態の検証は各 `*.test` が `vi.mock('@/core/game/features')` で、落ちた状態は `*.features.test`）。合成レシピは `src/core/game/sePresets.ts`（`PRESET_SES`＝12 種・`presetSe` `sePeriod`＝環境音のループ周期。レシピの語彙は白/ピンク/ブラウンのノイズ・hp/bp/lp・a/s のエンベロープ・mf/md の揺らぎ・rv の残響。鳴らし方は `Cue.seRepeat`＝1回/2回/ループ・止めるのは予約キー `SE_STOP`）。音声ファイル（目録 kind `se`・mp3/m4a）は `templates.ts` の `mergeSeCatalog` で合成に重なり、exporter がシナリオ `ses[key]` を `{steps}`（合成）か `{src}`（ファイル・zip は `assets/se/<slug>.mp3`・投稿は契約 v6 の `asset:<id>`）で載せる。解釈はプレイヤー（`novelGamePlayer.ts` の `playSe` `startLoopSe`＝`src` は fetch→decodeAudioData）とアプリ試聴 `src/ui/_utils/sePlayer.ts`（`playCatalogSe`）の2箇所——**両方を同時に直す** |
 | サウンドノベルの **BGM**（運営のオリジナル曲・D-GAME-BGM）を変える | **組み込みの枠 24 曲**は `src/core/game/bgmPresets.ts`（`PRESET_BGMS`＝slug・曲名・分類 calm/emotion/tense/scene・用途。音の実体は無い・制作プロンプトは `docs/game/bgm-presets.md`）。目録の kind `bgm`（`src/core/game/templates.ts` の `mergeBgmCatalog`＝枠に目録を重ねる・`isBgmReady`＝実体の有無（無ければ「準備中」で選べるが鳴らない・`BGM_PENDING_LABEL` は `template-picker.tsx`）・`catalogBgmKeys`・命名 `bgm-<曲調>-<曲名>.mp3`・ループ区間は `TemplateEntry.loopStart/loopEnd`）。演出は `Cue.bgm`（`preset:bgm/<slug>` か予約キー `BGM_STOP`＝`src/core/game/index.ts`。**次の曲か stop か場面の切れ目（暗転）まで続く**＝`continuity.ts` の bgm レーン・プレイヤーの `bgmAt`・exporter の載せ直し判定の 3 箇所が `sceneBreak` で揃って下ろす）。書き出しは `toNovelGame.ts`（曲が変わるページにだけ `pages[].bgm`・使った曲だけ `bgms[key]`＝zip は `assets/bgm/<slug>.mp3`・投稿は契約 v6 の `asset:tpl-bgm-<slug>`）、プレイヤーは `novelGamePlayer.ts` の `startBgm` `syncBgm`（Web Audio のループ区間・file:// は `<audio loop>` に倒す・メニューの BGM あり/なし）。画面へは `src/ui/game/template-catalog.ts` の `resolveTemplateBgms` `templateBgmKeysOf`（プレビュー・書き出し・投稿の 3 箇所が呼ぶ）、演出エディタの欄は `staging-view.tsx`、試聴は `src/ui/_utils/bgmPlayer.ts`（`toggleCatalogBgm`＝ループ区間ごと・`BgmPreviewButton` は `template-picker.tsx`）。MCP は `set_staging` の `bgm` と `get_staging` の一覧。**プレイヤーとアプリ試聴の 2 箇所を同時に直す** |
@@ -69,7 +68,7 @@ Cloudflare Pages Functions
 | 同期 API の挙動 | `functions/api/sync/` |
 | 課金・会員判定 | `src/core/billing/` + `functions/api/billing/` + `functions/api/_lib/membership.ts` |
 | 無料／有料の線（どの機能をどの状態で出すか） | `src/ui/Root.tsx`（`canUseCreativeTools` ほか）+ `src/ui/auth/derive-status.ts` |
-| AI/MCP 連携（外部から原稿を編集） | `src/core/mcp-edit/index.ts` + `functions/api/_lib/mcp-server.ts` |
+| AI/MCP 連携（外部から原稿を編集・全画面の更新通知） | `src/core/mcp-edit/index.ts` + `functions/api/_lib/mcp-server.ts`。未取り込み更新の全画面通知は `src/ui/hooks/use-mcp-update-context.ts` + `src/ui/components/McpUpdateButton/`（`TopAppBar`/`PageLayout`/`NarrationPage` に共通表示） |
 | MCP コネクタの接続（OAuth・**認可サーバーは自前**） | 純ロジックは `functions/api/_lib/oauth-server.ts`、SQL は `oauth-store.ts`（migration 0010）、窓口は `functions/api/oauth/[[path]].ts`、同意画面は `src/ui/components/OAuthConsent/` ＋ `functions/api/oauth/consent.ts`、ディスカバリは `functions/_middleware.ts`。**利用者向けの接続手順**（タブは Claude / ChatGPT・Bearer 直接設定は折りたたみ）は `src/ui/components/McpConnectDialog/mcp-connect-dialog.tsx`、同じ手順のヘルプ掲載は `src/ui/components/HelpPage/help-page.tsx`、公開の案内は `public/lp/ai/index.html` と `public/llms-full.txt`——**文言は 4 か所を揃える**。経緯と決定表は `docs/requirement/10-mcp-oauth.md` |
 | **UI 部品・ヘルパを新規に作りたい** | まず §3「共通部品カタログ」で在庫を確認する（重複作成の防止） |
 | **掲示板**（記名式スレッド・お知らせ・アンケート・通報）の挙動 | 画面は `src/ui/components/BoardPage/`、判断は `src/core/board/`、SQL は `functions/api/_lib/board-store.ts`、窓口は `functions/api/board/` |
@@ -190,7 +189,7 @@ Cloudflare Pages Functions
 | ファイル | 責務 |
 |---|---|
 | `src/ui/main.tsx` | フォント読込・`createRoot`・Provider 積み上げ |
-| `src/ui/notation-converter.tsx` | Viteの独立入口 `/notation-converter/`。ブラウザ内で原稿を変換し、任意でホームの取込に引き継ぐ |
+| `src/ui/notation-converter.tsx` | Viteの独立入口 `/notation-converter/`。ブラウザ内で原稿を変換し、任意で取り込みページ（`#/import`）に引き継ぐ |
 | `src/ui/Root.tsx` | **ハッシュルーティングの分岐点**（下表）。リポジトリ生成と会員判定の配線 |
 | `src/ui/App.tsx` | 執筆画面本体（`#/write`）。エディタ・プレビュー・用語集・履歴パネル・推敲画面への入口と「直す箇所」の統括。**約1,200行 / 最も密度が高い** |
 | `src/ui/store/editorStore.ts` | 自前ストア。`getSnapshot`/`subscribe` + 作品・話・用語集・ゴミ箱・プロフィール、作品操作キュー・`workOperation`・`getSearchSources`・`replaceWorkMatches`・`navigateWorkMatch` |
@@ -198,22 +197,22 @@ Cloudflare Pages Functions
 | `src/ui/hooks/use-editor-store.ts` | `useSyncExternalStore` の薄いラッパ |
 
 ### ルート（`src/ui/hooks/use-hash-route.ts`・`location.hash` が唯一の真実）
-`/` ライブラリ ・ `/write` 執筆 ・ `/publish` 公開 ・ `/activity` 執筆の記録 ・ `/ideas` ネタ帳
+`/` ライブラリ ・ `/write` 執筆 ・ `/import` 取り込み（原稿・バックアップ復元） ・ `/export` 書き出し ・ `/publish` 公開 ・ `/narration/<workId>/<episodeId>` 朗読制作 ・ `/activity` 執筆の記録 ・ `/ideas` ネタ帳
 ・ `/settings` ・ `/settings/notifications` 通知設定 ・ `/help` ・ `/sites` 小説投稿サイトの紹介 ・ `/plan` 同期の案内 ・ `/board` 掲示板 ・ `/board/<threadId>` スレ詳細（`?post=` で返信を指定、`?activity=` で通知からイベントを開く、`?action=join` / `?action=reply` でイベントの操作を開く）
 ・ `/admin/templates` 運営テンプレの管理（**staff だけ描く**・それ以外は通常の入口に倒す・`use-staff.ts`）
 
 ### 画面（`components/` — PascalCase ディレクトリ + kebab ファイル・1ファイル1コンポーネント）
 - **執筆**: `EditorPane/`（textarea + 記法バー + `@` サジェスト + この話の置換・`selectRange`・本文の下は脚本の書式チェックだけ）, `WorkSearchPanel/`（全話検索・1件/全件置換）, `PreviewPane/`, `HistoryPanel/`, `FixListButton/`（ツールバーの「直す箇所 N」と一覧・PC とスマホ）
-- **作品管理**: `Library/`（カード/リスト・作品メニュー）, `TrashDialog/`, `WorkMetaDialog/`, `TitlePromptDialog/`
+- **作品管理**: `Library/`（カード/リスト・種別フィルタ・並び替え・作品メニュー）, `TrashDialog/`, `WorkMetaDialog/`, `TitlePromptDialog/`
 - **用語集**: `GlossaryView/`（左：一覧（対話の進み具合・「対話の途中」チップ）／右：「フォーム｜対話」の二面。`dialog-pane.tsx`＝対話ペイン・`dialog-note-section.tsx`＝フォームの対話ノート・`pill.tsx`＝丸いチップ・`visibility-label.tsx`＝「読者に見せる／作者だけ」の印・「＋ 新しく登録」は名前の無い項目を対話で開き、名前を答えた時点で登録（「登録」ボタンは無い）。会話は登録された項目へ引き継ぐ（`markSaved`・`initialSession`・一度使ったら捨てる）。名前の前に書いた内容を捨てるときだけ確認。対話ノートはフォームからも直せる（行を押すと入力欄・旧鍵は `answerOf` で今の問いに畳んで表示））, `GlossaryEntryForm/`（本文からのクイック作成・パネル編集用モーダル。`formValuesToFieldPatch`＝フォーム値→パッチの写像・`GLOSSARY_CATEGORIES`＝core の `DIALOG_CATEGORIES`）, `GlossaryPeek/`
 - **構想の道具（無料アカウント登録で解禁・遅延ロード）**: `MindmapView/`, `CorrelationChartView/`, `OutlineView/`, `PlotView/`（`plot-view.tsx` ＋ 世界観設定タブ `world-view.tsx`）, `StructureCanvas/`, `ProofreadView/`（推敲画面・PC 専用・小説だけ：読むだけの本文＋指摘の一覧（未判断／直す／このまま）＋分析（よく使う言葉・文末の偏り・セリフと地の文）・`proofread-text.tsx` `finding-list.tsx` `analysis-panel.tsx` `rule-toggles.tsx`）, `StagingView/`（サウンドノベルの演出エディタ：行一覧＋話者/表情/背景/BGM/効果音/場面の切れ目・背景と立ち絵の持ち込み・素材の管理 `asset-manager.tsx`＝一覧/削除/クラウド保管・テンプレの一覧 `template-picker.tsx`＝分類タブ＋サムネイル・書き出しと図鑑でも共用）
 - **執筆画面の右パネル（遅延ロードしない）**: `PlotPeek/`（この話のビート一覧 `plot-peek.tsx` ＋ 読み取り専用のビート詳細 `beat-detail.tsx`）
-- **入出力**: `ExportDialog/`, `ImportDialog/`（JSON バックアップ）, `TextImportDialog/`（.txt／貼り付け→話に分けて新規作品。左：入力と分け方 `source-pane.tsx`／右：プレビューと手直し `preview-pane.tsx`／状態は `use-text-import.ts`・lg 未満は 2 ステップ）, `BackupDialog/`, `CloudBackupDialog/`, `AiPullDialog/`
+- **入出力**: `ImportPage/`（`#/import` 単独ページ：原稿取り込み・バックアップ復元 `backup-import-panel.tsx`・`import-route.tsx`）, `ExportPage/`（`#/export` 単独ページ：投稿先のページ内プレビュー・ファイル書き出し・`export-route.tsx`）, `ExportDialog/`, `ImportDialog/`（JSON バックアップ）, `TextImportDialog/`（1話差し替え `episode-import-dialog.tsx`・見出し分割 `manuscript-episodes.ts`・プレビュー `import-preview.tsx`）, `BackupDialog/`, `CloudBackupDialog/`, `AiPullDialog/`
 - **同期/課金**: `SyncOnboarding/`, `SyncLostDialog/`, `RestoreGrace/`, `McpConnectDialog/`, `SaveStateIndicator/`, `BackupNudgeDialog/`
 - **掲示板（遅延ロード・未ログインでも読める）**: `BoardPage/`（`board-page.tsx` 一覧 ／ `thread-view.tsx` スレ詳細 ／ `thread-list.tsx` `board-body.tsx` `link-card.tsx` `poll-card.tsx` `name-dialog.tsx` `new-thread-dialog.tsx` `report-dialog.tsx` `staff-controls.tsx` `event-view.tsx` `event-form-dialog.tsx`）、通知ベル・一覧・サイドバーは `src/ui/components/BoardNotifications/`
 - **その他**: `ActivityPage/`, `IdeaboxPage/`, `PublishPage/`, `SettingsPage/`（staff には管理ページの入口）, `HelpPage/`, `PostingSitesPage/`（小説投稿サイトの紹介・`PageLayout` の一枚もの）, `ProfileDialog/`, `FirstRunDialog/`
 - **運営だけ（遅延ロード）**: `AdminTemplatesPage/`（テンプレ素材の管理：背景・立ち絵・BGM のタブ（効果音は `GAME_FEATURES.se` が立つと出る）。ドロップで一括投入＝ファイル名からキー・画像はブラウザで WebP/サムネ/tone・音声はそのまま長さだけ測る・表示名/分類/時間帯/非表示・BGM のループ区間（秒）・TSV の一括取り込み・音は試聴）
-- **共通**: `AppShell/`, `PageLayout/`, `SideNav/`, `TopAppBar/`, `SaveStatus/`（執筆中の保存状態）、`WritingModeControls/`（集中・追従・全画面）、`Toast/`, `ConfirmDialog/`, `ErrorBoundary/`
+- **共通**: `AppShell/`, `PageLayout/`, `SideNav/`, `TopAppBar/`, `McpUpdateButton/`（全画面ヘッダ共通の AI/MCP 未取り込み更新バッジ）, `SaveStatus/`（執筆中の保存状態）、`WritingModeControls/`（集中・追従・全画面）、`Toast/`, `ConfirmDialog/`, `ErrorBoundary/`
 - `components/ui/` = shadcn/ui コピー品（**biome の lint 対象外**・手を入れない）→ 中身は次節のカタログ参照
 
 ### 共通部品カタログ — **新しく作る前に必ずここを見る**
@@ -254,6 +253,7 @@ Cloudflare Pages Functions
 | 用語 1 項目のチラ見（読み取り専用の詳細表示） | `GlossaryEntryDetail`（`src/ui/components/GlossaryPeek/entry-detail.tsx`） | 画面ごとの項目詳細の自作 |
 | 執筆中の保存状態 | `SaveStatus`（`src/ui/components/SaveStatus/save-status.tsx`、`SaveState`。集中時は `alwaysLabel` で狭幅でも文字を表示） | — |
 | 作品/話のナビゲーション | `SideNav` / `TopAppBar` | — |
+| AI/MCP 未取り込み更新の全画面通知ボタン | `McpUpdateButton`（`src/ui/components/McpUpdateButton/mcp-update-button.tsx`） | ページごとの個別実装 |
 | 軽量なケバブメニュー（Radix 不使用の作例） | `ProjectMenu`（`src/ui/components/Library/project-menu.tsx`） | — |
 
 **フック `src/ui/hooks/`**（React ライフサイクル依存のものだけを置く）
@@ -265,6 +265,7 @@ Cloudflare Pages Functions
 / `useProofreadPrefs`（+ `toggleProofreadRule` `reloadProofreadPrefs`・推敲画面で選んだ確認項目（既定は未選択）・localStorage `ns-proofread-on`）
 / `useProofreadRecord`（`use-proofread-record.ts`・1 話ぶんの推敲の判断の読み書き・sync-applied で読み直し） / `useNameDismissals`（`use-name-dismissals.ts`・推敲で外した語の読み書き・sync-applied で読み直し） / `useProofreadRules`（`use-proofread-rules.ts`・推敲の作品の決まりの読み書き・sync-applied で読み直し） / `useMorphAnalyzer`（`use-morph-analyzer.ts`・推敲画面の解析 Worker の起動停止と状態）
 / `usePenName` `useOpenProfile` `useAccountPenNameSync` `useSaveProfile`（+ `PenNameContext` `ProfileEditContext`・`use-pen-name.ts`）
+/ `useMcpUpdate`（+ `McpUpdateContext`・`use-mcp-update-context.ts`）
 / `useBackupMarks`（+ `markLocalBackup` `markCloudBackup` `readBackupMarks`） / `readNudgeAck` `acknowledgeNudge`
 / `useSerialSave`（`use-serial-save.ts`・最新値へ fn を積み保存を直列化する変更経路。描画時点の値へ当てて保存しない＝プロット画面が使用）
 
@@ -291,7 +292,7 @@ Cloudflare Pages Functions
 |---|---|
 | `_api/` | サーバ呼び出しの薄いクライアント（`sync` `backup` `billing` `publish` `grove` `author` `mcp` `board` `game-assets` `game-templates`＝目録/実体の取得と staff の管理 API） |
 | `_utils/` | 純関数（`caretCoordinates` `focus-when-ready` `imageResizer` `exporters` `download` `format` `clipboard` `cover-tone` `audioMeta`＝音声ファイルの data URL 化と長さ計測・`sePlayer`＝効果音の試聴・`bgmPlayer`＝BGM の試聴（Web Audio・ループ区間つき・トグルで 1 曲だけ）） |
-| `hooks/` | React ライフサイクル依存のみ（`use-autosave` `use-auto-sync` `use-auto-backup` `use-live-snapshot` `use-preferences` `use-proofread-prefs` `use-proofread-record` `use-name-dismissals` `use-proofread-rules` `use-morph-analyzer` `use-narrow` `use-keyboard-inset` `use-pen-name` `use-staff`＝運営か・`enabled` のときだけ `/api/board/me` を見る 等） |
+| `hooks/` | React ライフサイクル依存のみ（`use-autosave` `use-auto-sync` `use-auto-backup` `use-live-snapshot` `use-preferences` `use-proofread-prefs` `use-proofread-record` `use-name-dismissals` `use-proofread-rules` `use-morph-analyzer` `use-narrow` `use-keyboard-inset` `use-pen-name` `use-mcp-update-context` `use-staff`＝運営か・`enabled` のときだけ `/api/board/me` を見る 等） |
 | `sync/` | 同期クライアント。`src/ui/sync/sync-service.ts` が本体（約800行）・`sync-gate` `sync-status` `sync-touch` |
 | `src/ui/backup/backup-service.ts` | クラウド全体バックアップの実行 |
 | `game/` | 持ち込み素材のクラウド保管の配線（`asset-hosting.ts`＝API 結線と下り取り込み `pullHostedAssets`。ローカルが正・上りは追加時と明示操作のみ）／運営テンプレの目録を画面へ配る `template-catalog.ts`（`useTemplateCatalog`＝アプリで1つの `useSyncExternalStore`・localStorage に控え、`templateBgSrc` `templateSpriteSrc`、`resolveTemplateBackgrounds` `resolveTemplateSes` `resolveTemplateBgms`＝演出譜が指す目録の実体を素材の形にして書き出し・投稿へ、`templateSpriteDataUrl`） |

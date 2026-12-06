@@ -46,25 +46,26 @@ export function ExportRoute({
   const { status } = useAuth()
   const narrow = useIsNarrow()
   const { show } = useToast()
-  const updatedAt = workList.find(({ id }) => id === workId)?.updatedAt
+  const activeWorkId = workId || workList[0]?.id || ''
+  const updatedAt = workList.find(({ id }) => id === activeWorkId)?.updatedAt
 
   useEffect(() => {
-    if (!workId) return
+    if (!activeWorkId) return
     let active = true
-    void store.readWork(workId).then(
+    void store.readWork(activeWorkId).then(
       (work) => {
-        if (active) setLoaded({ id: workId, updatedAt, work })
+        if (active) setLoaded({ id: activeWorkId, updatedAt, work })
       },
       () => {
-        if (active) setLoaded({ id: workId, updatedAt, failed: true })
+        if (active) setLoaded({ id: activeWorkId, updatedAt, failed: true })
       },
     )
     return () => {
       active = false
     }
-  }, [store, workId, updatedAt])
+  }, [store, activeWorkId, updatedAt])
 
-  const selection = loaded?.id === workId && loaded.updatedAt === updatedAt ? loaded : null
+  const selection = loaded?.id === activeWorkId && loaded.updatedAt === updatedAt ? loaded : null
   const work = selection?.work ?? null
   const backToEditor = fromEditor && requestedWorkId !== undefined
   const edit = (id: string, episodeId?: string, screen?: 'staging') => {
@@ -76,13 +77,13 @@ export function ExportRoute({
   return (
     <>
       <ExportPage
-        key={workId}
+        key={activeWorkId}
         work={work}
-        workId={workId}
+        workId={activeWorkId}
         workList={workList}
         onSelectWork={onSelectWork}
         workStatus={
-          !workId
+          !activeWorkId
             ? '書き出す作品を選んでください。'
             : !selection
               ? '作品を読み込み中…'
@@ -92,7 +93,7 @@ export function ExportRoute({
         }
         onBack={backToEditor ? () => edit(requestedWorkId, requestedEpisodeId) : onBackToLibrary}
         backLabel={backToEditor ? '執筆画面に戻る' : 'マイライブラリに戻る'}
-        initialEpisode={workId === requestedWorkId ? requestedEpisodeId : undefined}
+        initialEpisode={activeWorkId === requestedWorkId ? requestedEpisodeId : undefined}
         onEditEpisode={work ? (episodeId) => edit(work.id, episodeId) : undefined}
         onEditMeta={work ? () => setMetaOpen(true) : undefined}
         onEditStaging={

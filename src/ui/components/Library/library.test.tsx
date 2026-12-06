@@ -336,18 +336,20 @@ it('脚本バッジはカードとリストに表示し、小説には表示し�
       activityRepo={fakeActivityRepo}
     />,
   )
-  expect(screen.getAllByText('脚本', { exact: true })).toHaveLength(1)
+  expect(screen.getAllByText('脚本', { exact: true, selector: 'span' })).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', { name: 'リスト表示' }))
-  expect(screen.getAllByText('脚本', { exact: true })).toHaveLength(1)
+  expect(screen.getAllByText('脚本', { exact: true, selector: 'span' })).toHaveLength(1)
 })
 
 it('新しい作品のダイアログから、テキストの取り込みへ移れる', () => {
   const store = makeStore()
+  const onEnterImport = vi.fn()
   render(
     <Library
       store={store}
       onEnterPublish={() => {}}
       onEnterEditor={() => {}}
+      onEnterImport={onEnterImport}
       localBackup={fakeLocalBackup}
       isMember={false}
       onboarded={false}
@@ -361,9 +363,41 @@ it('新しい作品のダイアログから、テキストの取り込みへ移�
   fireEvent.click(screen.getByRole('radio', { name: '脚本' }))
   fireEvent.click(screen.getByRole('button', { name: 'テキストから作る' }))
   expect(screen.queryByRole('dialog', { name: '新しいプロジェクト' })).toBeNull()
-  const dialog = screen.getByRole('dialog', { name: '原稿を取り込む' })
-  // 新しいプロジェクトで選んだ形式のまま開く
-  expect(within(dialog).getByRole('radio', { name: '脚本' })).toBeChecked()
+  // 新しいプロジェクトで選んだ形式を引き継いで取り込みページへ遷移する
+  expect(onEnterImport).toHaveBeenCalledWith({ format: 'script' })
+})
+
+it('種別フィルタと並び替えで作品を絞り込み・整列できる', async () => {
+  const store = makeStore()
+  await store.createWork('うさぎの旅', 'novel')
+  await store.createWork('あしたの脚本', 'script')
+  render(
+    <Library
+      store={store}
+      onEnterPublish={() => {}}
+      onEnterEditor={() => {}}
+      localBackup={fakeLocalBackup}
+      isMember={false}
+      onboarded={false}
+      activityRepo={fakeActivityRepo}
+    />,
+  )
+  expect(await screen.findByRole('heading', { name: 'うさぎの旅' })).toBeInTheDocument()
+  const filterGroup = within(screen.getByRole('group', { name: '作品の絞り込み' }))
+  fireEvent.click(filterGroup.getByRole('button', { name: '脚本' }))
+  expect(screen.getByRole('heading', { name: 'あしたの脚本' })).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'うさぎの旅' })).toBeNull()
+
+  fireEvent.click(filterGroup.getByRole('button', { name: '公開中' }))
+  expect(screen.getByText('条件に一致する作品がありません。')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: '絞り込みを解除' }))
+  expect(screen.getByRole('heading', { name: 'うさぎの旅' })).toBeInTheDocument()
+
+  fireEvent.change(screen.getByRole('combobox', { name: '作品の並び替え' }), {
+    target: { value: 'title' },
+  })
+  const headings = screen.getAllByRole('heading', { level: 3 }).map((el) => el.textContent)
+  expect(headings).toEqual(['あしたの脚本', 'うさぎの旅'])
 })
 
 it('新規作成時に脚本を選択でき、次の作成は小説に戻る', async () => {

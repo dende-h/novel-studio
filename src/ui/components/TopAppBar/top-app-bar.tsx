@@ -8,7 +8,6 @@ import {
   History,
   LoaderCircle,
   Menu,
-  Sparkles,
   X,
 } from 'lucide-react'
 import type React from 'react'
@@ -17,6 +16,7 @@ import { cn } from '@/lib/utils'
 import { openBillingPortal } from '@/ui/_api/billing'
 import { useAuth } from '@/ui/auth/auth-context'
 import { BoardNotificationBell } from '@/ui/components/BoardNotifications/board-notifications'
+import { McpUpdateButton } from '@/ui/components/McpUpdateButton/mcp-update-button'
 import { type SaveState, SaveStatus } from '@/ui/components/SaveStatus/save-status'
 import { Button } from '@/ui/components/ui/button'
 import {
@@ -47,6 +47,8 @@ interface TopAppBarProps {
   saveStatus?: SaveState
   /** 書き出しダイアログを開く。未指定なら非表示 */
   onNarration?: () => void
+  /** 話メニュー内に「この話の朗読制作」を入れる（ヘッダーを静かに保つ用）。 */
+  onNarrationMenuItem?: () => void
   onExport?: () => void
   onPullMcpUpdate?: () => void
   onImportBody?: () => void
@@ -229,6 +231,7 @@ export function TopAppBar({
   episodeTitle,
   saveStatus,
   onNarration,
+  onNarrationMenuItem,
   onExport,
   onPullMcpUpdate,
   onImportBody,
@@ -311,24 +314,10 @@ export function TopAppBar({
         ) : null}
       </div>
       {/* 右側（状態表示とアカウント）は縮めない。左のロゴ側に幅を譲らせる。 */}
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
         {saveStatus ? <SaveStatus {...saveStatus} /> : null}
         <SyncIndicator />
-        {onPullMcpUpdate && (
-          <button
-            type="button"
-            aria-label="MCPの未取り込みの更新を確認"
-            title="MCPの更新を取り込む"
-            onClick={onPullMcpUpdate}
-            className="relative flex size-8 items-center justify-center rounded-full border border-outline-variant/40 text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface"
-          >
-            <Sparkles className="size-4" aria-hidden />
-            <span
-              aria-hidden
-              className="absolute top-0 right-0 size-2 rounded-full bg-destructive"
-            />
-          </button>
-        )}
+        <McpUpdateButton onClick={onPullMcpUpdate} />
         {onToggleHistory ? (
           <button
             type="button"
@@ -345,23 +334,6 @@ export function TopAppBar({
           </button>
         ) : null}
         {onNarration && <NarrationEntry open={onNarration} />}
-        {onImportBody && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="icon-sm" aria-label="話のメニュー">
-                <Ellipsis className="size-4" aria-hidden />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={onImportBody}>本文を取り込む</DropdownMenuItem>
-              {onUndoBodyImport && (
-                <DropdownMenuItem onSelect={onUndoBodyImport}>
-                  本文の取り込みを取り消す
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
         {onExport ? (
           <Button
             variant="outline"
@@ -387,6 +359,28 @@ export function TopAppBar({
             <span className="max-sm:hidden">投稿</span>
           </Button>
         ) : null}
+        {(onImportBody || onNarrationMenuItem) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="icon-sm" aria-label="話のメニュー">
+                <Ellipsis className="size-4" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {onImportBody && (
+                <DropdownMenuItem onSelect={onImportBody}>本文を取り込む</DropdownMenuItem>
+              )}
+              {onUndoBodyImport && (
+                <DropdownMenuItem onSelect={onUndoBodyImport}>
+                  本文の取り込みを取り消す
+                </DropdownMenuItem>
+              )}
+              {onNarrationMenuItem && (
+                <DropdownMenuItem onSelect={onNarrationMenuItem}>この話の朗読制作</DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         {!hideNotifications && <BoardNotificationBell />}
         <AccountControl />
       </div>

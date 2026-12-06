@@ -24,17 +24,13 @@ import { cn } from '@/lib/utils'
 import { fetchGroveWork, fetchGroveWorks } from '@/ui/_api/grove'
 import { isPublishAvailable, PLATFORM_ORIGIN } from '@/ui/_api/publish'
 import { triggerDownload } from '@/ui/_utils/download'
-import { takeNotationHandoff } from '@/ui/_utils/notation-handoff'
 import type { LocalBackupService } from '@/ui/backup/backup-service'
 import { AppShell } from '@/ui/components/AppShell/app-shell'
 import { BackupDialog } from '@/ui/components/BackupDialog/backup-dialog'
 import { BackupNudgeDialog } from '@/ui/components/BackupNudgeDialog/backup-nudge-dialog'
 import { ConfirmDialog } from '@/ui/components/ConfirmDialog/confirm-dialog'
-import { ImportDialog } from '@/ui/components/ImportDialog/import-dialog'
 import { SaveStateIndicator } from '@/ui/components/SaveStateIndicator/save-state-indicator'
 import { SideNav } from '@/ui/components/SideNav/side-nav'
-import { ManuscriptImportDialog } from '@/ui/components/TextImportDialog/manuscript-import-dialog'
-import { TextImportDialog } from '@/ui/components/TextImportDialog/text-import-dialog'
 import { TitlePromptDialog } from '@/ui/components/TitlePromptDialog/title-prompt-dialog'
 import { useToast } from '@/ui/components/Toast/toast'
 import { TrashDialog } from '@/ui/components/TrashDialog/trash-dialog'
@@ -51,13 +47,25 @@ import { ProjectRow } from './project-row'
 
 /** カード／リストの表示切替を localStorage に記憶するキー。 */
 const VIEW_STORAGE_KEY = 'library-view'
+const SORT_STORAGE_KEY = 'library-sort'
 type LibraryView = 'card' | 'list'
+type LibraryFilter = 'all' | 'novel' | 'script' | 'public'
+type LibrarySort = 'updated' | 'title' | 'chars'
+
+const FILTER_OPTIONS: { key: LibraryFilter; label: string }[] = [
+  { key: 'all', label: 'すべて' },
+  { key: 'novel', label: '小説' },
+  { key: 'script', label: '脚本' },
+  { key: 'public', label: '公開中' },
+]
 
 interface LibraryProps {
   store: EditorStore
   /** エディタ（/write）へ遷移 */
   onEnterEditor: () => void
   onEnterExport?: (workId?: string) => void
+  /** 取り込みページ（/import）へ遷移。原稿の取り込み・バックアップ復元を一本化する。 */
+  onEnterImport?: (options?: { tab?: 'manuscript' | 'backup'; format?: WorkFormat }) => void
   /** 公開ページ（/publish）へ遷移。投稿はダイアログでなく一枚のページで扱う。 */
   onEnterPublish: () => void
   /** クラウドバックアップ管理を開く（会員のみ・未指定なら非表示）。 */
@@ -145,6 +153,7 @@ export function Library({
   store,
   onEnterEditor,
   onEnterExport,
+  onEnterImport,
   onEnterPublish,
   onOpenCloudBackup,
   onOpenAiPull,
@@ -177,28 +186,6 @@ export function Library({
     setNewFormat('novel')
     setNewOpen(true)
   }
-  const [importOpen, setImportOpen] = useState(false)
-  const [textImportOpen, setTextImportOpen] = useState(false)
-  const [manuscriptOpen, setManuscriptOpen] = useState(false)
-  const [handoff, setHandoff] = useState<Awaited<ReturnType<typeof takeNotationHandoff>>>()
-  useEffect(() => {
-    let cancelled = false
-    void takeNotationHandoff()
-      .then((value) => {
-        if (!cancelled && value) {
-          setHandoff(value)
-          setManuscriptOpen(true)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) show('原稿を引き継げませんでした')
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [show])
-  // 取り込みを開いたときに選ばれている形式（新しいプロジェクトから来たら、そこで選んだ形式）
-  const [manuscriptFormat, setManuscriptFormat] = useState<WorkFormat>('novel')
   const [backupOpen, setBackupOpen] = useState(false)
   const [trashOpen, setTrashOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<WorkSummary | null>(null)
@@ -212,6 +199,15 @@ export function Library({
   })
   // 作品名の絞り込み（タイトル部分一致・大文字小文字無視）。
   const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<LibraryFilter>('all')
+  const [sort, setSort] = useState<LibrarySort>(() => {
+    try {
+      const saved = localStorage.getItem(SORT_STORAGE_KEY)
+      return saved === 'title' || saved === 'chars' ? saved : 'updated'
+    } catch {
+      return 'updated'
+    }
+  })
   const [dataMenuOpen, setDataMenuOpen] = useState(false)
   const dataMenuId = useId()
   const now = Date.now()
@@ -319,9 +315,21 @@ export function Library({
 
   const visibleWorks = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (q === '') return state.workList
-    return state.workList.filter((w) => w.title.toLowerCase().includes(q))
-  }, [state.workList, query])
+    const filtered = state.workList.filter((w) => {
+      if (q !== '' && !w.title.toLowerCase().includes(q)) return false
+      if (filter === 'novel') return w.format !== 'script'
+      if (filter === 'script') return w.format === 'script'
+      if (filter === 'public') return w.platform?.visibility === 'public'
+      return true
+    })
+    if (sort === 'title') {
+      return [...filtered].sort((a, b) => a.title.localeCompare(b.title, 'ja'))
+    }
+    if (sort === 'chars') {
+      return [...filtered].sort((a, b) => b.charCount - a.charCount)
+    }
+    return filtered
+  }, [state.workList, query, filter, sort])
 
   const totalChars = useMemo(
     () => state.workList.reduce((n, w) => n + w.charCount, 0),
@@ -371,6 +379,15 @@ export function Library({
     }
   }
 
+  const changeSort = (next: LibrarySort) => {
+    setSort(next)
+    try {
+      localStorage.setItem(SORT_STORAGE_KEY, next)
+    } catch {
+      // localStorage 不可でも並び替え自体は機能させる
+    }
+  }
+
   const handleWrite = async (id: string) => {
     await store.openWork(id)
     onEnterEditor()
@@ -406,6 +423,7 @@ export function Library({
       sidebar={
         <SideNav
           active="collection"
+          onNavigateImport={onEnterImport ? () => onEnterImport() : undefined}
           onNavigateExport={onEnterExport ? () => onEnterExport() : undefined}
           showNotationConverter
           onNavigateCollection={() => {}}
@@ -493,6 +511,41 @@ export function Library({
                     className="h-[34px] w-full rounded-md border border-outline-variant/40 bg-surface-container-lowest pr-3 pl-8 font-sans text-base text-on-surface outline-none transition-colors placeholder:text-on-surface-variant/50 focus:border-primary md:text-[13px]"
                   />
                 </div>
+                {state.workList.length > 0 && (
+                  <>
+                    <fieldset
+                      aria-label="作品の絞り込み"
+                      className="m-0 inline-flex shrink-0 items-center gap-0.5 rounded-md border border-outline-variant/30 bg-surface-container-low p-0.5"
+                    >
+                      {FILTER_OPTIONS.map(({ key, label }) => (
+                        <button
+                          key={key}
+                          type="button"
+                          aria-pressed={filter === key}
+                          onClick={() => setFilter(key)}
+                          className={cn(
+                            'rounded px-2.5 py-1 font-sans text-xs transition-colors',
+                            filter === key
+                              ? 'bg-primary font-medium text-white'
+                              : 'text-on-surface-variant hover:text-on-surface',
+                          )}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </fieldset>
+                    <select
+                      aria-label="作品の並び替え"
+                      value={sort}
+                      onChange={(e) => changeSort(e.target.value as LibrarySort)}
+                      className="h-[34px] shrink-0 rounded-md border border-outline-variant/40 bg-surface-container-lowest px-2.5 font-sans text-base text-on-surface outline-none transition-colors focus:border-primary md:text-xs"
+                    >
+                      <option value="updated">更新が新しい順</option>
+                      <option value="title">タイトル順</option>
+                      <option value="chars">文字数が多い順</option>
+                    </select>
+                  </>
+                )}
               </div>
               <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
                 {groveSyncEnabled ? (
@@ -511,17 +564,12 @@ export function Library({
                     コトノハ-grove- と同期
                   </Button>
                 ) : null}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setManuscriptFormat('novel')
-                    setManuscriptOpen(true)
-                  }}
-                >
-                  <FileText className="size-4" aria-hidden />
-                  原稿を取り込む
-                </Button>
+                {onEnterImport ? (
+                  <Button variant="outline" size="sm" onClick={() => onEnterImport()}>
+                    <Upload className="size-4" aria-hidden />
+                    原稿を取り込む
+                  </Button>
+                ) : null}
                 {/* データ管理（バックアップ・取り込み・クラウド・AI 接続をまとめる） */}
                 <div className="relative">
                   <Button
@@ -553,8 +601,11 @@ export function Library({
                       <div
                         role="menu"
                         id={dataMenuId}
-                        className="absolute right-0 top-10 z-50 flex w-[230px] flex-col rounded-lg border border-outline-variant/30 bg-surface-container-lowest p-1.5 font-sans shadow-lg"
+                        className="absolute right-0 top-10 z-50 flex w-[236px] flex-col rounded-lg border border-outline-variant/30 bg-surface-container-lowest p-1.5 font-sans shadow-lg"
                       >
+                        <div className="px-3 py-1 font-medium text-[11px] text-on-surface-variant/70">
+                          バックアップ
+                        </div>
                         <DataMenuItem
                           icon={<Download className="size-[15px]" />}
                           label="バックアップを書き出し"
@@ -564,23 +615,16 @@ export function Library({
                             setBackupOpen(true)
                           }}
                         />
-                        <DataMenuItem
-                          icon={<Upload className="size-[15px]" />}
-                          label="バックアップを取り込み"
-                          onClick={() => {
-                            setDataMenuOpen(false)
-                            setImportOpen(true)
-                          }}
-                        />
-                        <DataMenuItem
-                          icon={<FileText className="size-[15px]" />}
-                          label="テキストから作品を作る"
-                          onClick={() => {
-                            setDataMenuOpen(false)
-
-                            setTextImportOpen(true)
-                          }}
-                        />
+                        {onEnterImport ? (
+                          <DataMenuItem
+                            icon={<Upload className="size-[15px]" />}
+                            label="バックアップを取り込み"
+                            onClick={() => {
+                              setDataMenuOpen(false)
+                              onEnterImport({ tab: 'backup' })
+                            }}
+                          />
+                        ) : null}
                         {onOpenCloudBackup ? (
                           <DataMenuItem
                             icon={<CloudUpload className="size-[15px]" />}
@@ -590,6 +634,14 @@ export function Library({
                               onOpenCloudBackup()
                             }}
                           />
+                        ) : null}
+                        {onOpenAiPull || onOpenMcp || onOpenSyncLost ? (
+                          <>
+                            <div className="my-1 border-outline-variant/30 border-t" />
+                            <div className="px-3 py-1 font-medium text-[11px] text-on-surface-variant/70">
+                              外部連携・同期
+                            </div>
+                          </>
                         ) : null}
                         {onOpenAiPull ? (
                           <DataMenuItem
@@ -639,6 +691,15 @@ export function Library({
             <p className="py-16 text-center text-[13px] text-on-surface-variant">
               「{query.trim()}」に一致する作品がありません。
             </p>
+          ) : filter !== 'all' && visibleWorks.length === 0 ? (
+            <div className="space-y-3 py-16 text-center">
+              <p className="text-[13px] text-on-surface-variant">
+                条件に一致する作品がありません。
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={() => setFilter('all')}>
+                絞り込みを解除
+              </Button>
+            </div>
           ) : view === 'card' ? (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5">
               {visibleWorks.map((w) => (
@@ -704,25 +765,26 @@ export function Library({
             ))}
           </div>
         </fieldset>
-        {/* 書きためた原稿はホームと同じ取込画面へ渡す */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-outline-variant/30 border-t pt-4">
-          <p className="text-on-surface-variant text-xs">
-            書きためた原稿があるときは、.txt や貼り付けた本文から作れます。
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setNewOpen(false)
-              setManuscriptFormat(newFormat)
-              setManuscriptOpen(true)
-            }}
-          >
-            <FileText className="size-4" />
-            テキストから作る
-          </Button>
-        </div>
+        {/* 書きためた原稿は取り込みページへ渡す */}
+        {onEnterImport ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-outline-variant/30 border-t pt-4">
+            <p className="text-on-surface-variant text-xs">
+              書きためた原稿があるときは、.txt や貼り付けた本文から作れます。
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setNewOpen(false)
+                onEnterImport({ format: newFormat })
+              }}
+            >
+              <FileText className="size-4" />
+              テキストから作る
+            </Button>
+          </div>
+        ) : null}
       </TitlePromptDialog>
       <BackupDialog
         open={backupOpen}
@@ -751,36 +813,6 @@ export function Library({
             state.workList.reduce((n, w) => n + w.charCount, 0),
           )
         }}
-      />
-      <ImportDialog
-        open={importOpen}
-        onOpenChange={setImportOpen}
-        onImport={(works) => store.importWorks(works)}
-        onRestoreAll={(json) => localBackup.restorePlaintext(json)}
-        onRestoreFile={localBackup.restoreFile}
-      />
-      <ManuscriptImportDialog
-        open={manuscriptOpen}
-        onOpenChange={(open) => {
-          setManuscriptOpen(open)
-          if (!open) setHandoff(undefined)
-        }}
-        store={store}
-        works={state.workList}
-        defaultAuthor={state.profile.penName ?? ''}
-        defaultFormat={manuscriptFormat}
-        initial={handoff}
-        onSaved={(id) => {
-          void handleWrite(id)
-        }}
-      />
-      <TextImportDialog
-        open={textImportOpen}
-        onOpenChange={setTextImportOpen}
-        defaultAuthor={state.profile.penName ?? ''}
-        defaultFormat="novel"
-        onCreate={(work) => store.importWorks([work])}
-        onWrite={(id) => handleWrite(id)}
       />
       <WorkMetaDialog
         open={metaTarget !== null}

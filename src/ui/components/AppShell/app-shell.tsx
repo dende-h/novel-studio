@@ -11,6 +11,7 @@ interface AppShellProps {
   episodeTitle?: string
   saveStatus?: SaveState
   onNarration?: () => void
+  onNarrationMenuItem?: () => void
   onExport?: () => void
   onPullMcpUpdate?: () => void
   onImportBody?: () => void
@@ -40,6 +41,7 @@ export function AppShell({
   episodeTitle,
   saveStatus,
   onNarration,
+  onNarrationMenuItem,
   onExport,
   onPullMcpUpdate,
   onImportBody,
@@ -70,6 +72,7 @@ export function AppShell({
           episodeTitle={episodeTitle}
           saveStatus={saveStatus}
           onNarration={onNarration}
+          onNarrationMenuItem={onNarrationMenuItem}
           onExport={onExport}
           onPullMcpUpdate={onPullMcpUpdate}
           onImportBody={onImportBody}

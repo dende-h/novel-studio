@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FileText,
   Gamepad2,
+  Headphones,
   Library,
   ListTree,
   MessagesSquare,
@@ -22,6 +23,7 @@ import {
   StickyNote,
   Trash2,
   Trees,
+  Upload,
   UserRound,
   Waypoints,
 } from 'lucide-react'
@@ -58,6 +60,7 @@ interface SideNavProps {
   active: NavKey
   /** マイライブラリへ（ライブラリ時はホーム行・作品時は戻るリンク） */
   onNavigateCollection: () => void
+  onNavigateImport?: () => void
   onNavigateExport?: () => void
   showNotationConverter?: boolean
   /** 執筆の記録（草・ストリーク）へ。指定時のみ表示。 */
@@ -105,6 +108,8 @@ interface SideNavProps {
   onNavigatePlot?: () => void
   /** 演出（サウンドノベル）へ切替（作品オープン＋アカウント登録時のみ） */
   onNavigateStaging?: () => void
+  /** 朗読制作ページへ遷移（小説の作品オープン時のみ） */
+  onNavigateNarration?: () => void
   /** 推敲へ切替（COT-40。小説＋アカウント登録＋PC のときのみ） */
   onNavigateProofread?: () => void
   /** アウトラインへ切替（作品オープン＋アカウント登録時のみ） */
@@ -129,6 +134,14 @@ interface NavRowProps {
   active?: boolean
   onClick?: () => void
   disabled?: boolean
+}
+
+function NavSectionLabel({ children }: { children: string }) {
+  return (
+    <div className="px-3 pt-1.5 pb-0.5 font-medium text-[11px] text-on-surface-variant/60 tracking-wider">
+      {children}
+    </div>
+  )
 }
 
 function NavRow({ icon: Icon, label, active, onClick, disabled }: NavRowProps) {
@@ -157,6 +170,7 @@ function NavRow({ icon: Icon, label, active, onClick, disabled }: NavRowProps) {
 export function SideNav({
   active,
   onNavigateCollection,
+  onNavigateImport,
   onNavigateExport,
   showNotationConverter,
   onNavigateActivity,
@@ -169,6 +183,7 @@ export function SideNav({
   onNavigateGlossary,
   onNavigatePlot,
   onNavigateStaging,
+  onNavigateNarration,
   onNavigateProofread,
   onNavigateOutline,
   onNavigateMindmap,
@@ -261,67 +276,81 @@ export function SideNav({
             )
           })()}
 
-          {/* 作品スコープのナビ */}
-          <div className="space-y-0.5">
-            <NavRow
-              icon={PenLine}
-              label="本文を書く"
-              active={active === 'episodes'}
-              onClick={onNavigateEpisodes}
-            />
-            {onNavigateProofread ? (
+          {/* 作品スコープのナビ（執筆 / 設定・構想 / 展開 の3グループ） */}
+          <div className="space-y-1.5">
+            <div className="space-y-0.5">
+              <NavSectionLabel>執筆</NavSectionLabel>
               <NavRow
-                icon={SpellCheck}
-                label="推敲"
-                active={active === 'proofread'}
-                onClick={onNavigateProofread}
+                icon={PenLine}
+                label="本文を書く"
+                active={active === 'episodes'}
+                onClick={onNavigateEpisodes}
               />
-            ) : null}
-            <NavRow
-              icon={BookMarked}
-              label="用語集"
-              active={active === 'glossary'}
-              onClick={onNavigateGlossary}
-            />
-            {onNavigatePlot ? (
+              {onNavigateProofread ? (
+                <NavRow
+                  icon={SpellCheck}
+                  label="推敲"
+                  active={active === 'proofread'}
+                  onClick={onNavigateProofread}
+                />
+              ) : null}
+            </div>
+            <div className="space-y-0.5">
+              <NavSectionLabel>設定・構想</NavSectionLabel>
               <NavRow
-                icon={Milestone}
-                label="プロット"
-                active={active === 'plot'}
-                onClick={onNavigatePlot}
+                icon={BookMarked}
+                label="用語集"
+                active={active === 'glossary'}
+                onClick={onNavigateGlossary}
               />
-            ) : null}
-            {onNavigateOutline ? (
-              <NavRow
-                icon={ListTree}
-                label="アウトライン"
-                active={active === 'outline'}
-                onClick={onNavigateOutline}
-              />
-            ) : null}
-            {onNavigateChart ? (
-              <NavRow
-                icon={Network}
-                label="相関図"
-                active={active === 'chart'}
-                onClick={onNavigateChart}
-              />
-            ) : null}
-            {onNavigateMindmap ? (
-              <NavRow
-                icon={Waypoints}
-                label="マインドマップ"
-                active={active === 'mindmap'}
-                onClick={onNavigateMindmap}
-              />
-            ) : null}
-            {onNavigateStaging ? (
-              <NavRow
-                icon={Gamepad2}
-                label="演出"
-                active={active === 'staging'}
-                onClick={onNavigateStaging}
-              />
+              {onNavigatePlot ? (
+                <NavRow
+                  icon={Milestone}
+                  label="プロット"
+                  active={active === 'plot'}
+                  onClick={onNavigatePlot}
+                />
+              ) : null}
+              {onNavigateOutline ? (
+                <NavRow
+                  icon={ListTree}
+                  label="アウトライン"
+                  active={active === 'outline'}
+                  onClick={onNavigateOutline}
+                />
+              ) : null}
+              {onNavigateChart ? (
+                <NavRow
+                  icon={Network}
+                  label="相関図"
+                  active={active === 'chart'}
+                  onClick={onNavigateChart}
+                />
+              ) : null}
+              {onNavigateMindmap ? (
+                <NavRow
+                  icon={Waypoints}
+                  label="マインドマップ"
+                  active={active === 'mindmap'}
+                  onClick={onNavigateMindmap}
+                />
+              ) : null}
+            </div>
+            {onNavigateStaging || onNavigateNarration ? (
+              <div className="space-y-0.5">
+                <NavSectionLabel>展開</NavSectionLabel>
+                {onNavigateStaging ? (
+                  <NavRow
+                    icon={Gamepad2}
+                    label="演出"
+                    active={active === 'staging'}
+                    onClick={onNavigateStaging}
+                  />
+                ) : null}
+                {onNavigateNarration ? (
+                  <NavRow icon={Headphones} label="朗読制作" onClick={onNavigateNarration} />
+                ) : null}
+              </div>
             ) : null}
           </div>
 
@@ -461,52 +490,68 @@ export function SideNav({
             </Button>
           ) : null}
 
-          {/* メインナビ */}
-          <div className="mt-1 space-y-0.5">
-            <NavRow
-              icon={Library}
-              label="マイライブラリ"
-              active={active === 'collection'}
-              onClick={onNavigateCollection}
-            />
-            {onNavigateExport ? (
-              <NavRow icon={Download} label="書き出し" onClick={onNavigateExport} />
-            ) : null}
-            {showNotationConverter && (
-              <a
-                href="/notation-converter/"
-                className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 font-medium font-sans text-[13px] text-on-surface-variant no-underline transition-colors hover:bg-surface-container-high hover:text-on-surface"
-              >
-                <ArrowLeftRight className="size-[15px] shrink-0" aria-hidden />
-                <span className="flex-1 truncate">ルビ・傍点を変換</span>
-              </a>
-            )}
-            {onNavigateActivity ? (
+          {/* メインナビ（作品 / 入出力・道具 / 記録・交流） */}
+          <div className="mt-1 space-y-2">
+            <div className="space-y-0.5">
+              <NavSectionLabel>作品</NavSectionLabel>
               <NavRow
-                icon={Sprout}
-                label="執筆の記録"
-                active={active === 'activity'}
-                onClick={onNavigateActivity}
+                icon={Library}
+                label="マイライブラリ"
+                active={active === 'collection'}
+                onClick={onNavigateCollection}
               />
+              {onNavigateTrash ? (
+                <NavRow icon={Trash2} label="ゴミ箱" onClick={onNavigateTrash} />
+              ) : null}
+            </div>
+            {onNavigateImport || onNavigateExport || showNotationConverter ? (
+              <div className="space-y-0.5">
+                <NavSectionLabel>入出力・道具</NavSectionLabel>
+                {onNavigateImport ? (
+                  <NavRow icon={Upload} label="取り込み" onClick={onNavigateImport} />
+                ) : null}
+                {onNavigateExport ? (
+                  <NavRow icon={Download} label="書き出し" onClick={onNavigateExport} />
+                ) : null}
+                {showNotationConverter && (
+                  <a
+                    href="/notation-converter/"
+                    className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 font-medium font-sans text-[13px] text-on-surface-variant no-underline transition-colors hover:bg-surface-container-high hover:text-on-surface"
+                  >
+                    <ArrowLeftRight className="size-[15px] shrink-0" aria-hidden />
+                    <span className="flex-1 truncate">ルビ・傍点を変換</span>
+                  </a>
+                )}
+              </div>
             ) : null}
-            {onNavigateIdeas ? (
-              <NavRow
-                icon={StickyNote}
-                label="ネタ帳"
-                active={active === 'ideas'}
-                onClick={onNavigateIdeas}
-              />
-            ) : null}
-            {onNavigateBoard ? (
-              <NavRow
-                icon={MessagesSquare}
-                label="掲示板"
-                active={active === 'board'}
-                onClick={onNavigateBoard}
-              />
-            ) : null}
-            {onNavigateTrash ? (
-              <NavRow icon={Trash2} label="ゴミ箱" onClick={onNavigateTrash} />
+            {onNavigateActivity || onNavigateIdeas || onNavigateBoard ? (
+              <div className="space-y-0.5">
+                <NavSectionLabel>記録・交流</NavSectionLabel>
+                {onNavigateActivity ? (
+                  <NavRow
+                    icon={Sprout}
+                    label="執筆の記録"
+                    active={active === 'activity'}
+                    onClick={onNavigateActivity}
+                  />
+                ) : null}
+                {onNavigateIdeas ? (
+                  <NavRow
+                    icon={StickyNote}
+                    label="ネタ帳"
+                    active={active === 'ideas'}
+                    onClick={onNavigateIdeas}
+                  />
+                ) : null}
+                {onNavigateBoard ? (
+                  <NavRow
+                    icon={MessagesSquare}
+                    label="掲示板"
+                    active={active === 'board'}
+                    onClick={onNavigateBoard}
+                  />
+                ) : null}
+              </div>
             ) : null}
           </div>
         </>

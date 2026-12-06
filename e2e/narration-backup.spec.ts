@@ -51,15 +51,18 @@ test('朗読の設定をZIPで書き出し、新しいブラウザへオフラ�
   await other.reload()
   await other.getByRole('button', { name: 'データ管理' }).click()
   await other.getByText('バックアップを取り込み', { exact: true }).click()
+  await expect(other).toHaveURL(/#\/import\?tab=backup/)
+  const backupInput = other.locator('input[type=file][accept*=".zip"]')
+  await expect(backupInput).toBeAttached()
   await context.setOffline(true)
-  await other.locator('input[type=file][accept*=".zip"]').setInputFiles({
+  await backupInput.setInputFiles({
     name: download.suggestedFilename(),
     mimeType: 'application/zip',
     buffer: readFileSync(path!),
   })
-  await expect(other.getByRole('dialog')).toContainText('朗読：1作品')
+  await expect(other.getByRole('main')).toContainText('朗読：1作品')
   await other.getByRole('button', { name: 'すべて置き換えて復元' }).click()
-  await expect(other.getByRole('dialog')).toContainText('全体を復元しました')
+  await expect(other.getByRole('main')).toContainText('全体を復元しました')
   const restored = await other.evaluate(async () => {
     const req = indexedDB.open('novel-studio', 1)
     const db = await new Promise<IDBDatabase>((resolve) => {

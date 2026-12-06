@@ -27,11 +27,13 @@ export function EpisodeImportDialog({
   current,
   onClose,
   onCommit,
+  onOpenFullImport,
 }: {
   opened: CurrentDraft
   current: CurrentDraft | null
   onClose: () => void
   onCommit: (draft: CurrentDraft, body: string) => Promise<void>
+  onOpenFullImport?: () => void
 }) {
   const id = useId()
   const [base, setBase] = useState(opened)
@@ -204,14 +206,44 @@ export function EpisodeImportDialog({
           </div>
         )}
         {multi && (
-          <p role="alert" className="text-destructive text-sm">
-            複数話が含まれています。{home}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="alert" className="text-destructive text-sm">
+              複数話が含まれています。{home}
+            </p>
+            {onOpenFullImport && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onClose()
+                  onOpenFullImport()
+                }}
+              >
+                取り込みページで開く
+              </Button>
+            )}
+          </div>
         )}
         {(error || validation) && (
-          <p role="alert" className="text-destructive text-sm">
-            {error || validation}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="alert" className="text-destructive text-sm">
+              {error || validation}
+            </p>
+            {onOpenFullImport && error.includes(home) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  onClose()
+                  onOpenFullImport()
+                }}
+              >
+                取り込みページで開く
+              </Button>
+            )}
+          </div>
         )}
         {stale && (
           <div className="space-y-2">

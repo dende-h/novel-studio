@@ -308,6 +308,7 @@ export function ExportPage({
 
   return (
     <AppShell
+      onBrandClick={onBack}
       sidebar={
         <nav
           aria-label="書き出し形式"
@@ -716,8 +717,8 @@ export function ExportPage({
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section>
-      <h3 className="mb-4 border-outline-variant/30 border-b pb-2 font-serif text-lg text-primary">
+    <section className="rounded-xl border border-outline-variant/40 bg-surface-container-lowest p-5 sm:p-6">
+      <h3 className="mb-4 border-outline-variant/30 border-b pb-2.5 font-serif text-lg text-primary">
         {title}
       </h3>
       {children}
