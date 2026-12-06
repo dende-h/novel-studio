@@ -116,6 +116,24 @@ describe('toEpub（EPUB3 縦書き・純生成）', () => {
     expect(x).toContain('<span class="tcy">5</span>年後')
   })
 
+  it('episodeToXhtml はタイトル・本文の半角 ! / ? を縦中横・1文字正立で包む', () => {
+    const x = episodeToXhtml({
+      id: 'e10',
+      title: '決戦!!',
+      blocks: [
+        {
+          id: 'b10',
+          type: 'paragraph',
+          inlines: [{ type: 'text', text: '何!?待て!うわ!!!' }],
+        },
+      ],
+    })
+    expect(x).toContain('<h1>決戦<span class="tcy">!!</span></h1>')
+    expect(x).toContain(
+      '<p>何<span class="tcy">!?</span>待て<span class="tcy">!</span>うわ<span class="tcy">!</span><span class="tcy">!</span><span class="tcy">!</span></p>',
+    )
+  })
+
   it('GE-E1: @参照は EPUB ではプレーン名へ degrade（リンク化しない＝辞書非依存）', () => {
     const x = episodeToXhtml({
       id: 'e9',

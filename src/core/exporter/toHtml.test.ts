@@ -54,6 +54,26 @@ describe('blocksToHtml（ライブプレビュー描画）', () => {
     )
   })
 
+  it('半角の ! / ? は 1〜2 文字を縦中横、3 文字以上は 1 文字ずつ正立させる', () => {
+    expect(blocksToHtml(parseEpisodeBody('待て!'))).toBe('<p>待て<span class="tcy">!</span></p>')
+    expect(blocksToHtml(parseEpisodeBody('本当?'))).toBe('<p>本当<span class="tcy">?</span></p>')
+    expect(blocksToHtml(parseEpisodeBody('嘘だ!!'))).toBe('<p>嘘だ<span class="tcy">!!</span></p>')
+    expect(blocksToHtml(parseEpisodeBody('まさか!?'))).toBe(
+      '<p>まさか<span class="tcy">!?</span></p>',
+    )
+    expect(blocksToHtml(parseEpisodeBody('なに?!'))).toBe('<p>なに<span class="tcy">?!</span></p>')
+    expect(blocksToHtml(parseEpisodeBody('えっ??'))).toBe('<p>えっ<span class="tcy">??</span></p>')
+    expect(blocksToHtml(parseEpisodeBody('うわ!!!'))).toBe(
+      '<p>うわ<span class="tcy">!</span><span class="tcy">!</span><span class="tcy">!</span></p>',
+    )
+    expect(blocksToHtml(parseEpisodeBody('えっ!!?'))).toBe(
+      '<p>えっ<span class="tcy">!</span><span class="tcy">!</span><span class="tcy">?</span></p>',
+    )
+    expect(blocksToHtml(parseEpisodeBody('1!!'))).toBe(
+      '<p><span class="tcy">1</span><span class="tcy">!!</span></p>',
+    )
+  })
+
   // ── @参照 ref の描画（P1・D-GLOS-PREVIEW-API = resolvedNames Set） ──
   it('GE-H1: 解決済み ref は span.ref で名前を描画（未解決クラス無し）', () => {
     const html = blocksToHtml(parseEpisodeBody('[[アリス]]'), new Set(['アリス']))
