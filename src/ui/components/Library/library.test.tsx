@@ -396,3 +396,198 @@ it('新規作成時に脚本を選択でき、次の作成は小説に戻る', a
   await screen.findByRole('heading', { name: '新規小説' })
   expect(store.getSnapshot().work).not.toHaveProperty('format')
 })
+
+describe('Library コトノハ-grove- 双方向同期（契約 v9）', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  it('ログイン済みで開くと grove 作成作品を自動取り込みし、更新あり既存作品にバッジと取り込みボタンを出す', async () => {
+    const LibraryWithPlatform = await loadLibraryWithPlatform()
+    const store = makeStore()
+    await store.createWork('手元の既存作品')
+    const existingId = store.getSnapshot().workList[0]?.id ?? ''
+    await store.updateWorkMeta(existingId, {
+      groveWorkId: 'grove-existing-uuid',
+      groveSyncedAt: '2026-12-05T03:00:00.000Z',
+      platform: { visibility: 'public', lastPublishedAt: 1 },
+    })
+
+    const fetchMock = vi.fn((url: string) => {
+      if (url === `${PLATFORM_ORIGIN}/api/kotonoha/works`) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ok: true,
+              schemaVersion: 9,
+              works: [
+                {
+                  workId: 'grove-new-uuid',
+                  externalId: null,
+                  externalSource: null,
+                  title: 'grove で作った新作',
+                  visibility: 'draft',
+                  kind: 'serial',
+                  format: null,
+                  isCompleted: false,
+                  episodeCount: 1,
+                  coverUrl: null,
+                  serverUpdatedAt: '2026-12-05T03:05:00.000Z',
+                },
+                {
+                  workId: 'grove-existing-uuid',
+                  externalId: existingId,
+                  externalSource: 'kotonoha',
+                  title: '手元の既存作品（更新）',
+                  visibility: 'public',
+                  kind: 'serial',
+                  format: null,
+                  isCompleted: false,
+                  episodeCount: 1,
+                  coverUrl: null,
+                  serverUpdatedAt: '2026-12-05T03:10:00.000Z',
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        )
+      }
+      if (url === `${PLATFORM_ORIGIN}/api/kotonoha/works/grove-new-uuid`) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ok: true,
+              schemaVersion: 9,
+              groveWorkId: 'grove-new-uuid',
+              serverUpdatedAt: '2026-12-05T03:05:00.000Z',
+              work: {
+                id: 'grove-new-uuid',
+                title: 'grove で作った新作',
+                description: 'grove から来たあらすじ',
+                format: null,
+                coverUrl: null,
+                updatedAt: 1_796_439_900_000,
+                platform: { visibility: 'draft', kind: 'serial', isCompleted: false },
+                episodes: [
+                  {
+                    id: 'grove-ep-1',
+                    groveEpisodeId: 'grove-ep-1',
+                    position: 1,
+                    title: 'プロローグ',
+                    visibility: 'draft',
+                    scheduledAt: null,
+                    blocks: [
+                      {
+                        id: 'bl_1',
+                        type: 'paragraph',
+                        inlines: [{ type: 'text', text: 'はじまり' }],
+                      },
+                    ],
+                  },
+                ],
+                glossary: [],
+              },
+            }),
+            { status: 200 },
+          ),
+        )
+      }
+      if (url === `${PLATFORM_ORIGIN}/api/kotonoha/works/grove-existing-uuid`) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ok: true,
+              schemaVersion: 9,
+              groveWorkId: 'grove-existing-uuid',
+              serverUpdatedAt: '2026-12-05T03:10:00.000Z',
+              work: {
+                id: existingId,
+                title: '手元の既存作品（更新）',
+                description: 'grove 側で直したあらすじ',
+                format: null,
+                coverUrl: null,
+                updatedAt: 1_796_440_200_000,
+                platform: { visibility: 'public', kind: 'serial', isCompleted: false },
+                episodes: [],
+                glossary: [],
+              },
+            }),
+            { status: 200 },
+          ),
+        )
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const onNotify = vi.fn()
+    render(
+      <LibraryWithPlatform
+        store={store}
+        onEnterPublish={() => {}}
+        onEnterEditor={() => {}}
+        localBackup={fakeLocalBackup}
+        isMember={false}
+        onboarded={false}
+        activityRepo={fakeActivityRepo}
+        isSignedIn
+        getToken={async () => 'jwt-token'}
+        onNotify={onNotify}
+      />,
+    )
+
+    expect(await screen.findByRole('heading', { name: 'grove で作った新作' })).toBeInTheDocument()
+    const importedSummary = store.getSnapshot().workList.find((w) => w.id === 'grove-new-uuid')
+    expect(importedSummary?.groveWorkId).toBe('grove-new-uuid')
+    expect(importedSummary?.groveSyncedAt).toBe('2026-12-05T03:05:00.000Z')
+
+    expect(await screen.findByText('コトノハ-grove- に新しい変更')).toBeInTheDocument()
+    const pullBtn = screen.getByRole('button', { name: 'コトノハ-grove- から取り込む' })
+    fireEvent.click(pullBtn)
+
+    expect(
+      await screen.findByRole('heading', { name: '手元の既存作品（更新）' }),
+    ).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('コトノハ-grove- に新しい変更')).toBeNull())
+    const updatedSummary = store.getSnapshot().workList.find((w) => w.id === existingId)
+    expect(updatedSummary?.groveSyncedAt).toBe('2026-12-05T03:10:00.000Z')
+    expect(onNotify).toHaveBeenCalledWith('コトノハ-grove- から取り込みました')
+  })
+
+  it('明示的な「コトノハ-grove- と同期」ボタンで再同期できる', async () => {
+    const LibraryWithPlatform = await loadLibraryWithPlatform()
+    const store = makeStore()
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ ok: true, schemaVersion: 9, works: [] }), { status: 200 }),
+        ),
+      )
+    vi.stubGlobal('fetch', fetchMock)
+    const onNotify = vi.fn()
+
+    render(
+      <LibraryWithPlatform
+        store={store}
+        onEnterPublish={() => {}}
+        onEnterEditor={() => {}}
+        localBackup={fakeLocalBackup}
+        isMember={false}
+        onboarded={false}
+        activityRepo={fakeActivityRepo}
+        isSignedIn
+        getToken={async () => 'jwt-token'}
+        onNotify={onNotify}
+      />,
+    )
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByRole('button', { name: 'コトノハ-grove- と同期' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(onNotify).toHaveBeenCalledWith('コトノハ-grove- と最新の状態です')
+  })
+})

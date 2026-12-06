@@ -147,6 +147,21 @@ describe('WorkPlatformSchema（コトノハ-grove- への投稿設定）', () =>
     if (res.success) expect(res.data.platform?.lastPublishedAt).toBe(1_700_000_000_000)
   })
 
+  it('grove 同期メタ情報（groveWorkId / groveSyncedAt）を任意で保持できる', () => {
+    const without = WorkSchema.safeParse(base)
+    expect(without.success).toBe(true)
+    const withMeta = WorkSchema.safeParse({
+      ...base,
+      groveWorkId: 'grove-uuid-1',
+      groveSyncedAt: '2026-12-05T03:00:00.000Z',
+    })
+    expect(withMeta.success).toBe(true)
+    if (withMeta.success) {
+      expect(withMeta.data.groveWorkId).toBe('grove-uuid-1')
+      expect(withMeta.data.groveSyncedAt).toBe('2026-12-05T03:00:00.000Z')
+    }
+  })
+
   it('固定ジャンルは コトノハ-grove- （grove）の GENRES と同一・同順', () => {
     expect(PLATFORM_GENRES).toEqual([
       'ファンタジー',

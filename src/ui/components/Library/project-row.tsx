@@ -1,4 +1,4 @@
-import { PenLine } from 'lucide-react'
+import { CloudDownload, LoaderCircle, PenLine } from 'lucide-react'
 import type { WorkSummary } from '@/core/storage/workRepository'
 import { coverTone } from '@/ui/_utils/cover-tone'
 import { formatCount, formatRelative } from '@/ui/_utils/format'
@@ -22,6 +22,9 @@ export function ProjectRow({
   onEditMeta,
   onDelete,
   onPublish,
+  hasGroveUpdate,
+  pullingFromGrove,
+  onPullFromGrove,
 }: ProjectRowProps) {
   const { id, title, episodeCount, charCount, author, updatedAt, coverImage, platform } = summary
   const initial = title.trim().charAt(0) || '無'
@@ -67,6 +70,14 @@ export function ProjectRow({
               公開中
             </Badge>
           ) : null}
+          {hasGroveUpdate ? (
+            <Badge
+              variant="secondary"
+              className="shrink-0 bg-secondary-container font-sans text-on-secondary-container"
+            >
+              コトノハ-grove- に新しい変更
+            </Badge>
+          ) : null}
         </div>
         <div className="mt-0.5 truncate text-[12px] text-on-surface-variant">
           {author ? <span className="mr-2">著者: {author}</span> : null}
@@ -74,6 +85,23 @@ export function ProjectRow({
           {updatedAt ? `${formatRelative(updatedAt, now)}に編集` : '未保存'}
         </div>
       </div>
+      {hasGroveUpdate && onPullFromGrove ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={pullingFromGrove}
+          onClick={onPullFromGrove}
+          className="shrink-0 gap-1.5 text-xs"
+        >
+          {pullingFromGrove ? (
+            <LoaderCircle className="size-3.5 animate-spin" aria-hidden />
+          ) : (
+            <CloudDownload className="size-3.5" aria-hidden />
+          )}
+          コトノハ-grove- から取り込む
+        </Button>
+      ) : null}
       <Button
         variant="ghost"
         size="sm"
@@ -89,6 +117,7 @@ export function ProjectRow({
         onEditMeta={onEditMeta}
         onDelete={onDelete}
         onPublish={onPublish}
+        onPullFromGrove={onPullFromGrove}
       />
     </div>
   )

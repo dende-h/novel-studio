@@ -36,6 +36,10 @@ export interface WorkSummary {
   coverImage?: string
   /** コトノハ-grove- への投稿設定（ライブラリから公開／下書きを切り替える導線の出し分けに使う） */
   platform?: WorkPlatform
+  /** コトノハ-grove- 側の作品 UUID（双方向同期・契約 v9） */
+  groveWorkId?: string
+  /** コトノハ-grove- と最後に同期したサーバー側更新日時（ISO 8601・契約 v9） */
+  groveSyncedAt?: string
 }
 
 /** ゴミ箱一覧の要約（WorkSummary に退避時刻を加えたもの）。 */
@@ -78,6 +82,8 @@ export class WorkRepository {
         coverImage: parsed.coverImage,
         format: parsed.format,
         platform: parsed.platform,
+        groveWorkId: parsed.groveWorkId,
+        groveSyncedAt: parsed.groveSyncedAt,
       }
     })
   }

@@ -1,8 +1,9 @@
-import { ZoomIn } from 'lucide-react'
+import { CloudDownload, LoaderCircle, ZoomIn } from 'lucide-react'
 import type { WorkSummary } from '@/core/storage/workRepository'
 import { coverTone } from '@/ui/_utils/cover-tone'
 import { formatCount, formatRelative } from '@/ui/_utils/format'
 import { Badge } from '@/ui/components/ui/badge'
+import { Button } from '@/ui/components/ui/button'
 import { ZoomableImage } from '@/ui/components/ui/zoomable-image'
 import type { ProjectActionHandlers } from './project-actions'
 import { ProjectMenu } from './project-menu'
@@ -24,6 +25,9 @@ export function ProjectCard({
   onEditMeta,
   onDelete,
   onPublish,
+  hasGroveUpdate,
+  pullingFromGrove,
+  onPullFromGrove,
 }: ProjectCardProps) {
   const { id, title, episodeCount, charCount, updatedAt, coverImage, platform } = summary
   const published = platform?.visibility === 'public'
@@ -84,6 +88,7 @@ export function ProjectCard({
               onEditMeta={onEditMeta}
               onDelete={onDelete}
               onPublish={onPublish}
+              onPullFromGrove={onPullFromGrove}
             />
           </span>
         </div>
@@ -113,6 +118,31 @@ export function ProjectCard({
         <div className="text-[11px] text-on-surface-variant/70">
           {updatedAt ? `${formatRelative(updatedAt, now)}に編集` : '未保存'}
         </div>
+        {hasGroveUpdate && onPullFromGrove ? (
+          <div className="pointer-events-auto relative z-10 mt-1 space-y-1.5 border-outline-variant/30 border-t pt-2">
+            <Badge
+              variant="secondary"
+              className="w-full justify-center bg-secondary-container font-sans text-[10px] text-on-secondary-container"
+            >
+              コトノハ-grove- に新しい変更
+            </Badge>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pullingFromGrove}
+              onClick={onPullFromGrove}
+              className="h-7 w-full gap-1 px-2 text-[11px]"
+            >
+              {pullingFromGrove ? (
+                <LoaderCircle className="size-3 animate-spin" aria-hidden />
+              ) : (
+                <CloudDownload className="size-3" aria-hidden />
+              )}
+              コトノハ-grove- から取り込む
+            </Button>
+          </div>
+        ) : null}
       </div>
     </article>
   )

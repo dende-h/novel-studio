@@ -49,7 +49,7 @@ describe('publishWorkToPlatform', () => {
     expect(url).toBe(`${ORIGIN}/api/import/kotonoha`)
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer jwt-token')
     expect(JSON.parse(init.body as string)).toEqual({
-      schemaVersion: 2,
+      schemaVersion: 9,
       work: { ...work, platform: { visibility: 'draft' } },
     })
     expect(result.ok).toBe(true)
@@ -92,7 +92,7 @@ describe('publishWorkToPlatform', () => {
     const result = await publishWorkToPlatform(async () => 'jwt', work)
 
     expect(result.ok).toBe(false)
-    if (!result.ok) {
+    if (!result.ok && !result.conflict) {
       expect(result.message).toBe('作者登録が必要です')
       expect(result.registerUrl).toBe(`${ORIGIN}/dashboard`)
       // 公開ページはこの印で、先方へ飛ばさずその場に登録フォームを出す
@@ -254,7 +254,7 @@ describe('toBundleWork（送信するバンドルの work）', () => {
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(JSON.parse(init.body as string)).toEqual({
-      schemaVersion: 2,
+      schemaVersion: 9,
       work: { ...work, platform: { visibility: 'draft' } },
     })
   })
@@ -300,7 +300,7 @@ describe('toBundleEpisodes（話ごとの公開状態・契約 v3）', () => {
     })
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(JSON.parse(init.body as string)).toEqual({
-      schemaVersion: 3,
+      schemaVersion: 9,
       work: {
         ...withEpisodes,
         platform: {
@@ -445,7 +445,7 @@ describe('契約 v4（サウンドノベル：episodes[].game）', () => {
     gameAssets: [],
   })
 
-  it('novelGame を渡すと公開話にだけ game(html) が付き、schemaVersion 4 で送る', async () => {
+  it('novelGame を渡すと公開話にだけ game(html) が付き、schemaVersion 9・gameUpdate: true で送る', async () => {
     const { publishWorkToPlatform } = await loadModule()
     const fetchMock = vi
       .fn()
@@ -463,8 +463,8 @@ describe('契約 v4（サウンドノベル：episodes[].game）', () => {
     )
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
-    expect(body.schemaVersion).toBe(4)
-    expect(body).not.toHaveProperty('gameUpdate')
+    expect(body.schemaVersion).toBe(9)
+    expect(body.gameUpdate).toBe(true)
     expect(body.work.platform.visibility).toBe('public')
     const [e1, e2] = body.work.episodes
     expect(e1.game?.v).toBe(1)
@@ -502,8 +502,9 @@ describe('契約 v4（サウンドノベル：episodes[].game）', () => {
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
     expect(body.work.episodes.every((ep: { game?: unknown }) => ep.game === undefined)).toBe(true)
-    // それでも v4 で名乗る＝前に載せたぶんを先方が外せる
-    expect(body.schemaVersion).toBe(4)
+    // v9 でも gameUpdate: true で前に載せたぶんを先方が外せる
+    expect(body.schemaVersion).toBe(9)
+    expect(body.gameUpdate).toBe(true)
   })
 
   it('演出の無い話でも、選べばサウンドノベルになる', async () => {
@@ -533,13 +534,13 @@ describe('契約 v4（サウンドノベル：episodes[].game）', () => {
     const [e1, e3] = body.work.episodes
     expect(e1.game).toBeUndefined()
     expect(e3.game?.v).toBe(1)
-    // 1話も載らなくなる形でも v4 は名乗る（先方が外したぶんを消せるように）
-    expect(body.schemaVersion).toBe(4)
+    expect(body.schemaVersion).toBe(9)
+    expect(body.gameUpdate).toBe(true)
     // 話ごとの記録はローカル専用。契約に無いキーは送らない
     expect(body.work.platform).not.toHaveProperty('novelGameEpisodes')
   })
 
-  it('novelGame を渡さなければ従来どおり（v3 のまま・game は付かない）', async () => {
+  it('novelGame を渡さなければ game も gameUpdate も付かない', async () => {
     const { publishWorkToPlatform } = await loadModule()
     const fetchMock = vi
       .fn()
@@ -549,11 +550,12 @@ describe('契約 v4（サウンドノベル：episodes[].game）', () => {
     await publishWorkToPlatform(async () => 'jwt', publicWork())
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
-    expect(body.schemaVersion).toBe(3)
+    expect(body.schemaVersion).toBe(9)
+    expect(body).not.toHaveProperty('gameUpdate')
     expect(body.work.episodes.every((ep: { game?: unknown }) => ep.game === undefined)).toBe(true)
   })
 
-  it('enabled:false は v4 のまま game 無しで送る（前回の同梱を先方に消してもらう宣言）', async () => {
+  it('enabled:false は gameUpdate: true のまま game 無しで送る（前回の同梱を先方に消してもらう宣言）', async () => {
     const { publishWorkToPlatform } = await loadModule()
     const fetchMock = vi
       .fn()
@@ -567,12 +569,12 @@ describe('契約 v4（サウンドノベル：episodes[].game）', () => {
     })
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
-    expect(body.schemaVersion).toBe(4)
+    expect(body.schemaVersion).toBe(9)
+    expect(body.gameUpdate).toBe(true)
     expect(body.work.episodes.every((ep: { game?: unknown }) => ep.game === undefined)).toBe(true)
   })
 
-  it('enabled:false は作品を下書きへ戻す送信でも v4 で届く（OFF が先方に伝わる）', async () => {
-    // ここで v2 に落とすと先方は据え置き＝OFF のまま再公開したとき古いプレイヤーが復活する
+  it('enabled:false は作品を下書きへ戻す送信でも gameUpdate: true で届く（OFF が先方に伝わる）', async () => {
     const { publishWorkToPlatform } = await loadModule()
     const fetchMock = vi
       .fn()
@@ -587,7 +589,8 @@ describe('契約 v4（サウンドノベル：episodes[].game）', () => {
     })
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
-    expect(body.schemaVersion).toBe(4)
+    expect(body.schemaVersion).toBe(9)
+    expect(body.gameUpdate).toBe(true)
     expect(body.work.episodes.every((ep: { game?: unknown }) => ep.game === undefined)).toBe(true)
   })
 
@@ -647,14 +650,14 @@ describe('契約 v4（サウンドノベル：episodes[].game）', () => {
     )
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
-    expect(body.schemaVersion).toBe(8)
+    expect(body.schemaVersion).toBe(9)
     if (updates) expect(body.gameUpdate).toBe(true)
     else expect(body).not.toHaveProperty('gameUpdate')
     expect(Boolean(body.work.episodes[0].game)).toBe(hasPlayer)
     expect(body.work.episodes[1]).not.toHaveProperty('game')
   })
 
-  it('全話下書きなら novelGame を渡しても game は付かない（v3 のまま）', async () => {
+  it('全話下書きなら novelGame を渡しても game も gameUpdate も付かない', async () => {
     const { publishWorkToPlatform } = await loadModule()
     const fetchMock = vi
       .fn()
@@ -669,7 +672,8 @@ describe('契約 v4（サウンドノベル：episodes[].game）', () => {
     await publishWorkToPlatform(async () => 'jwt', draft, novelGame())
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
-    expect(body.schemaVersion).toBe(3)
+    expect(body.schemaVersion).toBe(9)
+    expect(body).not.toHaveProperty('gameUpdate')
     expect(body.work.platform.visibility).toBe('draft')
     expect(body.work.episodes.every((ep: { game?: unknown }) => ep.game === undefined)).toBe(true)
   })
@@ -729,7 +733,7 @@ describe('契約 v5（素材は作品ぶん1回だけ・話は asset:<id> で参
     await publishWorkToPlatform(async () => 'jwt', twoEpisodeWork(), novelGame())
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
-    expect(body.schemaVersion).toBe(5)
+    expect(body.schemaVersion).toBe(9)
     // 実体は作品ぶんに 1 つだけ
     expect(body.work.gameAssets).toEqual([{ id: 'a1', dataUrl }])
     for (const ep of body.work.episodes) {
@@ -770,7 +774,7 @@ describe('契約 v5（素材は作品ぶん1回だけ・話は asset:<id> で参
     })
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
-    expect(body.schemaVersion).toBe(6)
+    expect(body.schemaVersion).toBe(9)
     // 使った素材だけ（立ち絵は話者が無いので載らない）
     expect(body.work.gameAssets).toEqual([{ id: 'tpl-se-weather-rain', dataUrl: se.dataUrl }])
     expect(body.work.episodes[0].game.assets).toEqual(['tpl-se-weather-rain'])
@@ -793,7 +797,7 @@ describe('契約 v5（素材は作品ぶん1回だけ・話は asset:<id> で参
     expect(res.message).toContain('効果音')
   })
 
-  it('持ち込み素材を使わない作品は v4 のまま（使わない版は名乗らない）', async () => {
+  it('持ち込み素材を使わない作品は gameAssets を載せず game.v は 1 のまま', async () => {
     const { publishWorkToPlatform } = await loadModule()
     const fetchMock = vi
       .fn()
@@ -807,7 +811,7 @@ describe('契約 v5（素材は作品ぶん1回だけ・話は asset:<id> で参
     })
 
     const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
-    expect(body.schemaVersion).toBe(4)
+    expect(body.schemaVersion).toBe(9)
     expect(body.work).not.toHaveProperty('gameAssets')
     expect(body.work.episodes[0].game.v).toBe(1)
   })
@@ -847,7 +851,10 @@ describe('canPublishPublicly / describePublishBlocked（公開可否の判定）
   })
 })
 
-it.each(['script', 'novel'] as const)('形式 %s に必要な版だけで公開する', async (format) => {
+it.each([
+  'script',
+  'novel',
+] as const)('形式 %s は必要なときだけ format を載せて v9 で公開する', async (format) => {
   const { publishWorkToPlatform, toBundleWork } = await loadModule()
   const fetchMock = vi
     .fn()
@@ -856,7 +863,7 @@ it.each(['script', 'novel'] as const)('形式 %s に必要な版だけで公開�
   await publishWorkToPlatform(async () => 'jwt', { ...work, format })
   const request = fetchMock.mock.calls[0] as [string, RequestInit]
   const body = JSON.parse(request[1].body as string)
-  expect(body.schemaVersion).toBe(format === 'script' ? 7 : 2)
+  expect(body.schemaVersion).toBe(9)
   if (format === 'script') expect(body.work.format).toBe('script')
   else expect(body.work).not.toHaveProperty('format')
   expect(toBundleWork(work)).not.toHaveProperty('format')
@@ -878,7 +885,7 @@ it('v7未対応の公開先では脚本向けの案内を表示する', async ()
   })
 })
 
-describe('作品の見た目（契約 v8）', () => {
+describe('表紙デザイン・帯・雰囲気（契約 v8/v9）', () => {
   it('未設定や空の設定は送らず、読める項目だけを載せる', async () => {
     const { toBundleWork } = await loadModule()
     expect(toBundleWork({ ...work, platform: { tags: [] } }).platform).not.toHaveProperty(
@@ -911,7 +918,7 @@ describe('作品の見た目（契約 v8）', () => {
     ).toEqual({ catchcopy: null, binding: null })
   })
 
-  it('見た目を送るときだけ v8 になり、外すと従来の版に戻る', async () => {
+  it('v8 未対応の公開先では表紙デザイン・帯・雰囲気を外す案内を返す', async () => {
     const { publishWorkToPlatform } = await loadModule()
     const fetchMock = vi
       .fn()
@@ -930,13 +937,123 @@ describe('作品の見た目（契約 v8）', () => {
       }),
     ).toEqual({
       ok: false,
-      message: '公開先がまだ作品の見た目の設定に対応していません。設定を外せば投稿できます。',
+      message:
+        '公開先がまだ表紙デザイン・帯・雰囲気の設定に対応していません。設定を外してから、もう一度お試しください。',
     })
     await publishWorkToPlatform(async () => 'jwt', { ...script, platform: { presentation: {} } })
     const [first, second] = fetchMock.mock.calls.map(([, request]) => JSON.parse(request.body))
-    expect(first.schemaVersion).toBe(8)
+    expect(first.schemaVersion).toBe(9)
     expect(first.work.platform.presentation).toEqual({ mood: null })
-    expect(second.schemaVersion).toBe(7)
+    expect(second.schemaVersion).toBe(9)
     expect(second.work.platform).toEqual({ visibility: 'draft' })
+  })
+})
+
+describe('契約 v9（双方向同期・巻き戻り防止）', () => {
+  it('groveWorkId と groveSyncedAt をトップレベルに載せ、work 本体からは外す', async () => {
+    const { publishWorkToPlatform } = await loadModule()
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          created: false,
+          episodesUpserted: 1,
+          manageUrl: '/dashboard/works/g-uuid/episodes',
+          workId: 'g-uuid',
+          serverUpdatedAt: '2026-12-05T04:00:00.000Z',
+          pullUrl: '/api/kotonoha/works/g-uuid',
+        }),
+        { status: 200 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const syncedWork: Work = {
+      ...work,
+      groveWorkId: 'g-uuid',
+      groveSyncedAt: '2026-12-05T03:00:00.000Z',
+    }
+    const result = await publishWorkToPlatform(async () => 'jwt', syncedWork)
+
+    const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
+    expect(body.schemaVersion).toBe(9)
+    expect(body.groveWorkId).toBe('g-uuid')
+    expect(body.baseUpdatedAt).toBe('2026-12-05T03:00:00.000Z')
+    expect(body.forceOverwrite).toBeUndefined()
+    expect(body.work).not.toHaveProperty('groveWorkId')
+    expect(body.work).not.toHaveProperty('groveSyncedAt')
+
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.workId).toBe('g-uuid')
+      expect(result.serverUpdatedAt).toBe('2026-12-05T04:00:00.000Z')
+      expect(result.pullUrl).toBe('/api/kotonoha/works/g-uuid')
+    }
+  })
+
+  it('HTTP 409 sync-conflict を受け取ったら conflict: true で返す', async () => {
+    const { publishWorkToPlatform } = await loadModule()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            error: 'sync-conflict',
+            message: 'grove 側で新しい変更が行われています。',
+            workId: 'g-uuid',
+            serverUpdatedAt: '2026-12-05T03:10:00.000Z',
+            pullUrl: '/api/kotonoha/works/g-uuid',
+          }),
+          { status: 409 },
+        ),
+      ),
+    )
+
+    const result = await publishWorkToPlatform(async () => 'jwt', {
+      ...work,
+      groveWorkId: 'g-uuid',
+      groveSyncedAt: '2026-12-05T03:00:00.000Z',
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      conflict: true,
+      message: 'grove 側で新しい変更が行われています。',
+      workId: 'g-uuid',
+      serverUpdatedAt: '2026-12-05T03:10:00.000Z',
+      pullUrl: '/api/kotonoha/works/g-uuid',
+    })
+  })
+
+  it('forceOverwrite: true を指定したときだけボディに forceOverwrite: true を載せる', async () => {
+    const { publishWorkToPlatform } = await loadModule()
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          workId: 'g-uuid',
+          serverUpdatedAt: '2026-12-05T04:30:00.000Z',
+        }),
+        { status: 200 },
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await publishWorkToPlatform(
+      async () => 'jwt',
+      {
+        ...work,
+        groveWorkId: 'g-uuid',
+        groveSyncedAt: '2026-12-05T03:00:00.000Z',
+      },
+      undefined,
+      { forceOverwrite: true },
+    )
+
+    const body = JSON.parse((fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string)
+    expect(body.schemaVersion).toBe(9)
+    expect(body.forceOverwrite).toBe(true)
+    expect(body.groveWorkId).toBe('g-uuid')
+    expect(body.baseUpdatedAt).toBe('2026-12-05T03:00:00.000Z')
   })
 })

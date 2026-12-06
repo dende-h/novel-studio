@@ -264,5 +264,9 @@ export const WorkSchema = z.object({
   // 脚本の梗概（結末まで書く提出用のあらすじ）。description（読者向け・grove 公開）とは別物。
   // 脚本の書き出しだけが使う。任意・旧データ互換。
   synopsis: z.string().optional(),
+  /** コトノハ-grove- 側の作品 UUID（双方向同期・契約 v9）。未連携・旧データは持たない。 */
+  groveWorkId: z.string().optional(),
+  /** コトノハ-grove- と最後に同期したサーバー側更新日時（ISO 8601・契約 v9）。 */
+  groveSyncedAt: z.string().optional(),
 })
 export type Work = z.infer<typeof WorkSchema>
