@@ -218,3 +218,28 @@ it('エブリスタのブラウザ版の新規作品インポートへ案内す�
   fireEvent.change(screen.getByLabelText('投稿先'), { target: { value: 'estar' } })
   expect(screen.getByText(/新しい作品を作るとき.*作品をインポート.*TXT/)).toBeInTheDocument()
 })
+
+it('長い話タイトルがあっても「確認する話」のプルダウンがカード幅に収まる', () => {
+  const longTitle = '第一話　長いタイトルをいれたときにカードからはみ出さないか確認するための題名'
+  render(
+    <ExportPage
+      {...pageProps}
+      work={{
+        ...makeWork(),
+        episodes: [{ id: 'e1', title: longTitle, blocks: parseEpisodeBody('むかしむかし') }],
+      }}
+    />,
+  )
+  fireEvent.click(screen.getByText('Web投稿形式'))
+  const select = screen.getByLabelText('確認する話')
+  expect(select).toHaveAttribute('title', longTitle)
+  expect(select.className).toContain('w-full')
+  expect(select.className).toContain('min-w-0')
+  expect(select.className).toContain('max-w-full')
+  expect(select.className).toContain('truncate')
+  const label = select.closest('label')
+  expect(label?.className).toContain('min-w-0')
+  expect(label?.className).toContain('grid-cols-1')
+  const section = select.closest('section')
+  expect(section?.className).toContain('min-w-0')
+})
