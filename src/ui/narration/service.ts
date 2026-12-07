@@ -17,6 +17,7 @@ class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly retryAt?: number,
   ) {
     super(message)
   }
@@ -43,6 +44,7 @@ export class NarrationService {
   private saveFailed = false
   private timer: ReturnType<typeof setTimeout> | undefined
   private refreshing?: Promise<void>
+  private retryAt = 0
   private paused = false
   private revision = 0
   constructor(
@@ -99,6 +101,9 @@ export class NarrationService {
       throw new ApiError(
         body.error || '通信できませんでした。時間をおいてお試しください。',
         response.status,
+        body.code === 'd1_daily_limit' && typeof body.retryAt === 'number'
+          ? body.retryAt
+          : undefined,
       )
     }
     return response
@@ -156,8 +161,8 @@ export class NarrationService {
   changeSettings(settings: NarrationSettings) {
     if (this.state.record) void this.persist({ ...this.state.record, settings })
   }
-  refresh(): Promise<void> {
-    if (this.paused) return Promise.resolve()
+  refresh(force = false): Promise<void> {
+    if (this.paused || (!force && Date.now() < this.retryAt)) return Promise.resolve()
     this.refreshing ??= this.refreshOnce().finally(() => {
       this.refreshing = undefined
     })
@@ -197,6 +202,7 @@ export class NarrationService {
         await this.completeOperation()
         await this.applyInitialRecordings()
       }
+      this.retryAt = 0
       this.update({
         entitlement: body.entitlement,
         error: this.saveFailed ? '端末に保存できませんでした。空き容量を確認してください。' : '',
@@ -204,9 +210,18 @@ export class NarrationService {
       if (body.takes.some((t) => t.state === 'queued' || t.state === 'generating')) this.schedule()
     } catch (error) {
       this.update({ error: error instanceof Error ? error.message : '読み込めませんでした。' })
+      this.deferRefresh(error)
+    }
+  }
+  private deferRefresh(error: unknown) {
+    if (error instanceof ApiError && error.retryAt && error.retryAt > Date.now()) {
+      this.retryAt = error.retryAt
+      this.schedule(error.retryAt - Date.now())
+    } else {
       this.schedule(15000)
     }
   }
+
   private schedule(delay = 2500) {
     if (this.paused) return
     clearTimeout(this.timer)
@@ -222,7 +237,7 @@ export class NarrationService {
       model?: NarrationPaidModel
     } = {},
   ) {
-    if (this.state.sending || !segments.length) return
+    if (this.state.sending || !segments.length || Date.now() < this.retryAt) return
     this.update({ sending: true, error: '' })
     const submit = async () => {
       const db = new IdbStore('novel-studio')
@@ -233,6 +248,7 @@ export class NarrationService {
         return
       }
       await this.refresh()
+      if (Date.now() < this.retryAt) return
       const pending = regenerate
         ? segments
         : segments.filter(
@@ -321,6 +337,7 @@ export class NarrationService {
         await navigator.locks.request(`narration:${this.owner}:${this.workId}`, submit)
       else await submit()
     } catch (error) {
+      if (error instanceof ApiError && error.retryAt) this.deferRefresh(error)
       this.update({
         error: error instanceof Error ? error.message : '生成を開始できませんでした。',
       })

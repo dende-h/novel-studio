@@ -904,7 +904,7 @@ function NarrationPage({
                   'サインインすると利用枠を確認できます。'}
               </p>
               {availabilityError && (
-                <button type="button" onClick={() => void act(() => service.refresh())}>
+                <button type="button" onClick={() => void act(() => service.refresh(true))}>
                   状態を更新
                 </button>
               )}
@@ -1073,7 +1073,7 @@ function NarrationPage({
       {(bannerError || notice || cloud.error) && (
         <div className="narration-notice" role="status">
           {notice || bannerError || cloud.error}
-          <button type="button" onClick={() => void act(() => service.refresh())}>
+          <button type="button" onClick={() => void act(() => service.refresh(true))}>
             状態を更新
           </button>
         </div>
