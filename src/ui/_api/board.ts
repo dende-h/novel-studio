@@ -60,7 +60,14 @@ type GetToken = () => Promise<string | null>
  */
 export type BoardResult<T> =
   | { ok: true; data: T }
-  | { ok: false; code: string; message: string; status: number; bannedUntil?: number }
+  | {
+      ok: false
+      code: string
+      message: string
+      status: number
+      bannedUntil?: number
+      retryAt?: number
+    }
 
 /** 運営の措置（`POST /api/board/moderate`）の結果。打った action がそのまま返る。 */
 export interface ModerateResult {
@@ -265,6 +272,20 @@ async function boardFetch<T>(
   }
 
   if (!res.ok) {
+    if (
+      res.status === 503 &&
+      isRecord(raw) &&
+      raw.code === 'd1_daily_limit' &&
+      typeof raw.retryAt === 'number'
+    ) {
+      return {
+        ok: false,
+        code: raw.code,
+        status: res.status,
+        retryAt: raw.retryAt,
+        message: typeof raw.error === 'string' ? raw.error : '時間をおいて通知を確認してください。',
+      }
+    }
     const code = errorCodeOf(raw) ?? codeOfStatus(res.status)
     const bannedUntil =
       isRecord(raw) && typeof raw.bannedUntil === 'number' ? raw.bannedUntil : undefined
