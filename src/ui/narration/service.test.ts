@@ -392,3 +392,32 @@ it('送信前の状態確認と重なっても、新しい生成結果を取り�
   expect(service.getSnapshot().record?.accepted[segment!.id]).toBe('original')
   expect(posts).toBe(2)
 })
+
+it('D1の上限到達中は定期取得を休み、手動更新で復旧を確認できる', async () => {
+  const retryAt = Date.now() + 60_000
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          code: 'd1_daily_limit',
+          error: 'データベース利用上限',
+          retryAt,
+        },
+        { status: 503 },
+      ),
+    )
+    .mockImplementation(() =>
+      Promise.resolve(Response.json({ entitlement: {}, jobs: [], takes: [] })),
+    )
+  vi.stubGlobal('fetch', fetcher)
+  const service = new NarrationService('w', async () => null)
+  await service.init()
+  expect(service.getSnapshot().error).toBe('データベース利用上限')
+  await service.refresh()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  await service.refresh(true)
+  expect(service.getSnapshot().error).toBe('')
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  await service.pauseForRestore()
+})

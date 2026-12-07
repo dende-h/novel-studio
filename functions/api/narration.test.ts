@@ -576,3 +576,22 @@ it('429だけを間隔を空けて再試行し、同じ文字枠の予約を一�
   expect(await entitlement(env, 'user')).toMatchObject({ used: 6, reserved: 0 })
   real.close()
 })
+
+it('D1の日次上限は入力エラーにせず、再開時刻つきの503を返す', async () => {
+  const { env, real } = setup()
+  try {
+    vi.spyOn(env.DB, 'prepare').mockImplementation(() => {
+      throw new Error('D1_ERROR: query failed', {
+        cause: new Error("Your account has exceeded D1's free tier daily row read limit."),
+      })
+    })
+    const result = await call(env, undefined, '?work=w')
+    expect(result.status).toBe(503)
+    const body = (await result.json()) as { code: string; retryAt: number }
+    expect(body.code).toBe('d1_daily_limit')
+    expect(new Date(body.retryAt).getUTCHours()).toBe(0)
+    expect(result.headers.get('retry-after')).toBe(new Date(body.retryAt).toUTCString())
+  } finally {
+    real.close()
+  }
+})

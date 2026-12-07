@@ -67,6 +67,7 @@ export function BoardNotificationsProvider({
   const [deadline, setDeadline] = useState<number | null>(null)
   const generation = useRef(0)
   const mutation = useRef(false)
+  const retryAfter = useRef(0)
   const refreshAfterMutation = useRef(false)
 
   const receive = useCallback((data: State) => {
@@ -90,10 +91,12 @@ export function BoardNotificationsProvider({
     if (owner.current !== userId || generation.current !== request) return
     setRefreshing(false)
     if (result.ok) {
+      retryAfter.current = 0
       setSummaryError('')
       receive(result.data)
     } else {
-      setSummaryError('通知の設定を読み込めませんでした。')
+      retryAfter.current = result.retryAt ?? 0
+      setSummaryError(result.retryAt ? result.message : '通知の設定を読み込めませんでした。')
     }
   }, [getToken, receive, userId])
 
@@ -108,14 +111,15 @@ export function BoardNotificationsProvider({
     setRefreshing(false)
     mutation.current = false
     refreshAfterMutation.current = false
+    retryAfter.current = 0
     if (!userId) return
     const visible = () => {
-      if (!document.hidden) void refresh()
+      if (!document.hidden && Date.now() >= retryAfter.current) void refresh()
     }
     visible()
     let lastForeground = -Infinity
     const foreground = () => {
-      if (document.hidden) return
+      if (document.hidden || Date.now() < retryAfter.current) return
       // Returning to the tab can fire both events in adjacent browser tasks.
       const now = performance.now()
       if (now - lastForeground < 250) return
@@ -149,7 +153,7 @@ export function BoardNotificationsProvider({
     if (deadline === null) return
     const timer = window.setTimeout(
       () => {
-        if (!document.hidden) void refresh()
+        if (!document.hidden && Date.now() >= retryAfter.current) void refresh()
       },
       Math.max(0, deadline - Date.now()),
     )
