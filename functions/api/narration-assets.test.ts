@@ -31,7 +31,12 @@ afterEach(() => {
 })
 function setup() {
   const sql = makeRealD1()
-  for (const file of ['0002_sync_works.sql', '0003_trash_sync.sql', '0015_narration_storage.sql']) {
+  for (const file of [
+    '0002_sync_works.sql',
+    '0003_trash_sync.sql',
+    '0015_narration_storage.sql',
+    '0019_narration_upload_quota_fast_path.sql',
+  ]) {
     sql.exec(readFileSync(new URL('../../migrations/' + file, import.meta.url), 'utf8'))
   }
   const batch = sql.db.batch.bind(sql.db)

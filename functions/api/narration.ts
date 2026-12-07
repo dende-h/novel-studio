@@ -5,6 +5,7 @@ import { providerText } from '../../src/core/narration/provider'
 import type { VoiceSegment } from '../../src/core/narration/types'
 import { verifyUserId } from './_lib/auth'
 import { decryptPart, encryptPart, importKey, sha256Hex } from './_lib/crypto'
+import { d1DailyLimitResponse } from './_lib/d1-limit'
 import {
   entitlement,
   jobSchema,
@@ -60,15 +61,15 @@ export const onRequest: PagesFunction<NarrationEnv> = async (context) => {
     if (!job) return reply({ error: '見つかりません' }, 404)
     return runNext(env, job)
   }
-  const userId =
-    env.NARRATION_RELEASE === '1'
-      ? await verifyUserId(request, env)
-      : await verifyStaff(request, env)
-  if (!userId)
-    return env.NARRATION_RELEASE === '1'
-      ? reply({ error: '朗読を作るにはサインインしてください。' }, 401)
-      : reply({ error: '朗読制作は現在、運営による検証中です。' }, 404)
   try {
+    const userId =
+      env.NARRATION_RELEASE === '1'
+        ? await verifyUserId(request, env)
+        : await verifyStaff(request, env)
+    if (!userId)
+      return env.NARRATION_RELEASE === '1'
+        ? reply({ error: '朗読を作るにはサインインしてください。' }, 401)
+        : reply({ error: '朗読制作は現在、運営による検証中です。' }, 404)
     const action = url.searchParams.get('action')
     if (request.method === 'GET' && action === 'audio') {
       const take = await env.DB.prepare(
@@ -226,7 +227,9 @@ export const onRequest: PagesFunction<NarrationEnv> = async (context) => {
           ),
         ),
       ])
-    } catch {
+    } catch (error) {
+      const limited = d1DailyLimitResponse(error)
+      if (limited) return limited
       const raced = await env.DB.prepare(
         'SELECT * FROM narration_jobs WHERE id=? AND user_id=? AND request_hash=?',
       )
@@ -240,7 +243,11 @@ export const onRequest: PagesFunction<NarrationEnv> = async (context) => {
     }
     context.waitUntil(dispatch(env, { id: input.id, dispatch_token: token } as Job).catch(() => {}))
     return reply({ id: input.id }, 202)
-  } catch {
+  } catch (error) {
+    const limited = d1DailyLimitResponse(error)
+    if (limited) return limited
+    if (request.method === 'GET')
+      return reply({ error: '朗読の状態を取得できませんでした。時間をおいてお試しください。' }, 500)
     return reply(
       { error: '処理できませんでした。入力と通信を確認して、もう一度お試しください。' },
       400,
