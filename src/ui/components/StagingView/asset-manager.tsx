@@ -6,6 +6,7 @@ import {
   isTemplateAssetId,
   type UserGameAsset,
 } from '@/core/game/assets'
+import { GAME_FEATURES } from '@/core/game/features'
 import type { HostedPutResult } from '@/ui/_api/game-assets'
 import { ConfirmDialog } from '@/ui/components/ConfirmDialog/confirm-dialog'
 import { Button } from '@/ui/components/ui/button'
@@ -91,6 +92,7 @@ export function AssetManager({
     }
   }
 
+  const visibleAssets = GAME_FEATURES.sprite ? assets : assets.filter((a) => a.kind === 'bg')
   const confirmHosted = confirmTarget && member && (hostedIds?.has(confirmTarget.id) ?? true)
 
   return (
@@ -98,23 +100,25 @@ export function AssetManager({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader className="text-left">
-            <DialogTitle className="font-serif text-primary">持ち込み素材</DialogTitle>
+            <DialogTitle className="font-serif text-primary">
+              {GAME_FEATURES.sprite ? '持ち込み素材' : '持ち込み背景'}
+            </DialogTitle>
             <DialogDescription>
               {member
                 ? hostedIds
-                  ? `クラウド保管 ${[...hostedIds].filter((id) => !isTemplateAssetId(id)).length} / ${HOSTED_ASSET_LIMIT} 枚（テンプレは数えません）。クラウドに保管した素材は、ほかの端末の演出エディタでも使えます。`
-                  : 'クラウドの保管状況を取得できませんでした。素材はこの端末に保存されています。'
-                : `持ち込み ${assets.filter((a) => !a.preset).length} / ${FREE_IMPORT_LIMIT} 枚（無料プラン・テンプレは数えません）。素材はこの端末に保存されています。クラウド版では ${HOSTED_ASSET_LIMIT} 枚まで持ち込め、ほかの端末とも共有できます。`}
+                  ? `クラウド保管 ${[...hostedIds].filter((id) => !isTemplateAssetId(id)).length} / ${HOSTED_ASSET_LIMIT} 枚（テンプレは数えません）。クラウドに保管した画像は、ほかの端末の演出エディタでも使えます。`
+                  : 'クラウドの保管状況を取得できませんでした。画像はこの端末に保存されています。'
+                : `持ち込み ${visibleAssets.filter((a) => !a.preset).length} / ${FREE_IMPORT_LIMIT} 枚（無料プラン・テンプレは数えません）。画像はこの端末に保存されています。クラウド版では ${HOSTED_ASSET_LIMIT} 枚まで持ち込め、ほかの端末とも共有できます。`}
             </DialogDescription>
           </DialogHeader>
 
-          {assets.length === 0 ? (
+          {visibleAssets.length === 0 ? (
             <p className="p-2 text-on-surface-variant text-sm">
-              持ち込み素材はまだありません。行を選んで、「背景」の「背景を追加」から追加できます。
+              持ち込み背景はまだありません。行を選んで、「背景」の「背景を追加」から追加できます。
             </p>
           ) : (
             <ul className="max-h-[50vh] space-y-2 overflow-y-auto font-sans">
-              {assets.map((asset) => {
+              {visibleAssets.map((asset) => {
                 const hosted = hostedIds?.has(asset.id) ?? false
                 return (
                   <li

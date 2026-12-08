@@ -100,22 +100,23 @@ export function stagingToPlainText(
     ].join('\n'),
   )
 
-  // BGM は運営テンプレの曲だけ。組み込みの枠（24 曲）は曲が入るまで「準備中」＝選べるが鳴らない。
-  // 次の曲か bgm: "stop" まで続く
-  const bgms = visibleTemplates(mergeBgmCatalog(templates))
-  sections.push(
-    [
-      '使える BGM（bgm）キー（この行から鳴り始め、次の曲か bgm: "stop" か場面の切れ目（暗転）まで続く。切れ目をまたいで鳴らす曲は切れ目の行で選び直す。',
-      '「準備中」の曲は選べるが、曲が入るまで書き出し・投稿では鳴らない）:',
-      ...(bgms.length > 0
-        ? bgms.map(
-            (b) =>
-              `- ${b.key} … ${b.label}${b.builtin ? `（${b.builtin.note}）` : ''}${isBgmReady(b) ? '' : '【準備中】'}`,
-          )
-        : ['- 使える曲はまだありません（運営がテンプレとして用意した曲だけ選べます）']),
-      '- stop … 鳴っている BGM をここで止める（予約キー）',
-    ].join('\n'),
-  )
+  // BGM を出さない版（GAME_FEATURES.bgm＝false）では一覧を出さない
+  if (GAME_FEATURES.bgm) {
+    const bgms = visibleTemplates(mergeBgmCatalog(templates))
+    sections.push(
+      [
+        '使える BGM（bgm）キー（この行から鳴り始め、次の曲か bgm: "stop" か場面の切れ目（暗転）まで続く。切れ目をまたいで鳴らす曲は切れ目の行で選び直す。',
+        '「準備中」の曲は選べるが、曲が入るまで書き出し・投稿では鳴らない）:',
+        ...(bgms.length > 0
+          ? bgms.map(
+              (b) =>
+                `- ${b.key} … ${b.label}${b.builtin ? `（${b.builtin.note}）` : ''}${isBgmReady(b) ? '' : '【準備中】'}`,
+            )
+          : ['- 使える曲はまだありません（運営がテンプレとして用意した曲だけ選べます）']),
+        '- stop … 鳴っている BGM をここで止める（予約キー）',
+      ].join('\n'),
+    )
+  }
 
   // 効果音を出さない版（GAME_FEATURES.se＝false）では一覧を出さない（AI に無い欄を勧めない）
   if (GAME_FEATURES.se) {
@@ -129,28 +130,30 @@ export function stagingToPlainText(
     )
   }
 
-  // 立ち絵は話者とは独立に、席ごとの指示（sprites）で出す
-  const spriteCharacters = [
-    ...new Set(
-      gameAssets.filter((a) => a.kind === 'sprite' && a.character).map((a) => a.character),
-    ),
-  ] as string[]
-  const spriteLines =
-    spriteCharacters.length > 0
-      ? spriteCharacters.map(
-          (c) => `- ${c} … 表情: ${spriteExpressionsOf(gameAssets, c).join('／')}`,
-        )
-      : ['- 立ち絵はまだありません（アプリの「演出」画面で追加できます）']
-  sections.push(
-    [
-      '立ち絵（話者とは独立。sprites に席ごとの指示を渡す＝',
-      '[{ position: left / center / right / auto, character: 人物名, expression: 表情名 }]。',
-      `3 人まで。指示した席だけ変わり、次の指示か場面の切れ目・hide_sprite まで立ち続ける。`,
-      `表情は省略＝立っていればそのまま、初めてなら「${DEFAULT_EXPRESSION}」。character を空にして position を渡すとその席を下げる。`,
-      '話者を付けても立ち絵は出ない。話者が舞台に立っていればその人だけ明るくなる）:',
-      ...spriteLines,
-    ].join('\n'),
-  )
+  // 立ち絵を出さない版（GAME_FEATURES.sprite＝false）では一覧を出さない
+  if (GAME_FEATURES.sprite) {
+    const spriteCharacters = [
+      ...new Set(
+        gameAssets.filter((a) => a.kind === 'sprite' && a.character).map((a) => a.character),
+      ),
+    ] as string[]
+    const spriteLines =
+      spriteCharacters.length > 0
+        ? spriteCharacters.map(
+            (c) => `- ${c} … 表情: ${spriteExpressionsOf(gameAssets, c).join('／')}`,
+          )
+        : ['- 立ち絵はまだありません（アプリの「演出」画面で追加できます）']
+    sections.push(
+      [
+        '立ち絵（話者とは独立。sprites に席ごとの指示を渡す＝',
+        '[{ position: left / center / right / auto, character: 人物名, expression: 表情名 }]。',
+        `3 人まで。指示した席だけ変わり、次の指示か場面の切れ目・hide_sprite まで立ち続ける。`,
+        `表情は省略＝立っていればそのまま、初めてなら「${DEFAULT_EXPRESSION}」。character を空にして position を渡すとその席を下げる。`,
+        '話者を付けても立ち絵は出ない。話者が舞台に立っていればその人だけ明るくなる）:',
+        ...spriteLines,
+      ].join('\n'),
+    )
+  }
 
   return sections.join('\n\n')
 }
@@ -159,7 +162,7 @@ export function stagingToPlainText(
 function cueSummary(cue: Cue): string {
   const parts: string[] = []
   if (cue.speaker) parts.push(`話者=${cue.speaker}`)
-  if (cue.sprites) {
+  if (GAME_FEATURES.sprite && cue.sprites) {
     parts.push(
       cue.sprites.length === 0
         ? '立ち絵=指示なし'
@@ -172,12 +175,12 @@ function cueSummary(cue: Cue): string {
             .join('・')}`,
     )
   }
-  if (cue.expression) parts.push(`表情=${cue.expression}`)
-  if (cue.appear) parts.push(`登場=${cue.appear}`)
-  if (cue.hideSprite) parts.push('立ち絵なし')
+  if (GAME_FEATURES.sprite && cue.expression) parts.push(`表情=${cue.expression}`)
+  if (GAME_FEATURES.sprite && cue.appear) parts.push(`登場=${cue.appear}`)
+  if (GAME_FEATURES.sprite && cue.hideSprite) parts.push('立ち絵なし')
   if (cue.sceneBreak) parts.push('場面の切れ目')
   if (cue.bg) parts.push(`背景=${cue.bg}`)
-  if (cue.bgm) parts.push(`BGM=${cue.bgm}`)
+  if (GAME_FEATURES.bgm && cue.bgm) parts.push(`BGM=${cue.bgm}`)
   if (GAME_FEATURES.se && cue.se) parts.push(`効果音=${cue.se}`)
   if (GAME_FEATURES.se && cue.seRepeat) {
     parts.push(`鳴らし方=${cue.seRepeat === 'loop' ? 'ずっと' : '2回'}`)

@@ -6,21 +6,26 @@ import {
   TemplateManifestSchema,
   type TemplatePatchInput,
   type TemplatePutInput,
+  templateManifestUrl,
 } from '@/core/game/templates'
 
 /**
- * 運営テンプレ（背景・立ち絵）の API クライアント。
- * - 読み口 `/game-templates/*` は誰でも（認証なし・SW がキャッシュする）。
+ * 運営テンプレ（背景）の API クライアント。
+ * - `VITE_GAME_TEMPLATES_ORIGIN` が設定されている場合は R2 公開ドメイン（CDN）から直配信する。
+ * - 未設定時は `/game-templates/*`（Pages Functions + Edge Cache）へフォールバックする。
  * - 管理 `/api/admin/templates` は staff だけ（Clerk JWT・それ以外は 404）。
  * 失敗は例外にせず戻り値で返す（テンプレが取れなくても組み込みの SVG で動き続ける）。
  */
+
+export const GAME_TEMPLATES_ORIGIN: string | undefined =
+  (import.meta.env.VITE_GAME_TEMPLATES_ORIGIN as string | undefined)?.trim() || undefined
 
 type GetToken = () => Promise<string | null>
 
 /** 目録を読む。取れない・壊れているときは null。 */
 export async function fetchTemplateManifest(): Promise<TemplateManifest | null> {
   try {
-    const res = await fetch('/game-templates/manifest.json')
+    const res = await fetch(templateManifestUrl(GAME_TEMPLATES_ORIGIN))
     if (!res.ok) return null
     const parsed = TemplateManifestSchema.safeParse(await res.json())
     return parsed.success ? parsed.data : null

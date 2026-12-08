@@ -318,7 +318,7 @@ export function PublishPage({
         ) {
           setResult({
             ok: false,
-            message: `テンプレ素材（背景・BGM${GAME_FEATURES.se ? '・効果音' : ''}）を取得できませんでした。通信環境を確認して、もう一度お試しください`,
+            message: `テンプレ素材（背景${GAME_FEATURES.bgm ? '・BGM' : ''}${GAME_FEATURES.se ? '・効果音' : ''}）を取得できませんでした。通信環境を確認して、もう一度お試しください`,
           })
           setPending(false)
           return
@@ -458,12 +458,14 @@ export function PublishPage({
         {/* 0. どの名前で公開されるか。押してから知る作りにしない */}
         {!needsAuthor && authorName !== '' ? <AuthorNameCard penName={authorName} /> : null}
 
-        {/* 2. サウンドノベル（契約 v4）。どの話を対象にするかは下の一覧で選ぶ */}
+        {/* 2. ビジュアルノベル（契約 v4）。どの話を対象にするかは下の一覧で選ぶ */}
         {stagingRepo && gameAssetRepo ? (
           <section className="rounded-xl border border-outline-variant/40 bg-surface-container-lowest p-5">
-            <h2 className="font-semibold font-serif text-[17px] text-on-surface">サウンドノベル</h2>
+            <h2 className="font-semibold font-serif text-[17px] text-on-surface">
+              ビジュアルノベル
+            </h2>
             <p className="mt-1.5 text-[13px] text-on-surface-variant leading-relaxed">
-              コトノハ-grove- に「サウンドノベルで読む」形の読み方を足します。出すのは話ごとです。
+              コトノハ-grove- に「ビジュアルノベルで読む」形の読み方を足します。出すのは話ごとです。
               下の「話ごとの公開」で、この形にする話をひとつずつ選んでください。
               <strong className="font-semibold">選んでいない話は出ません</strong>
               ——演出を付けてある話でも、調整の途中なら手元に置いたままにできます。
@@ -471,18 +473,20 @@ export function PublishPage({
             </p>
             {publicCount === 0 ? (
               <p className="mt-3 text-[12px] text-on-surface-variant/70">
-                話を公開にすると、その話のサウンドノベルを選べます。
+                話を公開にすると、その話のビジュアルノベルを選べます。
               </p>
             ) : (
               <>
                 <p className="mt-3 text-[12px] text-on-surface-variant/70 tabular-nums">
                   {gameCount === 0
-                    ? 'いまはどの話も選ばれていません。下の一覧で、サウンドノベルにする話を選んでください。'
-                    : `公開する ${publicCount} 話のうち ${gameCount} 話をサウンドノベルにします。`}
+                    ? 'いまはどの話も選ばれていません。下の一覧で、ビジュアルノベルにする話を選んでください。'
+                    : `公開する ${publicCount} 話のうち ${gameCount} 話をビジュアルノベルにします。`}
                 </p>
                 {unstagedGameCount > 0 ? (
                   <p className="mt-1.5 text-[12px] text-on-surface-variant/70 tabular-nums">
-                    そのうち {unstagedGameCount} 話には演出（話者・背景・立ち絵・BGM
+                    そのうち {unstagedGameCount} 話には演出（話者・背景
+                    {GAME_FEATURES.sprite ? '・立ち絵' : ''}
+                    {GAME_FEATURES.bgm ? '・BGM' : ''}
                     {GAME_FEATURES.se ? '・効果音' : ''}
                     ）がまだありません。黒い画面に本文が出る形で進みます。
                   </p>
@@ -585,10 +589,10 @@ export function PublishPage({
                                 : 'text-on-surface-variant/50',
                             )}
                           >
-                            サウンドノベル
+                            ビジュアルノベル
                           </span>
                           <Switch
-                            aria-label={`「${ep.title || '無題'}」をサウンドノベルにする`}
+                            aria-label={`「${ep.title || '無題'}」をビジュアルノベルにする`}
                             checked={epGame && epVisible}
                             disabled={!epVisible}
                             onCheckedChange={(next) =>

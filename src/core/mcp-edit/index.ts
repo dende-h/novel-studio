@@ -1036,6 +1036,11 @@ export function setStagingCues(
       patch.speaker = speaker
     }
     if (item.sprites !== undefined) {
+      if (item.sprites.length > 0 && !GAME_FEATURES.sprite) {
+        throw new McpEditError(
+          `block_id "${item.blockId}": 立ち絵（sprites）はいまは使えません（空配列で外すことだけできます）`,
+        )
+      }
       // 席ごとの立ち絵。空配列＝この行の指示を外す。人物は立ち絵のある人だけ、表情はその人の絵から
       const sprites: SpriteCue[] = item.sprites.map((sp, j) => {
         const where = `block_id "${item.blockId}": sprites[${j}]`
@@ -1087,7 +1092,14 @@ export function setStagingCues(
     if (item.appear !== undefined) {
       patch.appear = emptyToUndef(item.appear)
     }
-    if (item.hideSprite !== undefined) patch.hideSprite = item.hideSprite ? true : undefined
+    if (item.hideSprite !== undefined) {
+      if (item.hideSprite && !GAME_FEATURES.sprite) {
+        throw new McpEditError(
+          `block_id "${item.blockId}": 立ち絵（hide_sprite）はいまは使えません（false で外すことだけできます）`,
+        )
+      }
+      patch.hideSprite = item.hideSprite ? true : undefined
+    }
     if (item.sceneBreak !== undefined) patch.sceneBreak = item.sceneBreak ? true : undefined
     if (item.bg !== undefined) {
       const bg = emptyToUndef(item.bg)
@@ -1106,6 +1118,11 @@ export function setStagingCues(
     }
     if (item.bgm !== undefined) {
       const bgm = emptyToUndef(item.bgm)
+      if (bgm !== undefined && !GAME_FEATURES.bgm) {
+        throw new McpEditError(
+          `block_id "${item.blockId}": BGM（bgm）はいまは使えません（空文字で外すことだけできます）`,
+        )
+      }
       // BGM_STOP は実体を持たない予約キー（鳴っている曲を止める合図）
       if (bgm !== undefined && bgm !== BGM_STOP && !templateBgmKeys.has(bgm)) {
         throw new McpEditError(
@@ -1152,7 +1169,7 @@ export function setStagingCues(
     }
     if (Object.keys(patch).length === 0) {
       throw new McpEditError(
-        `block_id "${item.blockId}": 変更する項目がありません（speaker / sprites / hide_sprite / scene_break / bg / bgm /${GAME_FEATURES.se ? ' se / se_repeat /' : ''} transition / clear のいずれかを渡す）`,
+        `block_id "${item.blockId}": 変更する項目がありません（speaker /${GAME_FEATURES.sprite ? ' sprites / hide_sprite /' : ''} scene_break / bg /${GAME_FEATURES.bgm ? ' bgm /' : ''}${GAME_FEATURES.se ? ' se / se_repeat /' : ''} transition / clear のいずれかを渡す）`,
       )
     }
     staging = patchCue(staging, item.blockId, patch, now)

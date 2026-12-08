@@ -414,9 +414,42 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
     [staged, assets],
   )
   const selectedIndex = staged.findIndex((p) => p.blockId === selectedId)
-  // 席の欄で「いま立っている人物」を知るためだけに引く（前の行から続く分の要約は出さない＝左のレーンで見る）
+  // 席の欄で「いま立っている人物」や引き継ぎ背景を知るために引く
   const selectedCont = selectedIndex >= 0 ? continuity[selectedIndex] : undefined
   const selected = staged.find((p) => p.blockId === selectedId) ?? null
+  const selectedContinuity = selectedCont
+  const unassignedDialogues = useMemo(
+    () => staged.filter((p) => p.kind === 'dialogue' && !p.speaker),
+    [staged],
+  )
+  const quickSpeakers = useMemo(
+    () => [...persons.map((p) => p.name), ...usedSpeakers],
+    [persons, usedSpeakers],
+  )
+  const jumpToNextUnassignedDialogue = () => {
+    if (unassignedDialogues.length === 0) return
+    const next =
+      unassignedDialogues.find(
+        (p) => staged.findIndex((s) => s.blockId === p.blockId) > selectedIndex,
+      ) ?? unassignedDialogues[0]
+    if (!next) return
+    selectRow(next.blockId)
+    document
+      .querySelector(`[data-staging-row="${next.blockId}"]`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+  const moveSelection = (delta: 1 | -1) => {
+    if (staged.length === 0) return
+    const nextIdx =
+      selectedIndex < 0 ? 0 : Math.max(0, Math.min(staged.length - 1, selectedIndex + delta))
+    const next = staged[nextIdx]
+    if (!next || next.blockId === selectedId) return
+    selectRow(next.blockId)
+    document
+      .querySelector(`[data-staging-row="${next.blockId}"]`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }
+
   const speakerCandidate = useMemo(() => {
     if (!episode || !selected || selected.kind !== 'dialogue') return undefined
     const index = blockIndexById.get(selected.blockId)
@@ -835,9 +868,12 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
       <header className="shrink-0 border-outline-variant/30 border-b px-6 py-4">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <div>
-            <h2 className="font-serif text-primary text-xl">演出（サウンドノベル）</h2>
+            <h2 className="font-serif text-primary text-xl">演出（ビジュアルノベル）</h2>
             <p className="mt-0.5 text-on-surface-variant text-xs">
-              話者・背景・BGM・場面の切れ目を行ごとに付けます。付けた演出は、書き出しの「サウンドノベル」で使われます。本文は変わりません。
+              背景・セリフの話者・場面の切れ目
+              {GAME_FEATURES.bgm ? '・BGM' : ''}
+              {GAME_FEATURES.sprite ? '・立ち絵' : ''}
+              を行ごとに付けます。付けた演出は、書き出しの「ビジュアルノベル」で使われます。本文は変わりません。
             </p>
           </div>
           <Button
@@ -860,7 +896,7 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
               onClick={() => setManagerOpen(true)}
             >
               <Images className="size-4" />
-              素材の管理
+              {GAME_FEATURES.sprite ? '素材の管理' : '背景の管理'}
             </Button>
           ) : null}
           <Button
@@ -939,17 +975,21 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
                   <span className={cn('h-3 w-[3px] rounded-full', LANE_COLORS.bg)} aria-hidden />
                   背景
                 </span>
-                <span className="flex items-center gap-1">
-                  <span
-                    className={cn('h-3 w-[3px] rounded-full', LANE_COLORS.sprite)}
-                    aria-hidden
-                  />
-                  立ち絵
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className={cn('h-3 w-[3px] rounded-full', LANE_COLORS.bgm)} aria-hidden />
-                  BGM
-                </span>
+                {GAME_FEATURES.sprite ? (
+                  <span className="flex items-center gap-1">
+                    <span
+                      className={cn('h-3 w-[3px] rounded-full', LANE_COLORS.sprite)}
+                      aria-hidden
+                    />
+                    立ち絵
+                  </span>
+                ) : null}
+                {GAME_FEATURES.bgm ? (
+                  <span className="flex items-center gap-1">
+                    <span className={cn('h-3 w-[3px] rounded-full', LANE_COLORS.bgm)} aria-hidden />
+                    BGM
+                  </span>
+                ) : null}
                 {GAME_FEATURES.se ? (
                   <span className="flex items-center gap-1">
                     <span className={cn('h-3 w-[3px] rounded-full', LANE_COLORS.se)} aria-hidden />
@@ -957,8 +997,30 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
                   </span>
                 ) : null}
                 <ContinuityHelp />
+                {unassignedDialogues.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="ml-auto h-6 px-2 text-[11px] text-primary"
+                    onClick={jumpToNextUnassignedDialogue}
+                  >
+                    未設定のセリフへ移動（{unassignedDialogues.length}）
+                  </Button>
+                ) : null}
               </div>
-              <ul className="mx-auto max-w-3xl space-y-1">
+              <ul
+                className="mx-auto max-w-3xl space-y-1"
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    moveSelection(1)
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    moveSelection(-1)
+                  }
+                }}
+              >
                 {staged.map((page, index) => {
                   const active = page.blockId === selectedId
                   const cont = continuity[index]
@@ -966,7 +1028,7 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
                   const bgLabel = page.bg ? bgLabelOf(page.bg, assets, backgrounds) : undefined
                   const suggested = suggestions.has(page.blockId) && !page.sceneBreak
                   return (
-                    <li key={page.blockId}>
+                    <li key={page.blockId} data-staging-row={page.blockId}>
                       {page.beat > 0 ? (
                         <div className="my-1 flex items-center gap-2 px-2 text-[11px] text-on-surface-variant/60">
                           <span className="h-px flex-1 bg-outline-variant/40" />
@@ -1001,7 +1063,7 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
                         >
                           {page.kind === 'dialogue' ? 'セリフ' : '地の文'}
                         </span>
-                        {/* 続きレーン：背景・立ち絵・BGM・環境音が「どこから どこまで」効いているか */}
+                        {/* 続きレーン：有効な要素だけ「どこから どこまで」効いているかを表示 */}
                         <span className="flex shrink-0 gap-1 self-stretch">
                           <ContinuityLane
                             on
@@ -1009,19 +1071,23 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
                             color={LANE_COLORS.bg}
                             title={titles.bg}
                           />
-                          <ContinuityLane
-                            on={(cont?.standing.length ?? 0) > 0 || Boolean(cont?.hidden)}
-                            start={Boolean(cont?.changed.standing)}
-                            color={LANE_COLORS.sprite}
-                            faint={cont?.hidden}
-                            title={titles.sprite}
-                          />
-                          <ContinuityLane
-                            on={Boolean(cont?.bgm)}
-                            start={Boolean(cont?.changed.bgm)}
-                            color={LANE_COLORS.bgm}
-                            title={titles.bgm}
-                          />
+                          {GAME_FEATURES.sprite ? (
+                            <ContinuityLane
+                              on={(cont?.standing.length ?? 0) > 0 || Boolean(cont?.hidden)}
+                              start={Boolean(cont?.changed.standing)}
+                              color={LANE_COLORS.sprite}
+                              faint={cont?.hidden}
+                              title={titles.sprite}
+                            />
+                          ) : null}
+                          {GAME_FEATURES.bgm ? (
+                            <ContinuityLane
+                              on={Boolean(cont?.bgm)}
+                              start={Boolean(cont?.changed.bgm)}
+                              color={LANE_COLORS.bgm}
+                              title={titles.bgm}
+                            />
+                          ) : null}
                           {GAME_FEATURES.se ? (
                             <ContinuityLane
                               on={Boolean(cont?.loopSe)}
@@ -1039,15 +1105,23 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
                             {page.kind === 'dialogue' ? (
                               <span>話者：{page.speaker ?? '—'}</span>
                             ) : null}
-                            {page.sprites ? (
+                            {GAME_FEATURES.sprite && page.sprites ? (
                               <span>立ち絵 {spritesSummary(page.sprites)}</span>
                             ) : null}
-                            {page.appear ? <span>登場 {page.appear}</span> : null}
-                            {page.expression && (page.speaker || page.appear) ? (
+                            {GAME_FEATURES.sprite && page.appear ? (
+                              <span>登場 {page.appear}</span>
+                            ) : null}
+                            {GAME_FEATURES.sprite &&
+                            page.expression &&
+                            (page.speaker || page.appear) ? (
                               <span>表情 {page.expression}</span>
                             ) : null}
-                            {page.hideSprite ? <span>立ち絵なし</span> : null}
-                            {page.bgm ? <span>BGM {bgmLabelOf(page.bgm, bgms)}</span> : null}
+                            {GAME_FEATURES.sprite && page.hideSprite ? (
+                              <span>立ち絵なし</span>
+                            ) : null}
+                            {GAME_FEATURES.bgm && page.bgm ? (
+                              <span>BGM {bgmLabelOf(page.bgm, bgms)}</span>
+                            ) : null}
                             {GAME_FEATURES.se && page.se ? (
                               <span>
                                 効果音 {seLabelOf(page.se, ses)}
@@ -1195,12 +1269,21 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
                   />
                 ) : null}
                 {assetError ? <p className="mt-2 text-destructive text-xs">{assetError}</p> : null}
-                {bgPreviewSrc(selected.bg, assets, backgrounds) ? (
-                  <img
-                    src={bgPreviewSrc(selected.bg, assets, backgrounds)}
-                    alt={`背景プレビュー: ${bgLabelOf(selected.bg ?? '', assets, backgrounds) ?? ''}`}
-                    className="mt-2 aspect-video w-full rounded-md border border-outline-variant/30 object-cover"
-                  />
+                {bgPreviewSrc(selected.bg ?? selectedContinuity?.bg, assets, backgrounds) ? (
+                  <div className="mt-2">
+                    <img
+                      src={bgPreviewSrc(selected.bg ?? selectedContinuity?.bg, assets, backgrounds)}
+                      alt={`背景プレビュー: ${bgLabelOf(selected.bg ?? selectedContinuity?.bg ?? '', assets, backgrounds) ?? ''}`}
+                      className="aspect-video w-full rounded-md border border-outline-variant/30 object-cover"
+                    />
+                    {!selected.bg && selectedContinuity?.bg ? (
+                      <p className="mt-1 text-[11px] text-on-surface-variant">
+                        前の行から引き継ぎ中：
+                        {bgLabelOf(selectedContinuity.bg, assets, backgrounds) ??
+                          selectedContinuity.bg}
+                      </p>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
 
@@ -1235,75 +1318,79 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
                 </div>
               ) : null}
 
-              {/* BGM（運営テンプレの曲だけ。次の曲か「止める」か場面の切れ目（暗転）まで続く） */}
-              <div>
-                <div className="mb-2 flex items-center gap-1">
-                  <label
-                    htmlFor="staging-bgm"
-                    className="text-on-surface-variant text-xs uppercase tracking-wider"
-                  >
-                    BGM
-                  </label>
-                  <BgmHelp />
-                </div>
-                <div className="flex gap-2">
-                  <select
-                    id="staging-bgm"
-                    value={selected.bgm ?? ''}
-                    onChange={(e) => apply(selected.blockId, { bgm: e.target.value || undefined })}
-                    className={SELECT_CLASS}
-                  >
-                    <option value="">{KEEP_LABEL}</option>
-                    <option value={BGM_STOP}>停止する</option>
-                    {/* 未知キー（この端末の目録に無い曲等）も選択状態は保つ（勝手に外さない） */}
-                    {selected.bgm && selected.bgm !== BGM_STOP && !bgmOf(selected.bgm) ? (
-                      <option value={selected.bgm}>{selected.bgm}</option>
-                    ) : null}
-                    {bgms
-                      .filter((b) => !b.hidden || b.key === selected.bgm)
-                      .map((b) => (
-                        <option key={b.key} value={b.key}>
-                          {isBgmReady(b) ? b.label : `${b.label}（${BGM_PENDING_LABEL}）`}
-                        </option>
-                      ))}
-                  </select>
-                  {selected.bgm && bgmOf(selected.bgm) ? (
-                    <BgmPreviewButton bgm={bgmOf(selected.bgm) as CatalogBgm} />
-                  ) : null}
-                  {visibleTemplates(bgms).length > 0 ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="shrink-0 text-primary"
-                      aria-label="BGMをテンプレから選ぶ"
-                      onClick={() => setBgmPickerOpen(true)}
+              {/* BGM（GAME_FEATURES.bgm が false の版では欄ごと出さない。基盤は残る） */}
+              {GAME_FEATURES.bgm ? (
+                <div>
+                  <div className="mb-2 flex items-center gap-1">
+                    <label
+                      htmlFor="staging-bgm"
+                      className="text-on-surface-variant text-xs uppercase tracking-wider"
                     >
-                      テンプレから選ぶ
-                    </Button>
+                      BGM
+                    </label>
+                    <BgmHelp />
+                  </div>
+                  <div className="flex gap-2">
+                    <select
+                      id="staging-bgm"
+                      value={selected.bgm ?? ''}
+                      onChange={(e) =>
+                        apply(selected.blockId, { bgm: e.target.value || undefined })
+                      }
+                      className={SELECT_CLASS}
+                    >
+                      <option value="">{KEEP_LABEL}</option>
+                      <option value={BGM_STOP}>停止する</option>
+                      {/* 未知キー（この端末の目録に無い曲等）も選択状態は保つ（勝手に外さない） */}
+                      {selected.bgm && selected.bgm !== BGM_STOP && !bgmOf(selected.bgm) ? (
+                        <option value={selected.bgm}>{selected.bgm}</option>
+                      ) : null}
+                      {bgms
+                        .filter((b) => !b.hidden || b.key === selected.bgm)
+                        .map((b) => (
+                          <option key={b.key} value={b.key}>
+                            {isBgmReady(b) ? b.label : `${b.label}（${BGM_PENDING_LABEL}）`}
+                          </option>
+                        ))}
+                    </select>
+                    {selected.bgm && bgmOf(selected.bgm) ? (
+                      <BgmPreviewButton bgm={bgmOf(selected.bgm) as CatalogBgm} />
+                    ) : null}
+                    {visibleTemplates(bgms).length > 0 ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0 text-primary"
+                        aria-label="BGMをテンプレから選ぶ"
+                        onClick={() => setBgmPickerOpen(true)}
+                      >
+                        テンプレから選ぶ
+                      </Button>
+                    ) : null}
+                  </div>
+                  {bgms.length === 0 ? (
+                    <p className="mt-2 text-[11px] text-on-surface-variant leading-relaxed">
+                      使える曲はまだありません。コトノハが用意した曲が並びます。
+                    </p>
+                  ) : selected.bgm &&
+                    bgmOf(selected.bgm) &&
+                    !isBgmReady(bgmOf(selected.bgm) as CatalogBgm) ? (
+                    <p className="mt-2 text-[11px] text-on-surface-variant leading-relaxed">
+                      この曲は準備中です。曲が入るまで、書き出しと投稿では鳴りません。
+                    </p>
                   ) : null}
+                  <TemplatePicker
+                    open={bgmPickerOpen}
+                    onOpenChange={setBgmPickerOpen}
+                    kind="bgm"
+                    items={bgms}
+                    manifest={templateManifest}
+                    selectedKey={selected.bgm}
+                    onPick={(b) => apply(selected.blockId, { bgm: b.key })}
+                  />
                 </div>
-                {bgms.length === 0 ? (
-                  <p className="mt-2 text-[11px] text-on-surface-variant leading-relaxed">
-                    使える曲はまだありません。コトノハが用意した曲が並びます。
-                  </p>
-                ) : selected.bgm &&
-                  bgmOf(selected.bgm) &&
-                  !isBgmReady(bgmOf(selected.bgm) as CatalogBgm) ? (
-                  <p className="mt-2 text-[11px] text-on-surface-variant leading-relaxed">
-                    この曲は準備中です。曲が入るまで、書き出しと投稿では鳴りません。
-                  </p>
-                ) : null}
-                <TemplatePicker
-                  open={bgmPickerOpen}
-                  onOpenChange={setBgmPickerOpen}
-                  kind="bgm"
-                  items={bgms}
-                  manifest={templateManifest}
-                  selectedKey={selected.bgm}
-                  onPick={(b) => apply(selected.blockId, { bgm: b.key })}
-                />
-              </div>
+              ) : null}
 
               {/* 効果音（GAME_FEATURES.se が false の版では欄ごと出さない。基盤は残る） */}
               {GAME_FEATURES.se ? (
@@ -1417,6 +1504,46 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
                     </label>
                     <SpeakerHelp />
                   </div>
+                  {quickSpeakers.length > 0 ? (
+                    <fieldset
+                      className="mb-2 flex flex-wrap gap-1.5 border-0 p-0"
+                      aria-label="話者のクイック選択"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustomSpeaker(false)
+                          setSpeaker(selected.blockId, undefined)
+                        }}
+                        className={cn(
+                          'rounded-full border px-2.5 py-0.5 text-xs transition-colors',
+                          !selected.speaker && !customSpeaker
+                            ? 'border-primary bg-primary/10 text-primary'
+                            : 'border-outline-variant/60 text-on-surface-variant hover:bg-surface-container-high',
+                        )}
+                      >
+                        なし
+                      </button>
+                      {quickSpeakers.slice(0, 8).map((name) => (
+                        <button
+                          key={name}
+                          type="button"
+                          onClick={() => {
+                            setCustomSpeaker(false)
+                            setSpeaker(selected.blockId, name)
+                          }}
+                          className={cn(
+                            'rounded-full border px-2.5 py-0.5 text-xs transition-colors',
+                            selected.speaker === name && !customSpeaker
+                              ? 'border-primary bg-primary/10 font-medium text-primary'
+                              : 'border-outline-variant/60 text-on-surface hover:bg-surface-container-high',
+                          )}
+                        >
+                          {name}
+                        </button>
+                      ))}
+                    </fieldset>
+                  ) : null}
                   <select
                     id="staging-speaker"
                     value={customSpeaker ? CUSTOM_SPEAKER : (selected.speaker ?? '')}
@@ -1492,7 +1619,7 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
                 </div>
               ) : null}
 
-              {assetRepo ? (
+              {GAME_FEATURES.sprite && assetRepo ? (
                 <div>
                   <div className="mb-2 flex items-center gap-1">
                     <span className="text-on-surface-variant text-xs uppercase tracking-wider">
@@ -1565,7 +1692,7 @@ export default function StagingView({ repo, work, currentEpisodeId, assetRepo }:
           if (!o) setConfirmClear(null)
         }}
         title="この行の演出を外しますか？"
-        description="この行に付けた話者・背景・BGM・立ち絵などをすべて外します。本文は変わりません。"
+        description={`この行に付けた話者・背景${GAME_FEATURES.bgm ? '・BGM' : ''}${GAME_FEATURES.sprite ? '・立ち絵' : ''}などをすべて外します。本文は変わりません。`}
         confirmLabel="外す"
         onConfirm={() => {
           if (selected) clearCue(selected.blockId)
@@ -1607,12 +1734,12 @@ function describeCue(
 ): string {
   const parts: string[] = []
   if (cue.speaker) parts.push(`話者 ${cue.speaker}`)
-  if (cue.sprites) parts.push(`立ち絵 ${spritesSummary(cue.sprites)}`)
-  if (cue.expression) parts.push(`表情 ${cue.expression}`)
-  if (cue.appear) parts.push(`登場 ${cue.appear}`)
+  if (GAME_FEATURES.sprite && cue.sprites) parts.push(`立ち絵 ${spritesSummary(cue.sprites)}`)
+  if (GAME_FEATURES.sprite && cue.expression) parts.push(`表情 ${cue.expression}`)
+  if (GAME_FEATURES.sprite && cue.appear) parts.push(`登場 ${cue.appear}`)
   if (cue.sceneBreak) parts.push('場面の切れ目')
   if (cue.bg) parts.push(`背景 ${bgLabelOf(cue.bg, assets, backgrounds) ?? cue.bg}`)
-  if (cue.bgm) parts.push(`BGM ${bgmLabelOf(cue.bgm, bgms)}`)
+  if (GAME_FEATURES.bgm && cue.bgm) parts.push(`BGM ${bgmLabelOf(cue.bgm, bgms)}`)
   if (GAME_FEATURES.se && cue.se) parts.push(`効果音 ${seLabelOf(cue.se, ses)}`)
   if (cue.transition) parts.push('切り替え効果')
   return parts.length > 0 ? parts.join('・') : '（内容なし）'

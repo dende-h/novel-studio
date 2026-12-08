@@ -13,11 +13,6 @@
 
 import { type ClerkEnv, json, verifyMember } from '../_lib/auth'
 import { decryptPart, encryptPart, importKey, sha256Hex } from '../_lib/crypto'
-import {
-  indexCurrentNarration,
-  narrationWorkHashes,
-  replaceCurrentNarrationRefs,
-} from '../_lib/narration-storage'
 import { checkRateLimit } from '../_lib/rate-limit'
 import { type RemoteWorkMeta, toMeta } from './manifest'
 
@@ -153,19 +148,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   }
 
   const docHash = await sha256Hex(plaintext)
-  const isNarration = workId.startsWith('narration:')
-  let narrationHashes: string[] = []
-  if (isNarration) {
-    try {
-      narrationHashes = narrationWorkHashes(plaintext)
-    } catch {
-      return json({ error: 'bad_request' }, 400)
-    }
-    if (!(await indexCurrentNarration(context.env, userId, workId))) {
-      return json({ error: 'narration_indexing' }, 503)
-    }
-  }
-  const docKey = docKeyOf(userId, workId) + (isNarration ? '/' + crypto.randomUUID() : '')
+  const docKey = docKeyOf(userId, workId)
   const syncedAt = Date.now()
 
   // 条件付き書き込み（CAS の確定判定）。0 行更新＝競り負け → 現在メタで 409。
@@ -188,43 +171,10 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
              doc_size = ?, synced_at = ?, trashed_at = ?
            WHERE user_id = ? AND work_id = ? AND deleted = 0 AND doc_hash = ?`,
         ).bind(updatedAt, docKey, docHash, docSize, syncedAt, trashedAt, userId, workId, baseHash)
-  let written: D1Result
-  if (isNarration) {
-    // Immutable R2 version first; the CAS publishes the blob and its audio refs together.
-    const key = await importKey(context.env.ENCRYPTION_KEY)
-    const blob = await encryptPart(plaintext, key, aadOf(userId, workId))
-    await context.env.MEDIA.put(docKey, blob as unknown as ArrayBuffer)
-    try {
-      const results = await context.env.DB.batch([
-        statement,
-        ...replaceCurrentNarrationRefs(context.env.DB, userId, workId, docKey, narrationHashes),
-      ])
-      written = results[0]!
-    } catch (error) {
-      const message = String(error)
-      if (
-        message.includes('narration_storage_full') ||
-        message.includes('narration_audio_missing')
-      ) {
-        await context.env.MEDIA.delete(docKey)
-        return message.includes('narration_storage_full')
-          ? json({ error: 'narration_storage_full' }, 507)
-          : json({ error: 'narration_audio_missing' }, 503)
-      }
-      throw error
-    }
-  } else {
-    written = await statement.run()
-  }
+  const written = await statement.run()
   if ((written.meta?.changes ?? 0) < 1) {
-    if (isNarration) await context.env.MEDIA.delete(docKey)
     const cur = await readRow(context.env.DB, userId, workId)
     return json({ error: 'conflict', meta: cur ? toMeta(cur) : absentMeta(workId) }, 409)
-  }
-
-  if (isNarration) {
-    if (row?.doc_key) context.waitUntil?.(context.env.MEDIA.delete(row.doc_key).catch(() => {}))
-    return json({ docHash, syncedAt })
   }
 
   // blob は D1 の CAS が通ってから書く。逆順だと競り負けた側が blob だけ上書きし、

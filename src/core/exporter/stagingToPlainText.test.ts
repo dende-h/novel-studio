@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Staging } from '../game'
 import type { UserGameAsset } from '../game/assets'
 import { EMPTY_TEMPLATE_MANIFEST, type TemplateManifest } from '../game/templates'
 import { parseEpisodeBody } from '../parser/parseNotation'
 import type { Episode, Work } from '../schema'
 import { stagingToPlainText } from './stagingToPlainText'
+
+// フル機能の演出譜出力ロジックをここで検証し続ける（オフ版は features.test で検証）
+vi.mock('../game/features', () => ({ GAME_FEATURES: { se: false, bgm: true, sprite: true } }))
 
 // b1=地の文（[[灯]] 参照つき）/ b2=セリフ / b3,b4=空行 / b5=地の文
 const episode = (): Episode => ({

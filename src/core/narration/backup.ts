@@ -131,19 +131,12 @@ export const NarrationRecordSchema: z.ZodType<NarrationRecord> = z
 export const NarrationBackupSchema = z
   .object({
     record: NarrationRecordSchema,
-    // Content-addressed MP3s, shared by cloud snapshots. Never embed base64 in sync JSON.
-    audio: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
+    // 旧版のクラウド音声参照マップ（後方互換のため欄は維持。新規同期・バックアップは空 {}）。
+    audio: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)).default({}),
     pending: z.string().optional(),
     owner: z.string().optional(),
   })
   .superRefine((entry, ctx) => {
-    for (const take of entry.record.takes)
-      if (take.state === 'ready' && !entry.audio[take.id])
-        ctx.addIssue({
-          code: 'custom',
-          message: '生成済み音声の参照がありません。',
-          path: ['audio', take.id],
-        })
     if (entry.pending) {
       try {
         const payload = JSON.parse(entry.pending)

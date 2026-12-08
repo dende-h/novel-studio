@@ -130,7 +130,7 @@ export function StagingPreviewDialog({
               // 同一オリジンを渡さない＝アプリの保存領域（IndexedDB・localStorage）に触れない
               sandbox="allow-scripts"
               srcDoc={html}
-              title="サウンドノベルのプレビュー"
+              title="ビジュアルノベルのプレビュー"
               className="aspect-video w-full rounded-md border border-outline-variant/30 bg-black"
             />
           )}

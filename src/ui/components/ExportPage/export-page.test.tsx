@@ -81,7 +81,7 @@ describe('ExportPage（サウンドノベル）', () => {
   it('ゲストにはサインイン案内を出し、書き出しは無効（無料枠でもアカウント必須）', () => {
     const openSignIn = vi.fn()
     renderWithAuth(authState({ status: 'guest', openSignIn }))
-    fireEvent.click(screen.getByText('サウンドノベル'))
+    fireEvent.click(screen.getByText('ビジュアルノベル'))
     expect(screen.getByText(/無料のアカウント登録が必要です/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '書き出し' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'サインイン' }))
@@ -90,7 +90,7 @@ describe('ExportPage（サウンドノベル）', () => {
 
   it('判定中（loading）は確認中の表示で、誤って解禁しない', () => {
     renderWithAuth(authState({ status: 'loading' }))
-    fireEvent.click(screen.getByText('サウンドノベル'))
+    fireEvent.click(screen.getByText('ビジュアルノベル'))
     expect(screen.getByText(/確認しています/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '書き出し' })).toBeDisabled()
   })
@@ -103,7 +103,7 @@ describe('ExportPage（サウンドノベル）', () => {
     happyDOM.setViewport({ width: 390 })
     try {
       renderWithAuth(authState({ status: 'member', isSignedIn: true }))
-      fireEvent.click(screen.getByText('サウンドノベル'))
+      fireEvent.click(screen.getByText('ビジュアルノベル'))
       expect(screen.getByText(/PC などの広い画面での機能です/)).toBeInTheDocument()
       expect(screen.getByText(/スマートフォンでも遊べます/)).toBeInTheDocument()
       expect(screen.getByRole('button', { name: '書き出し' })).toBeDisabled()
@@ -116,7 +116,7 @@ describe('ExportPage（サウンドノベル）', () => {
 
   it('無料アカウント（free）なら話と背景を選んで zip を書き出せる', async () => {
     renderWithAuth(authState({ status: 'free', isSignedIn: true }))
-    fireEvent.click(screen.getByText('サウンドノベル'))
+    fireEvent.click(screen.getByText('ビジュアルノベル'))
     expect(screen.getByLabelText('話を選択')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('背景'), { target: { value: 'preset:bg/room-night' } })
     fireEvent.click(screen.getByRole('button', { name: '書き出し' }))

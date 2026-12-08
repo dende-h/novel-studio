@@ -32,44 +32,26 @@ export class NarrationBackupIO {
   async audio(takeId: string): Promise<Blob> {
     const local = await this.repository.audio(takeId)
     if (local) return local
-    const hash = await this.store.get<string>('narration-audio-hash:' + this.owner + ':' + takeId)
-    if (hash) {
-      const saved = await this.request('/api/narration-assets?hash=' + hash)
-      if (saved.ok) {
-        const blob = await saved.blob()
-        if ((await audioHash(new Uint8Array(await blob.arrayBuffer()))) !== hash)
-          throw new Error('保存した音声を確認できませんでした。もう一度お試しください。')
-        await this.repository.saveAudio(takeId, blob)
-        return blob
-      }
-    }
     const response = await this.request(
       '/api/narration?action=audio&take=' + encodeURIComponent(takeId),
     )
     if (!response.ok)
       throw new Error(
-        'バックアップに必要な音声が見つかりません。音声を保存した端末でお試しください。',
+        response.status === 410
+          ? '音声の保管期限（7日間）を過ぎました。必要な場合は再生成してください。'
+          : '音声が見つかりません。7日間の保管期限を過ぎたか、削除された可能性があります。',
       )
     const blob = await response.blob()
     await this.repository.saveAudio(takeId, blob)
     return blob
   }
   async gather(record: NarrationRecord): Promise<NarrationBackup> {
+    // 朗読音声のクラウド耐久保管・同期は廃止（7日間の一時保存のみ）。
+    // 同期・バックアップには設定とメタデータのみ載せ、audio マップは空にする。
     const parsed: NarrationBackup = {
       record: NarrationRecordSchema.parse(record),
       audio: {},
       owner: this.owner,
-    }
-    for (const take of record.takes) {
-      let blob = await this.repository.audio(take.id)
-      if (!blob && take.state === 'ready') blob = await this.audio(take.id)
-      if (!blob) continue
-      const cacheKey = 'narration-audio-hash:' + this.owner + ':' + take.id
-      const hash =
-        (await this.store.get<string>(cacheKey)) ??
-        (await audioHash(new Uint8Array(await blob.arrayBuffer())))
-      parsed.audio[take.id] = hash
-      await this.store.set(cacheKey, hash)
     }
     parsed.pending = await this.repository.pending(record.settings.workId)
     return NarrationBackupSchema.parse(parsed)
@@ -80,70 +62,21 @@ export class NarrationBackupIO {
     return out
   }
   async usage(): Promise<void> {
-    const response = await this.request('/api/narration-assets')
-    if (!response.ok) return
-    const body = (await response.json()) as { used: number; limit: number }
-    setNarrationTransfer(this.owner, body)
+    setNarrationTransfer(this.owner, { used: 0, limit: 0, busy: false, error: '' })
   }
-  private uploaded = new Map<string, number>()
-  async upload(entries: NarrationBackup[]): Promise<void> {
-    if (!entries.length) return
-    setNarrationTransfer(this.owner, { busy: true, error: '' })
-    try {
-      await this.uploadAssets(entries)
-      setNarrationTransfer(this.owner, { savedAt: Date.now() })
-      await this.usage()
-    } catch (error) {
-      setNarrationTransfer(this.owner, {
-        error: error instanceof Error ? error.message : '音声をクラウドに保存できませんでした。',
-      })
-      throw error
-    } finally {
-      setNarrationTransfer(this.owner, { busy: false })
-    }
+  async upload(_entries: NarrationBackup[]): Promise<void> {
+    // 音声のクラウド保管は廃止のためアップロードしない。
   }
-  private async uploadAssets(entries: NarrationBackup[]): Promise<void> {
-    const done = this.uploaded
-    for (const entry of entries)
-      for (const [id, hash] of Object.entries(entry.audio)) {
-        if (Date.now() - (done.get(hash) ?? 0) < 10 * 60_000) continue
-        const path = '/api/narration-assets?hash=' + hash
-        const exists = await this.request(path, { method: 'HEAD' })
-        if (!exists.ok) {
-          if (exists.status !== 404)
-            throw new Error('音声をクラウドに保存できませんでした。通信環境を確認してください。')
-          const blob = await this.audio(id)
-          const response = await this.request(path, { method: 'PUT', body: blob })
-          if (!response.ok)
-            throw new Error(
-              response.status === 409
-                ? 'クラウドへの音声転送が混み合っています。時間をおいて再試行してください。'
-                : '音声をクラウドに保存できませんでした。もう一度お試しください。',
-            )
-        }
-        done.set(hash, Date.now())
-      }
-  }
-  /** Validate and stage every asset before replacing any editing state. */
+  /** ローカル ZIP バックアップ（旧形式の音声同梱 ZIP 含む）の復元時だけ音声を展開する。 */
   async prepare(entries: NarrationBackup[], files?: Map<string, Uint8Array>): Promise<void> {
     for (const raw of entries) {
       const entry = NarrationBackupSchema.parse(raw)
+      if (!files) continue
       for (const [id, hash] of Object.entries(entry.audio)) {
         const local = await this.repository.audio(id)
         if (local && (await audioHash(new Uint8Array(await local.arrayBuffer()))) === hash) continue
-        let bytes = files?.get(hash + '.mp3')
-        if (!bytes && files)
-          throw new Error(
-            'バックアップに必要な音声が含まれていません。元のZIPファイルを選んでください。',
-          )
-        if (!bytes) {
-          const response = await this.request('/api/narration-assets?hash=' + hash)
-          if (!response.ok)
-            throw new Error(
-              '音声を復元できませんでした。通信環境を確認して、もう一度お試しください。',
-            )
-          bytes = new Uint8Array(await response.arrayBuffer())
-        }
+        const bytes = files.get(hash + '.mp3')
+        if (!bytes) continue
         if ((await audioHash(bytes)) !== hash)
           throw new Error('バックアップの音声が破損しています。別のバックアップを選んでください。')
         await this.repository.saveAudio(id, new Blob([bytes as BlobPart], { type: 'audio/mpeg' }))

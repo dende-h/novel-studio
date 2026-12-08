@@ -20,6 +20,7 @@ import {
   hostedAssetVerdict,
   UserGameAssetSchema,
 } from '../../src/core/game/assets'
+import { GAME_FEATURES } from '../../src/core/game/features'
 import { type ClerkEnv, json, verifyMember } from './_lib/auth'
 import { decryptPart, encryptPart, importKey } from './_lib/crypto'
 
@@ -107,6 +108,9 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   }
   const asset = UserGameAssetSchema.safeParse(parsed)
   if (!asset.success || asset.data.id !== id) return json({ error: 'bad_request' }, 400)
+  if (!GAME_FEATURES.sprite && asset.data.kind === 'sprite') {
+    return json({ error: 'unsupported_kind' }, 400)
+  }
 
   const existing = await listIds(context.env.MEDIA, userId)
   const verdict = hostedAssetVerdict(

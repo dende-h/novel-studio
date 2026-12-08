@@ -52,7 +52,7 @@ export function GroveConflictDialog({
             <span className="block text-xs">
               「コトノハ-grove-
               の最新内容を取り込む」を選ぶと、本文・話・用語集・公開設定を最新に揃えます。
-              プロット・世界観設定・サウンドノベル演出など、コトノハ-leaf-
+              プロット・世界観設定・ビジュアルノベル演出など、コトノハ-leaf-
               独自のデータはそのまま残ります。
             </span>
           </DialogDescription>

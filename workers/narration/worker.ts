@@ -51,13 +51,13 @@ export class NarrationRunner extends DurableObject<Env> {
         /* D1 prevents a provider call being repeated after an unknown result. */
       }
     }
-    await Promise.all(Array.from({ length: parallel ? 4 : 1 }, runLane))
+    await Promise.all(Array.from({ length: parallel ? 2 : 1 }, runLane))
     if (done) {
       await this.ctx.storage.deleteAll()
       await this.ctx.storage.deleteAlarm()
       return
     }
-    await this.ctx.storage.setAlarm(Date.now() + (parallel && progressed ? 100 : 5000))
+    await this.ctx.storage.setAlarm(Date.now() + (parallel && progressed ? 500 : 5000))
   }
 }
 export default {

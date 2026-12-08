@@ -4,7 +4,7 @@ import type { Work } from '@/core/schema'
 
 // この版は効果音を隠している（features.ts）。音声を載せると v6 を名乗る仕組みはここで検証し続ける
 // （フラグが落ちていると音声は参照されず同梱もされない＝v5 以下のまま）
-vi.mock('@/core/game/features', () => ({ GAME_FEATURES: { se: true } }))
+vi.mock('@/core/game/features', () => ({ GAME_FEATURES: { se: true, bgm: true, sprite: true } }))
 
 /**
  * platform への直接投稿クライアント。

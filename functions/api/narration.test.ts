@@ -513,7 +513,7 @@ function multiSegmentPayload(count: number) {
   }
 }
 
-it('複数の一話ジョブでも共有の4枠を超えず、短い修正に1枠を残す', async () => {
+it('複数の一話ジョブでも共有の2枠を超えず、短い修正に1枠を残す', async () => {
   const { real, env } = setup()
   env.NARRATION_PARALLEL_GENERATION = '1'
   const left = multiSegmentPayload(5)
@@ -534,17 +534,17 @@ it('複数の一話ジョブでも共有の4枠を超えず、短い修正に1�
       }),
   )
   vi.stubGlobal('fetch', provider)
-  const bulk = Array.from({ length: 8 }, (_, i) => runJob(env, jobs[i % 2]!))
-  await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(4))
-  expect(real.rows("SELECT id FROM narration_takes WHERE state='generating'")).toHaveLength(4)
+  const bulk = Array.from({ length: 6 }, (_, i) => runJob(env, jobs[i % 2]!))
+  await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(2))
+  expect(real.rows("SELECT id FROM narration_takes WHERE state='generating'")).toHaveLength(2)
   const partial = runJob(env, jobs[2]!)
-  await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(5))
+  await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(3))
   const extra = await runJob(env, jobs[0]!)
   expect(await extra.json()).toMatchObject({ done: false, progressed: false })
   for (const complete of ongoing) complete()
   await Promise.all([...bulk, partial])
-  expect(real.rows("SELECT id FROM narration_takes WHERE state='ready'")).toHaveLength(5)
-  expect(await entitlement(env, 'user')).toMatchObject({ used: 30, reserved: 36 })
+  expect(real.rows("SELECT id FROM narration_takes WHERE state='ready'")).toHaveLength(3)
+  expect(await entitlement(env, 'user')).toMatchObject({ used: 18, reserved: 48 })
   real.close()
 })
 

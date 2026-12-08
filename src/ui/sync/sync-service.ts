@@ -696,7 +696,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
                     break
                   }
                   if (conflictIds.has(op.workId)) {
-                    await recordLost(op.workId, 'conflict', 'サウンドノベルの演出', currentJson)
+                    await recordLost(op.workId, 'conflict', 'ビジュアルノベルの演出', currentJson)
                   }
                 }
                 await deps.stagings.put(pulled)
@@ -905,7 +905,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
               await recordLost(
                 op.workId,
                 'remoteDelete',
-                'サウンドノベルの演出',
+                'ビジュアルノベルの演出',
                 canonicalJson(StagingSchema, cur),
               )
             }

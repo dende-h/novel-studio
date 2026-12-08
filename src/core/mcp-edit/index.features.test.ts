@@ -18,17 +18,41 @@ const work = (): Work => ({
  * 欄はスキーマに残るが、付けることはできない（外すのは通す＝以前の版で付いた分を掃除できる）。
  */
 describe('mcp-edit — 効果音を出さない版（GAME_FEATURES.se＝false）', () => {
-  it('この版のフラグは落ちている', () => {
+  it('この版のフラグは落ちている（se / bgm / sprite）', () => {
     expect(GAME_FEATURES.se).toBe(false)
+    expect(GAME_FEATURES.bgm).toBe(false)
+    expect(GAME_FEATURES.sprite).toBe(false)
   })
 
-  it('se / se_repeat は付けられない（空文字で外すのは通る）', () => {
+  it('se / se_repeat / bgm / sprites は付けられない（空文字で外すのは通る）', () => {
     expect(() =>
       setStagingCues([], [work()], 'w1', 'e1', [{ blockId: 'b1', se: 'preset:se/rain' }], [], 100),
     ).toThrow(/効果音（se）はいまは使えません/)
     expect(() =>
       setStagingCues([], [work()], 'w1', 'e1', [{ blockId: 'b1', seRepeat: 'loop' }], [], 100),
     ).toThrow(/効果音（se_repeat）はいまは使えません/)
+    expect(() =>
+      setStagingCues(
+        [],
+        [work()],
+        'w1',
+        'e1',
+        [{ blockId: 'b1', bgm: 'preset:bgm/bgm-calm-morning' }],
+        [],
+        100,
+      ),
+    ).toThrow(/BGM（bgm）はいまは使えません/)
+    expect(() =>
+      setStagingCues(
+        [],
+        [work()],
+        'w1',
+        'e1',
+        [{ blockId: 'b1', sprites: [{ position: 'center', character: '灯' }] }],
+        [],
+        100,
+      ),
+    ).toThrow(/立ち絵（sprites）はいまは使えません/)
 
     const before = [
       {
@@ -50,9 +74,9 @@ describe('mcp-edit — 効果音を出さない版（GAME_FEATURES.se＝false）
     expect(cleared.stagings[0]?.cues).toHaveLength(0)
   })
 
-  it('「変更する項目がありません」の案内に se を載せない', () => {
+  it('「変更する項目がありません」の案内に se / bgm / sprites を載せない', () => {
     expect(() => setStagingCues([], [work()], 'w1', 'e1', [{ blockId: 'b1' }], [], 100)).toThrow(
-      /scene_break \/ bg \/ bgm \/ transition \/ clear/,
+      /speaker \/ scene_break \/ bg \/ transition \/ clear/,
     )
   })
 })

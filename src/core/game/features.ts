@@ -8,13 +8,20 @@
 export interface GameFeatures {
   /**
    * 効果音（組み込みの合成 SE と、運営テンプレの音声ファイル）。
-   *
-   * 2026-09-02：合成音は聞いて品質が足りず、用意した mp3 は再配布不可だったため今回は見送り
-   * （D-GAME-SE-HOLD）。false のあいだは、演出エディタの効果音の欄と環境音のレーン・MCP の
-   * se / se_repeat・書き出しの `ses`・管理ページの効果音タブ・投稿とプレビューの音声取得が
-   * すべて出ない。保存済みの `Cue.se` は消さず、書き出しでは黙って読み飛ばす。
    */
   readonly se: boolean
+  /**
+   * BGM（運営テンプレの楽曲・ループ管理・Web Audio 再生）。
+   * ビジュアルノベル化（背景＋話者特化）により false で画面・MCP・書き出しから外す。
+   * 保存済みの `Cue.bgm` は消さず、書き出しでは黙って読み飛ばす。
+   */
+  readonly bgm: boolean
+  /**
+   * 立ち絵（席ごとの人物・表情管理、図鑑の立ち絵欄、立ち絵持ち込み）。
+   * ビジュアルノベル化により false で画面・MCP・書き出しから外す。
+   * 保存済みの `Cue.sprites` / `appear` / `expression` / `hideSprite` は消さず、書き出しでは黙って読み飛ばす。
+   */
+  readonly sprite: boolean
 }
 
-export const GAME_FEATURES: GameFeatures = { se: false }
+export const GAME_FEATURES: GameFeatures = { se: false, bgm: false, sprite: false }
