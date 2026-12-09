@@ -42,6 +42,10 @@ import { SettingsPage } from './components/SettingsPage/settings-page'
 import { SyncLostDialog } from './components/SyncLostDialog/sync-lost-dialog'
 import { SyncOnboarding } from './components/SyncOnboarding/sync-onboarding'
 import { useToast } from './components/Toast/toast'
+import {
+  UI_GUIDE_FLAG_KEY,
+  UiOnboardingDialog,
+} from './components/UiOnboardingDialog/ui-onboarding-dialog'
 import { useAutoBackup } from './hooks/use-auto-backup'
 import { useAutoSync } from './hooks/use-auto-sync'
 import { useHashRoute } from './hooks/use-hash-route'
@@ -181,6 +185,21 @@ function RootRoutes({ store }: RootProps) {
   const isStaff = useIsStaff(route === ADMIN_TEMPLATES_ROUTE)
   // 初回のみ保存の仕組みを一度だけ説明する（思想の共有）。立てたら再表示しない。
   const [onboarded, markOnboarded] = useLocalFlag('ns-onboarded')
+  // 新しい画面の使い方ガイド（初回のみ自動表示。設定・ヘルプからいつでも再表示可能）。
+  const [uiGuideSeen, markUiGuideSeen] = useLocalFlag(UI_GUIDE_FLAG_KEY)
+  // まったくの新規ユーザーは FirstRunDialog と連続表示にならないよう、執筆画面へ入ったタイミングで案内する。
+  const [deferGuideUntilWrite] = useState(() => !onboarded)
+  const [uiGuideManualOpen, setUiGuideManualOpen] = useState(false)
+  const openUiGuide = useCallback(() => setUiGuideManualOpen(true), [])
+  const closeUiGuide = useCallback(() => {
+    setUiGuideManualOpen(false)
+    markUiGuideSeen()
+  }, [markUiGuideSeen])
+  const autoOpenUiGuide =
+    onboarded &&
+    !uiGuideSeen &&
+    (deferGuideUntilWrite ? path === '/write' : path === '/' || path === '/write')
+  const uiGuideOpen = uiGuideManualOpen || autoOpenUiGuide
   const getTokenRef = useRef(getToken)
   getTokenRef.current = getToken
   // 子（ダイアログ・effect）へ渡す安定した参照。毎レンダーで新関数を渡すと子の useEffect が
@@ -437,8 +456,13 @@ function RootRoutes({ store }: RootProps) {
     }
 
     if (route === '/settings' || route === '/settings/notifications')
-      return <SettingsPage showNotifications={route.endsWith('/notifications')} />
-    if (route === '/help') return <HelpPage />
+      return (
+        <SettingsPage
+          showNotifications={route.endsWith('/notifications')}
+          onOpenUiGuide={openUiGuide}
+        />
+      )
+    if (route === '/help') return <HelpPage onOpenUiGuide={openUiGuide} />
     if (route === '/sites') return <PostingSitesPage />
 
     // AI（MCP）からの接続要求に許可を出す画面。`/api/oauth/authorize` がここへ 302 で送る。
@@ -718,6 +742,7 @@ function RootRoutes({ store }: RootProps) {
   return (
     <McpUpdateContext.Provider value={mcpUpdateContextValue}>
       {renderRoute()}
+      <UiOnboardingDialog open={uiGuideOpen} onClose={closeUiGuide} />
       {mcpUpdateService && (
         <AiPullDialog
           key={userId}

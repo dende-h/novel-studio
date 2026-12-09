@@ -210,9 +210,9 @@ Cloudflare Pages Functions
 - **入出力**: `ImportPage/`（`#/import` 単独ページ：原稿取り込み・バックアップ復元 `backup-import-panel.tsx`・`import-route.tsx`）, `ExportPage/`（`#/export` 単独ページ：投稿先のページ内プレビュー・ファイル書き出し・`export-route.tsx`）, `ExportDialog/`, `ImportDialog/`（JSON バックアップ）, `TextImportDialog/`（1話差し替え `episode-import-dialog.tsx`・見出し分割 `manuscript-episodes.ts`・プレビュー `import-preview.tsx`）, `BackupDialog/`, `CloudBackupDialog/`, `AiPullDialog/`
 - **同期/課金**: `SyncOnboarding/`, `SyncLostDialog/`, `RestoreGrace/`, `McpConnectDialog/`, `SaveStateIndicator/`, `BackupNudgeDialog/`
 - **掲示板（遅延ロード・未ログインでも読める）**: `BoardPage/`（`board-page.tsx` 一覧 ／ `thread-view.tsx` スレ詳細 ／ `thread-list.tsx` `board-body.tsx` `link-card.tsx` `poll-card.tsx` `name-dialog.tsx` `new-thread-dialog.tsx` `report-dialog.tsx` `staff-controls.tsx` `event-view.tsx` `event-form-dialog.tsx`）、通知ベル・一覧・サイドバーは `src/ui/components/BoardNotifications/`
-- **その他**: `ActivityPage/`, `IdeaboxPage/`, `PublishPage/`, `SettingsPage/`（staff には管理ページの入口）, `HelpPage/`, `PostingSitesPage/`（小説投稿サイトの紹介・`PageLayout` の一枚もの）, `ProfileDialog/`, `FirstRunDialog/`
+- **その他**: `ActivityPage/`, `IdeaboxPage/`, `PublishPage/`, `SettingsPage/`（テーマ・サイドバー表示・本文サイズ・通知・ガイド再表示・staff には管理ページの入口）, `HelpPage/`, `PostingSitesPage/`（小説投稿サイトの紹介・`PageLayout` の一枚もの）, `ProfileDialog/`, `FirstRunDialog/`, `UiOnboardingDialog/`（UI/UX 改善点の 5 ステップ操作ガイド・サイドバー 3 スタイルのライブ切替付き）
 - **運営だけ（遅延ロード）**: `AdminTemplatesPage/`（テンプレ素材の管理：背景・立ち絵・BGM のタブ（効果音は `GAME_FEATURES.se` が立つと出る）。ドロップで一括投入＝ファイル名からキー・画像はブラウザで WebP/サムネ/tone・音声はそのまま長さだけ測る・表示名/分類/時間帯/非表示・BGM のループ区間（秒）・TSV の一括取り込み・音は試聴）
-- **共通**: `AppShell/`, `PageLayout/`, `SideNav/`, `TopAppBar/`, `ResizeHandle/`（ペイン境界のドラッグ幅調整ハンドル）, `McpUpdateButton/`（全画面ヘッダ共通の AI/MCP 未取り込み更新バッジ）, `SaveStatus/`（執筆中の保存状態）、`WritingModeControls/`（集中・追従・全画面）、`Toast/`, `ConfirmDialog/`, `ErrorBoundary/`
+- **共通**: `AppShell/`, `PageLayout/`, `SideNav/`（作品モードは設定の `sidebarLayout` で標準・コンパクト・タブの 3 方式を切替・単一スクロール）, `TopAppBar/`, `ResizeHandle/`（ペイン境界のドラッグ幅調整ハンドル）, `McpUpdateButton/`（全画面ヘッダ共通の AI/MCP 未取り込み更新バッジ）, `SaveStatus/`（執筆中の保存状態）、`WritingModeControls/`（集中・追従・全画面）、`Toast/`, `ConfirmDialog/`, `ErrorBoundary/`
 - `components/ui/` = shadcn/ui コピー品（**biome の lint 対象外**・手を入れない）→ 中身は次節のカタログ参照
 
 ### 共通部品カタログ — **新しく作る前に必ずここを見る**

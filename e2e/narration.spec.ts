@@ -67,6 +67,7 @@ test('専用画面でブロックごとの指示を保存し、再読込後も�
   await page.goto('/')
   await page.evaluate(async (title) => {
     localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
     const request = indexedDB.open('novel-studio', 1)
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       request.onsuccess = () => resolve(request.result)
@@ -235,6 +236,7 @@ test('ひとり朗読専用で1ブロックずつ選択でき、複数話者UI�
   await page.goto('/')
   await page.evaluate(async (title) => {
     localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
     const req = indexedDB.open('novel-studio', 1)
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       req.onsuccess = () => resolve(req.result)
@@ -366,6 +368,7 @@ test('1ブロック単位で生成・再生し、再生成で即座に上書き�
   await page.goto('/')
   await page.evaluate(async (title) => {
     localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
     const request = indexedDB.open('novel-studio', 1)
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       request.onsuccess = () => resolve(request.result)
@@ -519,6 +522,7 @@ test('分割済みの旧セリフ音声を保持し、一話再生成で一つ�
   await page.evaluate(
     async ({ work, record }) => {
       localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
       localStorage.setItem('ns-narration-consent', '1')
       const req = indexedDB.open('novel-studio', 1)
       const db = await new Promise<IDBDatabase>((resolve) => {
@@ -655,6 +659,7 @@ test('モデルを切り替えても採用済み音声を維持し、話ごと�
   await page.evaluate(
     async ({ work, record }) => {
       localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
       localStorage.setItem('ns-narration-consent', '1')
       const request = indexedDB.open('novel-studio', 1)
       const db = await new Promise<IDBDatabase>((resolve) => {

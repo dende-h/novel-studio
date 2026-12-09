@@ -33,6 +33,7 @@ const member = {
 
 beforeEach(() => {
   localStorage.setItem('ns-onboarded', '1')
+  localStorage.setItem('ns-ui-guide-v1', '1')
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => new Response('{}', { status: 404 })),

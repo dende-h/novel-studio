@@ -6,7 +6,10 @@ const fixtures = resolve('docs/specs/posting-import-fixtures')
 const fixture = (path: string) => resolve(fixtures, path)
 
 async function openImport(page: Page) {
-  await page.addInitScript(() => localStorage.setItem('ns-onboarded', '1'))
+  await page.addInitScript(() => {
+    localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
+  })
   await page.goto('/')
   await page.getByRole('button', { name: '原稿を取り込む' }).click()
   await expect(page).toHaveURL(/#\/import/)
@@ -97,7 +100,10 @@ test('フォルダの相対パスとPDF・EPUBの話順をプレビューする'
 })
 
 test('ログイン不要の変換から原稿を引き継いで、単話の取込・取消・書き出しができる', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('ns-onboarded', '1'))
+  await page.addInitScript(() => {
+    localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
+  })
   await page.goto('/')
   await page
     .getByRole('navigation', { name: 'メインメニュー' })

@@ -18,6 +18,7 @@ test('朗読の設定をZIPで書き出し、新しいブラウザへオフラ�
   await page.evaluate(
     async ({ record, audio }) => {
       localStorage.setItem('ns-onboarded', '1')
+      localStorage.setItem('ns-ui-guide-v1', '1')
       const req = indexedDB.open('novel-studio', 1)
       const db = await new Promise<IDBDatabase>((resolve) => {
         req.onsuccess = () => resolve(req.result)
@@ -47,7 +48,10 @@ test('朗読の設定をZIPで書き出し、新しいブラウザへオフラ�
   const context = await browser.newContext()
   const other = await context.newPage()
   await other.goto('/')
-  await other.evaluate(() => localStorage.setItem('ns-onboarded', '1'))
+  await other.evaluate(() => {
+    localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
+  })
   await other.reload()
   await other.getByRole('button', { name: 'データ管理' }).click()
   await other.getByText('バックアップを取り込み', { exact: true }).click()

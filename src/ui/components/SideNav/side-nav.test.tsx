@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setSidebarLayout } from '@/ui/hooks/use-preferences'
 import { SideNav } from './side-nav'
 
 // 作品を開いている（エディタ）状態の基本 props。
@@ -15,6 +16,11 @@ const baseProps = {
 }
 
 describe('SideNav（サイドバー）', () => {
+  afterEach(() => {
+    localStorage.clear()
+    setSidebarLayout('list')
+  })
+
   it('話サブリストを表示し、選択を発火する', () => {
     const onSelectEpisode = vi.fn()
     render(
@@ -254,5 +260,67 @@ describe('SideNav（サイドバー）', () => {
   it('投稿先未設定のビルド（platformHref なし）では grove リンクを出さない', () => {
     render(<SideNav active="collection" onNavigateCollection={() => {}} />)
     expect(screen.queryByRole('link', { name: 'コトノハ-grove-' })).toBeNull()
+  })
+
+  it('標準レイアウト（list）で「設定・構想」を折りたたむと項目を隠し、状態が保存される', () => {
+    render(
+      <SideNav
+        {...baseProps}
+        onNavigatePlot={() => {}}
+        onNavigateOutline={() => {}}
+        episodes={[{ id: 'e1', title: '第一話' }]}
+      />,
+    )
+    expect(screen.getByRole('button', { name: '用語集' })).toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: /設定・構想/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: '用語集' })).toBeNull()
+    expect(localStorage.getItem('ns-nav-planning-open')).toBe('0')
+  })
+
+  it('コンパクトレイアウト（compact）は道具を上部に並べて原稿を専用スクロール領域に出す', () => {
+    setSidebarLayout('compact')
+    const onNavigateGlossary = vi.fn()
+    render(
+      <SideNav
+        {...baseProps}
+        onNavigateGlossary={onNavigateGlossary}
+        onNavigatePlot={() => {}}
+        episodes={[{ id: 'e1', title: '第一話' }]}
+      />,
+    )
+    const nav = screen.getByRole('navigation', { name: 'メインメニュー' })
+    expect(nav).toHaveAttribute('data-sidebar-layout', 'compact')
+    expect(screen.getByText('原稿')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '第一話' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '用語集' }))
+    expect(onNavigateGlossary).toHaveBeenCalledTimes(1)
+  })
+
+  it('タブレイアウト（tabs）は「原稿」と「道具」をタブで切り替えられる', () => {
+    setSidebarLayout('tabs')
+    const onNavigateGlossary = vi.fn()
+    render(
+      <SideNav
+        {...baseProps}
+        active="episodes"
+        onNavigateGlossary={onNavigateGlossary}
+        episodes={[{ id: 'e1', title: '第一話' }]}
+      />,
+    )
+    const nav = screen.getByRole('navigation', { name: 'メインメニュー' })
+    expect(nav).toHaveAttribute('data-sidebar-layout', 'tabs')
+    expect(screen.getByRole('button', { name: '第一話' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '用語集' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: '道具' }))
+    expect(screen.getByRole('button', { name: '用語集' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '第一話' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: /原稿/ }))
+    expect(screen.getByRole('button', { name: '第一話' })).toBeInTheDocument()
   })
 })

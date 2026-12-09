@@ -14,6 +14,7 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     try {
       localStorage.setItem('ns-onboarded', '1')
+      localStorage.setItem('ns-ui-guide-v1', '1')
     } catch {}
   })
 })

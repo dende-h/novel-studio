@@ -20,7 +20,11 @@ const openSearch = async (page: Page) => {
 }
 
 export async function workSearchFlow(page: Page, mobile: boolean) {
-  await page.addInitScript(() => { localStorage.setItem('ns-onboarded', '1'); localStorage.setItem('ns-reading-size', 'large') })
+  await page.addInitScript(() => {
+    localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
+    localStorage.setItem('ns-reading-size', 'large')
+  })
   await page.goto('/')
   await openNav(page, mobile)
   await page.getByRole('button', { name: '新しい作品', exact: true }).click()
@@ -110,7 +114,10 @@ export async function workSearchFlow(page: Page, mobile: boolean) {
 
 
 export async function protectedReferenceFlow(page: Page, mobile: boolean) {
-  await page.addInitScript(() => localStorage.setItem('ns-onboarded', '1'))
+  await page.addInitScript(() => {
+    localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
+  })
   await page.goto('/')
   await openNav(page, mobile)
   await page.getByRole('button', { name: '新しい作品', exact: true }).click()
@@ -163,7 +170,10 @@ export async function protectedReferenceFlow(page: Page, mobile: boolean) {
 
 
 export async function individualEpisodeFlow(page: Page, mobile: boolean) {
-  await page.addInitScript(() => localStorage.setItem('ns-onboarded', '1'))
+  await page.addInitScript(() => {
+    localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
+  })
   await page.goto('/')
   await openNav(page, mobile)
   await page.getByRole('button', { name: '新しい作品', exact: true }).click()
