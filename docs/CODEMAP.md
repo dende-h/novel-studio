@@ -212,7 +212,7 @@ Cloudflare Pages Functions
 - **掲示板（遅延ロード・未ログインでも読める）**: `BoardPage/`（`board-page.tsx` 一覧 ／ `thread-view.tsx` スレ詳細 ／ `thread-list.tsx` `board-body.tsx` `link-card.tsx` `poll-card.tsx` `name-dialog.tsx` `new-thread-dialog.tsx` `report-dialog.tsx` `staff-controls.tsx` `event-view.tsx` `event-form-dialog.tsx`）、通知ベル・一覧・サイドバーは `src/ui/components/BoardNotifications/`
 - **その他**: `ActivityPage/`, `IdeaboxPage/`, `PublishPage/`, `SettingsPage/`（staff には管理ページの入口）, `HelpPage/`, `PostingSitesPage/`（小説投稿サイトの紹介・`PageLayout` の一枚もの）, `ProfileDialog/`, `FirstRunDialog/`
 - **運営だけ（遅延ロード）**: `AdminTemplatesPage/`（テンプレ素材の管理：背景・立ち絵・BGM のタブ（効果音は `GAME_FEATURES.se` が立つと出る）。ドロップで一括投入＝ファイル名からキー・画像はブラウザで WebP/サムネ/tone・音声はそのまま長さだけ測る・表示名/分類/時間帯/非表示・BGM のループ区間（秒）・TSV の一括取り込み・音は試聴）
-- **共通**: `AppShell/`, `PageLayout/`, `SideNav/`, `TopAppBar/`, `McpUpdateButton/`（全画面ヘッダ共通の AI/MCP 未取り込み更新バッジ）, `SaveStatus/`（執筆中の保存状態）、`WritingModeControls/`（集中・追従・全画面）、`Toast/`, `ConfirmDialog/`, `ErrorBoundary/`
+- **共通**: `AppShell/`, `PageLayout/`, `SideNav/`, `TopAppBar/`, `ResizeHandle/`（ペイン境界のドラッグ幅調整ハンドル）, `McpUpdateButton/`（全画面ヘッダ共通の AI/MCP 未取り込み更新バッジ）, `SaveStatus/`（執筆中の保存状態）、`WritingModeControls/`（集中・追従・全画面）、`Toast/`, `ConfirmDialog/`, `ErrorBoundary/`
 - `components/ui/` = shadcn/ui コピー品（**biome の lint 対象外**・手を入れない）→ 中身は次節のカタログ参照
 
 ### 共通部品カタログ — **新しく作る前に必ずここを見る**
@@ -254,6 +254,7 @@ Cloudflare Pages Functions
 | 執筆中の保存状態 | `SaveStatus`（`src/ui/components/SaveStatus/save-status.tsx`、`SaveState`。集中時は `alwaysLabel` で狭幅でも文字を表示） | — |
 | 作品/話のナビゲーション | `SideNav` / `TopAppBar` | — |
 | AI/MCP 未取り込み更新の全画面通知ボタン | `McpUpdateButton`（`src/ui/components/McpUpdateButton/mcp-update-button.tsx`） | ページごとの個別実装 |
+| ペイン境界のドラッグ幅調整ハンドル | `ResizeHandle`（`src/ui/components/ResizeHandle/resize-handle.tsx`） | ペインごとの自前ポインタ処理 |
 | 軽量なケバブメニュー（Radix 不使用の作例） | `ProjectMenu`（`src/ui/components/Library/project-menu.tsx`） | — |
 
 **フック `src/ui/hooks/`**（React ライフサイクル依存のものだけを置く）
@@ -266,6 +267,7 @@ Cloudflare Pages Functions
 / `useProofreadRecord`（`use-proofread-record.ts`・1 話ぶんの推敲の判断の読み書き・sync-applied で読み直し） / `useNameDismissals`（`use-name-dismissals.ts`・推敲で外した語の読み書き・sync-applied で読み直し） / `useProofreadRules`（`use-proofread-rules.ts`・推敲の作品の決まりの読み書き・sync-applied で読み直し） / `useMorphAnalyzer`（`use-morph-analyzer.ts`・推敲画面の解析 Worker の起動停止と状態）
 / `usePenName` `useOpenProfile` `useAccountPenNameSync` `useSaveProfile`（+ `PenNameContext` `ProfileEditContext`・`use-pen-name.ts`）
 / `useMcpUpdate`（+ `McpUpdateContext`・`use-mcp-update-context.ts`）
+/ `useSidebarWidth` `useEditorRatio`（`use-pane-sizes.ts`・サイドバー幅 `ns-sidebar-width`・本文比率 `ns-editor-ratio` の永続化）
 / `useBackupMarks`（+ `markLocalBackup` `markCloudBackup` `readBackupMarks`） / `readNudgeAck` `acknowledgeNudge`
 / `useSerialSave`（`use-serial-save.ts`・最新値へ fn を積み保存を直列化する変更経路。描画時点の値へ当てて保存しない＝プロット画面が使用）
 
@@ -292,7 +294,7 @@ Cloudflare Pages Functions
 |---|---|
 | `_api/` | サーバ呼び出しの薄いクライアント（`sync` `backup` `billing` `publish` `grove` `author` `mcp` `board` `game-assets` `game-templates`＝目録/実体の取得と staff の管理 API） |
 | `_utils/` | 純関数（`caretCoordinates` `focus-when-ready` `imageResizer` `exporters` `download` `format` `clipboard` `cover-tone` `audioMeta`＝音声ファイルの data URL 化と長さ計測・`sePlayer`＝効果音の試聴・`bgmPlayer`＝BGM の試聴（Web Audio・ループ区間つき・トグルで 1 曲だけ）） |
-| `hooks/` | React ライフサイクル依存のみ（`use-autosave` `use-auto-sync` `use-auto-backup` `use-live-snapshot` `use-preferences` `use-proofread-prefs` `use-proofread-record` `use-name-dismissals` `use-proofread-rules` `use-morph-analyzer` `use-narrow` `use-keyboard-inset` `use-pen-name` `use-mcp-update-context` `use-staff`＝運営か・`enabled` のときだけ `/api/board/me` を見る 等） |
+| `hooks/` | React ライフサイクル依存のみ（`use-autosave` `use-auto-sync` `use-auto-backup` `use-live-snapshot` `use-preferences` `use-proofread-prefs` `use-proofread-record` `use-name-dismissals` `use-proofread-rules` `use-morph-analyzer` `use-narrow` `use-keyboard-inset` `use-pen-name` `use-mcp-update-context` `use-pane-sizes` `use-staff`＝運営か・`enabled` のときだけ `/api/board/me` を見る 等） |
 | `sync/` | 同期クライアント。`src/ui/sync/sync-service.ts` が本体（約1,200行・rawハッシュキャッシュ＋上限付き並列実行）・`sync-gate` `sync-status` `sync-touch` |
 | `src/ui/backup/backup-service.ts` | クラウド全体バックアップの実行 |
 | `game/` | 持ち込み素材のクラウド保管の配線（`asset-hosting.ts`＝API 結線と下り取り込み `pullHostedAssets`。ローカルが正・上りは追加時と明示操作のみ）／運営テンプレの目録を画面へ配る `template-catalog.ts`（`useTemplateCatalog`＝アプリで1つの `useSyncExternalStore`・localStorage に控え、`templateBgSrc` `templateSpriteSrc`、`resolveTemplateBackgrounds` `resolveTemplateSes` `resolveTemplateBgms`＝演出譜が指す目録の実体を素材の形にして書き出し・投稿へ、`templateSpriteDataUrl`） |

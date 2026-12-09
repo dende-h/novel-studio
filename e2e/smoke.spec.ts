@@ -601,3 +601,54 @@ test('小説では本文の下に推敲チェックを出さず、執筆画面�
   await expect(page.getByRole('button', { name: /直すと決めた箇所/ })).toHaveCount(0)
   expect(heavy).toEqual([])
 })
+
+test('サイドバーと本文・プレビューの幅をドラッグで変更でき、再読込後も保持されダブルクリックで戻る', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  await createWork(page, '幅調整E2E')
+  await openWriter(page, '幅調整E2E')
+  await addEpisode(page, '第一話')
+
+  const nav = page.getByRole('navigation', { name: 'メインメニュー' })
+  const sidebarHandle = page.getByRole('separator', { name: 'サイドバーの幅を調整' })
+  const splitHandle = page.getByRole('separator', { name: '本文とプレビューの幅を調整' })
+  const editor = page.getByRole('textbox', { name: '本文' })
+
+  const initialNavWidth = (await nav.boundingBox())?.width ?? 0
+  const initialEditorWidth = (await editor.boundingBox())?.width ?? 0
+
+  // サイドバーを右へ 80px ドラッグ
+  const shBox = (await sidebarHandle.boundingBox())!
+  await page.mouse.move(shBox.x + shBox.width / 2, shBox.y + shBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(shBox.x + 80, shBox.y + shBox.height / 2, { steps: 5 })
+  await page.mouse.up()
+  const resizedNavWidth = (await nav.boundingBox())?.width ?? 0
+  expect(resizedNavWidth).toBeGreaterThan(initialNavWidth + 50)
+
+  // 本文・プレビュー境界を左へ 120px ドラッグ（本文を狭め、プレビューを広げる）
+  const spBox = (await splitHandle.boundingBox())!
+  await page.mouse.move(spBox.x + spBox.width / 2, spBox.y + spBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(spBox.x - 120, spBox.y + spBox.height / 2, { steps: 5 })
+  await page.mouse.up()
+  const resizedEditorWidth = (await editor.boundingBox())?.width ?? 0
+  expect(resizedEditorWidth).toBeLessThan(initialEditorWidth - 80)
+
+  // 再読込後もライブラリ・執筆画面の両方で幅が保持される
+  await page.goto('/')
+  await page.reload()
+  await expect(nav).toBeVisible()
+  expect(Math.abs(((await nav.boundingBox())?.width ?? 0) - resizedNavWidth)).toBeLessThan(4)
+  await openWriter(page, '幅調整E2E')
+  await expect(editor).toBeVisible()
+  expect(Math.abs(((await editor.boundingBox())?.width ?? 0) - resizedEditorWidth)).toBeLessThan(4)
+
+  // ダブルクリックで初期幅に戻る
+  await sidebarHandle.dblclick()
+  expect(Math.abs(((await nav.boundingBox())?.width ?? 0) - initialNavWidth)).toBeLessThan(4)
+  await splitHandle.dblclick()
+  expect(Math.abs(((await editor.boundingBox())?.width ?? 0) - initialEditorWidth)).toBeLessThan(4)
+})

@@ -43,6 +43,7 @@ import { GlossaryView } from '@/ui/components/GlossaryView/glossary-view'
 import { HistoryPanel } from '@/ui/components/HistoryPanel/history-panel'
 import { PlotPeek } from '@/ui/components/PlotPeek/plot-peek'
 import { PreviewPane, type PreviewPosition } from '@/ui/components/PreviewPane/preview-pane'
+import { ResizeHandle } from '@/ui/components/ResizeHandle/resize-handle'
 import { SHEET_PRESETS } from '@/ui/components/ScriptSheet/script-sheet'
 import { ScriptSheetView } from '@/ui/components/ScriptSheet/script-sheet-view'
 import { SideNav } from '@/ui/components/SideNav/side-nav'
@@ -61,6 +62,7 @@ import { useAutosave } from '@/ui/hooks/use-autosave'
 import { useEditorStore } from '@/ui/hooks/use-editor-store'
 import type { NameDismissalRepo } from '@/ui/hooks/use-name-dismissals'
 import { useIsNarrow } from '@/ui/hooks/use-narrow'
+import { EDITOR_RATIO_MAX, EDITOR_RATIO_MIN, useEditorRatio } from '@/ui/hooks/use-pane-sizes'
 import { useOpenProfile } from '@/ui/hooks/use-pen-name'
 import { type ProofreadRecordRepo, useProofreadRecord } from '@/ui/hooks/use-proofread-record'
 import type { ProofreadRulesRepo } from '@/ui/hooks/use-proofread-rules'
@@ -228,6 +230,12 @@ export function App({
   const [editEntryId, setEditEntryId] = useState<string | null>(null)
   // ツールバーの記法ボタンから本文へ挿入するためのハンドル（選択範囲は EditorPane が持つ）。
   const editorRef = useRef<EditorPaneHandle>(null)
+  const splitRef = useRef<HTMLDivElement>(null)
+  const {
+    ratio: editorRatio,
+    setRatio: setEditorRatio,
+    resetRatio: resetEditorRatio,
+  } = useEditorRatio()
   const searchButtonRef = useRef<HTMLButtonElement>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: ストアの検索元は本文・話の更新時に再取得する
   const searchSources = useMemo(
@@ -983,11 +991,16 @@ export function App({
                 </div>
               </div>
 
-              {/* 本文＋プレビュー。lg 以上は従来どおり横並び、lg 未満は pane で切り替える（D-EDIT-2）。 */}
-              <div className="flex min-h-0 flex-1">
+              {/* 本文＋プレビュー。lg 以上はドラッグで幅を調整可能な横並び、lg 未満は pane で切り替える（D-EDIT-2）。 */}
+              <div ref={splitRef} className="flex min-h-0 flex-1">
                 <div
+                  style={
+                    !narrow && !focusMode
+                      ? { flexGrow: editorRatio * 100, flexShrink: 1, flexBasis: 0 }
+                      : undefined
+                  }
                   className={cn(
-                    'relative flex min-w-0 flex-[1.3_1_0%] flex-col border-outline-variant/30 lg:border-r',
+                    'relative flex min-w-0 flex-[1.3_1_0%] flex-col',
                     pane !== 'editor' && !focusMode && 'max-lg:hidden',
                     focusMode && 'border-r-0! bg-surface-container-lowest',
                   )}
@@ -1083,7 +1096,26 @@ export function App({
                     </div>
                   ) : null}
                 </div>
+                <ResizeHandle
+                  label="本文とプレビューの幅を調整"
+                  value={Math.round(editorRatio * 100)}
+                  min={Math.round(EDITOR_RATIO_MIN * 100)}
+                  max={Math.round(EDITOR_RATIO_MAX * 100)}
+                  onDrag={(clientX) => {
+                    const rect = splitRef.current?.getBoundingClientRect()
+                    if (!rect || rect.width <= 0) return
+                    setEditorRatio((clientX - rect.left) / rect.width)
+                  }}
+                  onStep={(dir) => setEditorRatio(editorRatio + dir * 0.03)}
+                  onReset={resetEditorRatio}
+                  className={cn('max-lg:hidden', focusMode && 'hidden!')}
+                />
                 <div
+                  style={
+                    !narrow && !focusMode
+                      ? { flexGrow: (1 - editorRatio) * 100, flexShrink: 1, flexBasis: 0 }
+                      : undefined
+                  }
                   className={cn(
                     'flex min-w-0 flex-[1_1_0%] flex-col',
                     pane !== 'preview' && 'max-lg:hidden',
