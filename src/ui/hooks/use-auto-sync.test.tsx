@@ -152,4 +152,36 @@ describe('useAutoSync のトリガ', () => {
     expect(reconcile).not.toHaveBeenCalled()
     expect(poll).not.toHaveBeenCalled()
   })
+
+  it('subscribePersist を持つストアでは UI 表示だけの変化で再同期しない', () => {
+    const uiListeners = new Set<() => void>()
+    const persistListeners = new Set<() => void>()
+    const store = {
+      subscribe: (l: () => void) => {
+        uiListeners.add(l)
+        return () => uiListeners.delete(l)
+      },
+      subscribePersist: (l: () => void) => {
+        persistListeners.add(l)
+        return () => persistListeners.delete(l)
+      },
+    } as unknown as EditorStore
+    const { service, reconcile } = makeService()
+    renderHook(() => useAutoSync(store, service, true))
+    reconcile.mockClear()
+
+    // 下書き入力・画面切替・pull 後の init など UI 通知だけは同期を起こさない
+    act(() => {
+      for (const l of uiListeners) l()
+    })
+    act(() => vi.advanceTimersByTime(3_000))
+    expect(reconcile).not.toHaveBeenCalled()
+
+    // 永続化を伴う変更だけ 1.5 秒後に reconcile する
+    act(() => {
+      for (const l of persistListeners) l()
+    })
+    act(() => vi.advanceTimersByTime(1_500))
+    expect(reconcile).toHaveBeenCalledTimes(1)
+  })
 })

@@ -192,7 +192,7 @@ Cloudflare Pages Functions
 | `src/ui/notation-converter.tsx` | Viteの独立入口 `/notation-converter/`。ブラウザ内で原稿を変換し、任意で取り込みページ（`#/import`）に引き継ぐ |
 | `src/ui/Root.tsx` | **ハッシュルーティングの分岐点**（下表）。リポジトリ生成と会員判定の配線 |
 | `src/ui/App.tsx` | 執筆画面本体（`#/write`）。エディタ・プレビュー・用語集・履歴パネル・推敲画面への入口と「直す箇所」の統括。**約1,200行 / 最も密度が高い** |
-| `src/ui/store/editorStore.ts` | 自前ストア。`getSnapshot`/`subscribe` + 作品・話・用語集・ゴミ箱・プロフィール、作品操作キュー・`workOperation`・`getSearchSources`・`replaceWorkMatches`・`navigateWorkMatch` |
+| `src/ui/store/editorStore.ts` | 自前ストア。`getSnapshot`/`subscribe`/`subscribePersist`（永続化を伴う変更だけ通知） + 作品・話・用語集・ゴミ箱・プロフィール、作品操作キュー・`workOperation`・`getSearchSources`・`replaceWorkMatches`・`navigateWorkMatch` |
 | `src/ui/store/createDefaultStore.ts` | 本番のリポジトリ配線（`createDefaultProofreadRepository` `createDefaultNameDismissalRepository` `createDefaultProofreadRulesRepository` ほか） |
 | `src/ui/hooks/use-editor-store.ts` | `useSyncExternalStore` の薄いラッパ |
 
@@ -293,7 +293,7 @@ Cloudflare Pages Functions
 | `_api/` | サーバ呼び出しの薄いクライアント（`sync` `backup` `billing` `publish` `grove` `author` `mcp` `board` `game-assets` `game-templates`＝目録/実体の取得と staff の管理 API） |
 | `_utils/` | 純関数（`caretCoordinates` `focus-when-ready` `imageResizer` `exporters` `download` `format` `clipboard` `cover-tone` `audioMeta`＝音声ファイルの data URL 化と長さ計測・`sePlayer`＝効果音の試聴・`bgmPlayer`＝BGM の試聴（Web Audio・ループ区間つき・トグルで 1 曲だけ）） |
 | `hooks/` | React ライフサイクル依存のみ（`use-autosave` `use-auto-sync` `use-auto-backup` `use-live-snapshot` `use-preferences` `use-proofread-prefs` `use-proofread-record` `use-name-dismissals` `use-proofread-rules` `use-morph-analyzer` `use-narrow` `use-keyboard-inset` `use-pen-name` `use-mcp-update-context` `use-staff`＝運営か・`enabled` のときだけ `/api/board/me` を見る 等） |
-| `sync/` | 同期クライアント。`src/ui/sync/sync-service.ts` が本体（約800行）・`sync-gate` `sync-status` `sync-touch` |
+| `sync/` | 同期クライアント。`src/ui/sync/sync-service.ts` が本体（約1,200行・rawハッシュキャッシュ＋上限付き並列実行）・`sync-gate` `sync-status` `sync-touch` |
 | `src/ui/backup/backup-service.ts` | クラウド全体バックアップの実行 |
 | `game/` | 持ち込み素材のクラウド保管の配線（`asset-hosting.ts`＝API 結線と下り取り込み `pullHostedAssets`。ローカルが正・上りは追加時と明示操作のみ）／運営テンプレの目録を画面へ配る `template-catalog.ts`（`useTemplateCatalog`＝アプリで1つの `useSyncExternalStore`・localStorage に控え、`templateBgSrc` `templateSpriteSrc`、`resolveTemplateBackgrounds` `resolveTemplateSes` `resolveTemplateBgms`＝演出譜が指す目録の実体を素材の形にして書き出し・投稿へ、`templateSpriteDataUrl`） |
 | `plot/` | プロットの表示ヘルパ（React 非依存・`beat-ui.ts` に `STATUS_UI` `LINE_PALETTE` `lineColorOf` `beatStripeColor` `plainOf` `fmtCount`）。プロット画面と執筆画面のパネルで色・表記を揃える |

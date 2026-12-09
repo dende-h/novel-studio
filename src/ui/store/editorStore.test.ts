@@ -1269,3 +1269,41 @@ it('形式変更を保存し、小説に戻すとキーを消す（他欄は据�
   expect(store.getSnapshot().work).not.toHaveProperty('format')
   expect(store.getSnapshot().work?.author).toBe('著者')
 })
+
+it('subscribePersist は永続化を伴う変更だけで発火し、下書き入力や再読込では発火しない', async () => {
+  const store = makeStore()
+  const persisted = vi.fn()
+  const unsub = store.subscribePersist?.(persisted)
+
+  await store.init()
+  expect(persisted).not.toHaveBeenCalled()
+
+  await store.createWork('テスト作品')
+  expect(persisted).toHaveBeenCalledTimes(1)
+  const id = store.getSnapshot().work?.id ?? ''
+
+  await store.createEpisode('第一話')
+  expect(persisted).toHaveBeenCalledTimes(2)
+  const epId = store.getSnapshot().currentEpisodeId ?? ''
+
+  // 未保存の下書き入力・画面切替・再読込では発火しない
+  persisted.mockClear()
+  store.setDraft('入力中の本文')
+  await store.openWork(id)
+  store.openEpisode(epId)
+  await store.init()
+  await store.refreshOpenWork()
+  expect(persisted).not.toHaveBeenCalled()
+
+  // 本文を変えて save すると発火する
+  store.setDraft('保存する本文')
+  await store.save()
+  expect(persisted).toHaveBeenCalledTimes(1)
+
+  // 内容が変わっていない save は発火しない
+  persisted.mockClear()
+  await store.save()
+  expect(persisted).not.toHaveBeenCalled()
+
+  unsub?.()
+})
