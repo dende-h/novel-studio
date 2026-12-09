@@ -105,14 +105,34 @@ export function ResizeHandle({
         className,
       )}
     >
-      {/* ホバー・ドラッグ時だけ中央に控えめなグリップを表示 */}
+      {/* ドラッグできることが一目で分かる控えめなグリップ（常時表示・ホバー/ドラッグ時に強調） */}
       <span
         aria-hidden="true"
         className={cn(
-          'pointer-events-none absolute top-1/2 left-1/2 h-8 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary/60 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100',
-          dragging && 'bg-primary opacity-100',
+          'pointer-events-none absolute top-1/2 left-1/2 flex h-7 w-2.5 -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center gap-[3px] rounded-full border border-outline-variant/45 bg-surface-container-lowest/95 shadow-2xs transition-colors',
+          'group-hover:border-primary/50 group-hover:bg-accent group-focus-visible:border-primary/60 group-focus-visible:bg-accent',
+          dragging && 'border-primary bg-primary-container',
         )}
-      />
+      >
+        <span
+          className={cn(
+            'size-[2.5px] rounded-full bg-on-surface-variant/50 transition-colors group-hover:bg-primary group-focus-visible:bg-primary',
+            dragging && 'bg-primary',
+          )}
+        />
+        <span
+          className={cn(
+            'size-[2.5px] rounded-full bg-on-surface-variant/50 transition-colors group-hover:bg-primary group-focus-visible:bg-primary',
+            dragging && 'bg-primary',
+          )}
+        />
+        <span
+          className={cn(
+            'size-[2.5px] rounded-full bg-on-surface-variant/50 transition-colors group-hover:bg-primary group-focus-visible:bg-primary',
+            dragging && 'bg-primary',
+          )}
+        />
+      </span>
     </div>
   )
 }
