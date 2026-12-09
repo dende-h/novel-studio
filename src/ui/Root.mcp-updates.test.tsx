@@ -123,6 +123,11 @@ it('opens import from the editing toast and refreshes the current episode after 
   await waitFor(() =>
     expect(screen.queryByRole('button', { name: 'MCPの未取り込みの更新を確認' })).toBeNull(),
   )
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  expect(screen.queryByText('MCPからの更新があります。')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'マイライブラリ' }))
+  const data = await screen.findByRole('button', { name: 'データ管理' })
+  expect(data).not.toHaveAttribute('aria-description', 'MCPの未取り込みの更新があります')
 })
 
 it('retains the editor shortcut and the data menu badge when the toast is dismissed', async () => {

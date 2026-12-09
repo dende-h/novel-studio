@@ -121,7 +121,9 @@ export async function getLiveBackup(
   try {
     const res = await fetch('/api/backup?live=1', { headers, cache: 'no-store' })
     if (!res.ok) return null
-    return { plaintext: await res.text(), etag: res.headers.get('etag') }
+    // The conditional write needs the original R2 ETag. A CDN can rewrite the HTTP ETag.
+    const etag = res.headers.get('x-leaf-live-version') ?? res.headers.get('etag')
+    return { plaintext: await res.text(), etag }
   } catch {
     return null
   }

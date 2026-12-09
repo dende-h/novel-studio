@@ -171,6 +171,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         'content-type': 'application/json',
         'cache-control': 'no-store',
         etag: obj.httpEtag,
+        // Cloudflare can weaken or remove the HTTP ETag when compressing the response.
+        'x-leaf-live-version': obj.httpEtag,
       },
     })
   }
