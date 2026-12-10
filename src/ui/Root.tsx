@@ -1,4 +1,5 @@
 import {
+  Fragment,
   lazy,
   Suspense,
   useCallback,
@@ -585,7 +586,7 @@ function RootRoutes({ store }: RootProps) {
       const action = query.get('action')
       const activity = Number(query.get('activity'))
       return (
-        <BoardModeProvider key={isSignedIn ? userId : null}>
+        <BoardModeProvider key={isSignedIn && userId ? `board-mode:${userId}` : 'board-mode:guest'}>
           <Suspense fallback={<PageLoading />}>
             {threadId === null ? (
               <BoardPage
@@ -741,11 +742,12 @@ function RootRoutes({ store }: RootProps) {
 
   return (
     <McpUpdateContext.Provider value={mcpUpdateContextValue}>
-      {renderRoute()}
+      {/* ルート要素は独立した keyed Fragment に閉じ、BoardModeProvider 等の key が後続の共通ダイアログ（AiPullDialog）と衝突してアンマウント漏れを起こさないようにする。 */}
+      <Fragment key="route">{renderRoute()}</Fragment>
       <UiOnboardingDialog open={uiGuideOpen} onClose={closeUiGuide} />
       {mcpUpdateService && (
         <AiPullDialog
-          key={userId}
+          key={`ai-pull:${userId ?? ''}`}
           open={aiPullOpen}
           onOpenChange={(open) => setAiPullSource(open ? mcpUpdateService : null)}
           service={mcpUpdateService}
