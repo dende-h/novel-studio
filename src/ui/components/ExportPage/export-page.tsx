@@ -37,7 +37,6 @@ import { loadGameFont } from '@/ui/_utils/game-font'
 import { useAuth } from '@/ui/auth/auth-context'
 import { AppShell } from '@/ui/components/AppShell/app-shell'
 import { SHEET_PRESETS } from '@/ui/components/ScriptSheet/script-sheet'
-import { TemplatePicker } from '@/ui/components/StagingView/template-picker'
 import { Button } from '@/ui/components/ui/button'
 import { Label } from '@/ui/components/ui/label'
 import { Switch } from '@/ui/components/ui/switch'
@@ -48,9 +47,7 @@ import {
   resolveTemplateSes,
   templateBgKeysOf,
   templateBgmKeysOf,
-  templateBgSrc,
   templateSeKeysOf,
-  useTemplateCatalog,
 } from '@/ui/game/template-catalog'
 import { useIsNarrow } from '@/ui/hooks/use-narrow'
 import { PostingExport } from './posting-export'
@@ -149,7 +146,6 @@ export function ExportPage({
   const [format, setFormat] = useState<Format>(() => (initialEpisode ? 'web' : loadFormat(workId)))
   const [episodeId, setEpisodeId] = useState(initialEpisode)
   const [saved, setSaved] = useState(false)
-  const [gameBg, setGameBg] = useState(DEFAULT_BG_KEY)
   const [busy, setBusy] = useState(false)
   const [exportError, setExportError] = useState(false)
   // 脚本（提出用）：出力の形（Word A4／B5／テキスト）と、前付け（表紙・登場人物表・梗概）の有無。
@@ -187,14 +183,6 @@ export function ExportPage({
   // 判定は「構想の道具」と同じ形（loading 中に誤って解禁しない）。
   const auth = useAuth()
   const gameUnlocked = auth.status === 'free' || auth.status === 'member'
-  // 既定背景の候補（目録＋組み込み）。選んでいるキーが一覧から外されていても選択は保つ
-  const { backgrounds, manifest: templateManifest } = useTemplateCatalog()
-  const gamePreset =
-    backgrounds.find((b) => b.key === gameBg) ??
-    backgrounds.find((b) => b.key === DEFAULT_BG_KEY) ??
-    backgrounds[0]!
-  const bgOptions = backgrounds.filter((b) => !b.hidden || b.key === gamePreset.key)
-  const [bgPickerOpen, setBgPickerOpen] = useState(false)
   // 作る作業（演出付け・書き出し）は PC など広い画面に限定する（D-GAME-PC）。
   // 演出エディタの入口ゲート（App.tsx の stagingAvailable）と同じ閾値。プレイは端末を問わない。
   const narrow = useIsNarrow()
@@ -233,7 +221,7 @@ export function ExportPage({
           // tone の控え（組み込みキーは exporter が SVG を描くので何も渡さない）
           const manifest = await loadTemplateCatalog()
           const templates = await resolveTemplateBackgrounds(
-            templateBgKeysOf(staging ? [staging] : [], [gameBg]),
+            templateBgKeysOf(staging ? [staging] : [], [DEFAULT_BG_KEY]),
             mergeBackgroundCatalog(manifest),
             { fallback: 'gradient' },
           )
@@ -274,7 +262,7 @@ export function ExportPage({
             episodeNovelGameExport(
               work,
               selectedEpisode,
-              { defaultBg: gameBg, font, userAssets },
+              { defaultBg: DEFAULT_BG_KEY, font, userAssets },
               staging,
             ),
           )
@@ -575,53 +563,10 @@ export function ExportPage({
                           )}
                         </select>
                       </div>
-                      <div>
-                        <label
-                          htmlFor="export-game-bg"
-                          className="mb-2 block text-on-surface-variant text-xs uppercase tracking-wider"
-                        >
-                          背景
-                        </label>
-                        <select
-                          id="export-game-bg"
-                          value={gamePreset.key}
-                          onChange={(e) => setGameBg(e.target.value)}
-                          className="w-full rounded-md border border-outline-variant bg-surface-container-lowest px-3 py-2 text-base text-on-surface outline-none focus:border-primary md:text-sm"
-                        >
-                          {bgOptions.map((p) => (
-                            <option key={p.key} value={p.key}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="mt-2 text-primary"
-                          onClick={() => setBgPickerOpen(true)}
-                        >
-                          テンプレから選ぶ
-                        </Button>
-                        <TemplatePicker
-                          open={bgPickerOpen}
-                          onOpenChange={setBgPickerOpen}
-                          kind="bg"
-                          items={backgrounds}
-                          manifest={templateManifest}
-                          selectedKey={gamePreset.key}
-                          onPick={(bg) => setGameBg(bg.key)}
-                        />
-                        <img
-                          src={templateBgSrc(gamePreset)}
-                          alt={`背景プレビュー: ${gamePreset.label}`}
-                          className="mt-3 aspect-video w-full rounded-md border border-outline-variant/30 object-cover"
-                        />
-                      </div>
                       {onEditStaging ? (
                         <div className="flex items-center justify-between gap-3 rounded-md border border-outline-variant/30 p-3">
                           <p className="text-on-surface-variant text-xs leading-relaxed">
-                            話者・背景・場面の切れ目を付けてあれば、その演出で書き出します。
+                            背景や話者・場面の切れ目は「演出」画面で設定します。演出を付けていない場面には標準の背景が使われます。
                           </p>
                           <Button
                             type="button"
@@ -636,7 +581,11 @@ export function ExportPage({
                             演出を編集
                           </Button>
                         </div>
-                      ) : null}
+                      ) : (
+                        <p className="rounded-md border border-outline-variant/30 p-3 text-on-surface-variant text-xs leading-relaxed">
+                          背景や話者・場面の切れ目は「演出」画面で設定します。演出を付けていない場面には標準の背景が使われます。
+                        </p>
+                      )}
                       <p className="rounded-md border border-outline-variant/30 p-3 text-on-surface-variant text-xs leading-relaxed">
                         背景とフォントはコトノハの標準素材です。クレジット表記はゲーム内に自動で入り、ZIP
                         は素材ごと配布できます。

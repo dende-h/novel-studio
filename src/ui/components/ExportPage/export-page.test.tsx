@@ -114,11 +114,11 @@ describe('ExportPage（サウンドノベル）', () => {
     }
   })
 
-  it('無料アカウント（free）なら話と背景を選んで zip を書き出せる', async () => {
+  it('無料アカウント（free）なら話を選んで zip を書き出せ、書き出し画面に背景設定は出ない', async () => {
     renderWithAuth(authState({ status: 'free', isSignedIn: true }))
     fireEvent.click(screen.getByText('ビジュアルノベル'))
     expect(screen.getByLabelText('話を選択')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('背景'), { target: { value: 'preset:bg/room-night' } })
+    expect(screen.queryByLabelText('背景')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '書き出し' }))
     await waitFor(() => expect(triggerDownload).toHaveBeenCalledTimes(1))
     const file = vi.mocked(triggerDownload).mock.calls[0]?.[0] as ExportFile
