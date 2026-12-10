@@ -1,17 +1,20 @@
 import { useSyncExternalStore } from 'react'
 
 /**
- * 表示設定（外観テーマ・本文の文字サイズ）の最小ストア。
+ * 表示設定（外観テーマ・本文の文字サイズ・執筆画面のサイドバー表示）の最小ストア。
  * 依存ゼロ（useSyncExternalStore + localStorage）で、設定変更を即座に <html> へ反映する。
  * 初回描画のちらつき（テーマの一瞬の切り替わり）は index.html の先読みスクリプトが防ぐ。
  */
 
 export type Theme = 'light' | 'dark' | 'system'
 export type ReadingSize = 'small' | 'medium' | 'large'
+/** 執筆画面（作品モード）のサイドバー表示方式。list=標準（一本スクロール）／compact=コンパクト／tabs=タブ切替。 */
+export type SidebarLayout = 'list' | 'compact' | 'tabs'
 
-// localStorage キー。index.html の先読みスクリプトと同じ文字列を使うこと（あちらは import 不可）。
+// localStorage キー。THEME_KEY / SIZE_KEY は index.html の先読みスクリプトと同じ文字列を使うこと（あちらは import 不可）。
 const THEME_KEY = 'ns-theme'
 const SIZE_KEY = 'ns-reading-size'
+const SIDEBAR_LAYOUT_KEY = 'ns-sidebar-layout'
 
 // 本文（エディタ・プレビュー）の基準フォントサイズ。index.html の先読みスクリプトと値を揃えること。
 // medium は既定値なので変数を設定せず CSS 側の初期値（15px）に委ねる。
@@ -40,12 +43,27 @@ function readSize(): ReadingSize {
   return 'medium'
 }
 
+function readSidebarLayout(): SidebarLayout {
+  try {
+    const v = localStorage.getItem(SIDEBAR_LAYOUT_KEY)
+    if (v === 'list' || v === 'compact' || v === 'tabs') return v
+  } catch {
+    // 同上
+  }
+  return 'list'
+}
+
 interface PrefState {
   theme: Theme
   readingSize: ReadingSize
+  sidebarLayout: SidebarLayout
 }
 
-let state: PrefState = { theme: readTheme(), readingSize: readSize() }
+let state: PrefState = {
+  theme: readTheme(),
+  readingSize: readSize(),
+  sidebarLayout: readSidebarLayout(),
+}
 const listeners = new Set<() => void>()
 
 function notify(next: Partial<PrefState>) {
@@ -102,6 +120,15 @@ export function setReadingSize(size: ReadingSize): void {
   notify({ readingSize: size })
 }
 
+export function setSidebarLayout(sidebarLayout: SidebarLayout): void {
+  try {
+    localStorage.setItem(SIDEBAR_LAYOUT_KEY, sidebarLayout)
+  } catch {
+    // 同上
+  }
+  notify({ sidebarLayout })
+}
+
 // システムのカラースキーム変更に追従（theme='system' のときだけ再適用）。
 try {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
@@ -129,9 +156,17 @@ function getSnapshot(): PrefState {
 export interface UsePreferences extends PrefState {
   setTheme: (theme: Theme) => void
   setReadingSize: (size: ReadingSize) => void
+  setSidebarLayout: (layout: SidebarLayout) => void
 }
 
 export function usePreferences(): UsePreferences {
   const s = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-  return { theme: s.theme, readingSize: s.readingSize, setTheme, setReadingSize }
+  return {
+    theme: s.theme,
+    readingSize: s.readingSize,
+    sidebarLayout: s.sidebarLayout,
+    setTheme,
+    setReadingSize,
+    setSidebarLayout,
+  }
 }

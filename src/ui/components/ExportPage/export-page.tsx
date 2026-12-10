@@ -111,7 +111,7 @@ const FORMATS: FormatDef[] = [
   {
     key: 'game',
     icon: Gamepad2,
-    title: 'サウンドノベル',
+    title: 'ビジュアルノベル',
     desc: 'ブラウザでそのまま遊べるゲーム形式（ZIP）',
   },
   {
@@ -308,6 +308,7 @@ export function ExportPage({
 
   return (
     <AppShell
+      onBrandClick={onBack}
       sidebar={
         <nav
           aria-label="書き出し形式"
@@ -532,9 +533,9 @@ export function ExportPage({
               )}
 
               {fmt === 'game' && narrow && (
-                <Section title="サウンドノベル 設定">
+                <Section title="ビジュアルノベル 設定">
                   <Note>
-                    サウンドノベルづくり（演出付けと書き出し）は、PC などの広い画面での機能です。
+                    ビジュアルノベルづくり（演出付けと書き出し）は、PC などの広い画面での機能です。
                     書き出したゲームは、スマートフォンでも遊べます。
                   </Note>
                 </Section>
@@ -543,10 +544,10 @@ export function ExportPage({
               {fmt === 'game' &&
                 !narrow &&
                 (gameUnlocked ? (
-                  <Section title="サウンドノベル 設定">
+                  <Section title="ビジュアルノベル 設定">
                     <div className="space-y-5">
                       <Note>
-                        選んだ1話を、ブラウザで遊べるサウンドノベルにして ZIP で書き出します。
+                        選んだ1話を、ブラウザで遊べるビジュアルノベルにして ZIP で書き出します。
                         文字送りとオート・スキップ・ログ・セーブ、読んだ一文を画像で共有できる「一行カード」つき。
                         ZIP を展開して index.html をひらけば、そのまま読み始められます。
                       </Note>
@@ -643,13 +644,14 @@ export function ExportPage({
                     </div>
                   </Section>
                 ) : (
-                  <Section title="サウンドノベル 設定">
+                  <Section title="ビジュアルノベル 設定">
                     {auth.status === 'loading' ? (
                       <Note>アカウントの状態を確認しています…</Note>
                     ) : (
                       <div className="space-y-4">
                         <Note>
-                          サウンドノベルの書き出しには、無料のアカウント登録が必要です。書き出す ZIP
+                          ビジュアルノベルの書き出しには、無料のアカウント登録が必要です。書き出す
+                          ZIP
                           にはコトノハの背景素材とフォントが同梱され、そのまま配布できます。素材のライセンスに同意した方を特定するため、サインインをお願いしています。
                         </Note>
                         {auth.available && (
@@ -715,8 +717,8 @@ export function ExportPage({
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <section>
-      <h3 className="mb-4 border-outline-variant/30 border-b pb-2 font-serif text-lg text-primary">
+    <section className="rounded-xl border border-outline-variant/40 bg-surface-container-lowest p-5 sm:p-6">
+      <h3 className="mb-4 border-outline-variant/30 border-b pb-2.5 font-serif text-lg text-primary">
         {title}
       </h3>
       {children}

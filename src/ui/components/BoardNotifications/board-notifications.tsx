@@ -208,11 +208,27 @@ function NotificationList() {
   )
 }
 
-export function SidebarNotificationToggle() {
+export function SidebarNotificationToggle({ compact = false }: { compact?: boolean }) {
   const controls = useBoardNotifications()
   if (!controls?.scope) return null
   const until = controls.silentUntil
   const Icon = until ? Bell : BellOff
+  const label = until ? '通知を再開' : '通知を24時間オフ'
+  if (compact) {
+    return (
+      <button
+        type="button"
+        data-keep-nav-open="true"
+        disabled={controls.saving}
+        onClick={() => void controls.silence(!until)}
+        aria-label={label}
+        title={until ? `${label}（${formatBoardJst(until)} JST までオフ）` : label}
+        className="flex size-7 items-center justify-center rounded-md text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-primary disabled:opacity-60"
+      >
+        <Icon aria-hidden className="size-3.5 shrink-0" />
+      </button>
+    )
+  }
   return (
     <div className="px-3">
       <button
@@ -223,7 +239,7 @@ export function SidebarNotificationToggle() {
         className="flex w-full items-center gap-2.5 rounded-md py-2 text-left font-medium text-[13px] text-on-surface-variant hover:text-primary disabled:opacity-60"
       >
         <Icon aria-hidden className="size-[15px] shrink-0" />
-        <span>{until ? '通知を再開' : '通知を24時間オフ'}</span>
+        <span>{label}</span>
       </button>
       {until && (
         <p className="pb-1 pl-6 text-xs text-on-surface-variant">

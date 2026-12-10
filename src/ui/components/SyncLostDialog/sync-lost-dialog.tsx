@@ -32,7 +32,7 @@ const KIND_LABEL: Record<SyncLostEntry['kind'], string> = {
   narration: '朗読制作',
   structure: '構造（アウトライン・相関図・マインドマップ）',
   plot: 'プロット',
-  staging: 'サウンドノベルの演出',
+  staging: 'ビジュアルノベルの演出',
   idea: 'ネタ帳',
   profile: 'プロフィール',
 }

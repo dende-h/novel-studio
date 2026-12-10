@@ -1,5 +1,6 @@
 import { ArrowLeft, Plus, Search, Trash2, X } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { GAME_FEATURES } from '@/core/game/features'
 import {
   type Appearances,
   categoriesOf,
@@ -31,6 +32,7 @@ import type { GameAssetRepository } from '@/core/storage/gameAssetRepository'
 import { cn } from '@/lib/utils'
 import { thumbnailToDataUrl } from '@/ui/_utils/imageResizer'
 import { ConfirmDialog } from '@/ui/components/ConfirmDialog/confirm-dialog'
+import { FeatureIntro } from '@/ui/components/FeatureIntro/feature-intro'
 import {
   formValuesToFieldPatch,
   GLOSSARY_CATEGORIES,
@@ -334,6 +336,7 @@ export function GlossaryView({
             本文やプロットから @ で呼び出せる、作品の事典です。投稿すると読者にも見えます
             （作品の決め事やネタバレは、プロットの「世界観設定」へ）。
           </p>
+          <FeatureIntro feature="glossary" />
         </header>
 
         <div className="flex min-h-0 flex-1 items-stretch gap-6">
@@ -1033,8 +1036,11 @@ function EntryEditor({
             </div>
           </section>
 
-          {/* 立ち絵（人物のみ・PC 限定＝作る作業なので D-GAME-PC。実体は素材層で Work には入らない）。 */}
-          {!unsaved && assetRepo && PERSON_CATEGORY.test(entry.category ?? '') ? (
+          {/* 立ち絵（GAME_FEATURES.sprite が true の版のみ表示。実体は素材層で Work には入らない）。 */}
+          {GAME_FEATURES.sprite &&
+          !unsaved &&
+          assetRepo &&
+          PERSON_CATEGORY.test(entry.category ?? '') ? (
             <div className="max-lg:hidden">
               <SpriteSection
                 key={entry.name}

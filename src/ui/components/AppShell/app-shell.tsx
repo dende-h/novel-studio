@@ -1,6 +1,8 @@
-import { type ReactNode, useState } from 'react'
+import { type CSSProperties, type ReactNode, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
+import { ResizeHandle } from '@/ui/components/ResizeHandle/resize-handle'
 import { type SaveState, TopAppBar } from '@/ui/components/TopAppBar/top-app-bar'
+import { SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, useSidebarWidth } from '@/ui/hooks/use-pane-sizes'
 
 interface AppShellProps {
   focusMode?: boolean
@@ -11,6 +13,7 @@ interface AppShellProps {
   episodeTitle?: string
   saveStatus?: SaveState
   onNarration?: () => void
+  onNarrationMenuItem?: () => void
   onExport?: () => void
   onPullMcpUpdate?: () => void
   onImportBody?: () => void
@@ -40,6 +43,7 @@ export function AppShell({
   episodeTitle,
   saveStatus,
   onNarration,
+  onNarrationMenuItem,
   onExport,
   onPullMcpUpdate,
   onImportBody,
@@ -56,6 +60,12 @@ export function AppShell({
   // 狭幅（lg 未満）でサイドバーをドロワーにするための開閉。ルート遷移では Root が
   // 別コンポーネントを返して AppShell ごと unmount されるため、閉じ直しは state 初期化で足りる。
   const [navOpen, setNavOpen] = useState(false)
+  const bodyRowRef = useRef<HTMLDivElement>(null)
+  const {
+    width: sidebarWidth,
+    setWidth: setSidebarWidth,
+    resetWidth: resetSidebarWidth,
+  } = useSidebarWidth()
   return (
     <div
       className={cn(
@@ -70,6 +80,7 @@ export function AppShell({
           episodeTitle={episodeTitle}
           saveStatus={saveStatus}
           onNarration={onNarration}
+          onNarrationMenuItem={onNarrationMenuItem}
           onExport={onExport}
           onPullMcpUpdate={onPullMcpUpdate}
           onImportBody={onImportBody}
@@ -84,8 +95,8 @@ export function AppShell({
         />
       </div>
       {focusMode ? focusControls : null}
-      <div className="relative flex min-h-0 flex-1">
-        {/* 左サイドバー。lg 以上は行内の列、lg 未満は 248px を本文から奪わないようドロワー表示。 */}
+      <div ref={bodyRowRef} className="relative flex min-h-0 flex-1">
+        {/* 左サイドバー。lg 以上は行内の列（ドラッグで幅変更可）、lg 未満は 248px を本文から奪わないようドロワー表示。 */}
         {navOpen && !focusMode ? (
           <button
             type="button"
@@ -99,8 +110,9 @@ export function AppShell({
         {/* biome-ignore lint/a11y/noStaticElementInteractions: この div 自体は操作対象ではなく、内部の button/a のクリックを拾うだけの委譲 */}
         {/* biome-ignore lint/a11y/useKeyWithClickEvents: 委譲先が button/a なのでキーボードの Enter/Space でも click が発火・bubbling する。キーハンドラを足すと二重発火になる */}
         <div
+          style={{ '--sidebar-width': `${sidebarWidth}px` } as CSSProperties}
           className={cn(
-            'absolute inset-y-0 left-0 z-40 flex shrink-0 shadow-2xl lg:static lg:z-auto lg:shadow-none',
+            'absolute inset-y-0 left-0 z-40 flex shrink-0 shadow-2xl lg:static lg:z-auto lg:w-[var(--sidebar-width,248px)] lg:shadow-none [&>aside]:lg:w-full [&>nav]:lg:w-full',
             !navOpen && 'max-lg:hidden',
             focusMode && 'hidden!',
           )}
@@ -113,6 +125,22 @@ export function AppShell({
         >
           {sidebar}
         </div>
+        <ResizeHandle
+          label="サイドバーの幅を調整"
+          value={sidebarWidth}
+          min={SIDEBAR_WIDTH_MIN}
+          max={SIDEBAR_WIDTH_MAX}
+          onDrag={(clientX) => {
+            const rect = bodyRowRef.current?.getBoundingClientRect()
+            if (!rect) return
+            setSidebarWidth(clientX - rect.left, rect.width)
+          }}
+          onStep={(dir) =>
+            setSidebarWidth(sidebarWidth + dir * 16, bodyRowRef.current?.clientWidth)
+          }
+          onReset={resetSidebarWidth}
+          className={cn('-ml-px max-lg:hidden', focusMode && 'hidden!')}
+        />
         <main className="flex min-h-0 min-w-0 flex-1">{children}</main>
         {/* 右ペイン（履歴）。xl 以上は行内の列、xl 未満（対応下限〜）は本文を狭めないようオーバーレイ表示。 */}
         {aside ? (

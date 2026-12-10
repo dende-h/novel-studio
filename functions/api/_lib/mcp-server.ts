@@ -79,7 +79,7 @@ const SERVER_INSTRUCTIONS = [
   '- 世界観設定（get_world / set_world_note）… 作品の決め事・設定ルール・執筆方針を置く',
   '  **作者だけの場所。公開されません。**',
   '- プロット（get_plot / upsert_plot_beat 等）… 幕とビート、プロットライン、伏線、秘密。公開されません。',
-  '- 演出譜（get_staging / set_staging）… サウンドノベル書き出し用の話者・立ち絵（席ごと）・場面の切れ目・背景・BGM。',
+  `- 演出譜（get_staging / set_staging）… ビジュアルノベル書き出し用の話者・場面の切れ目・背景${GAME_FEATURES.sprite ? '・立ち絵（席ごと）' : ''}${GAME_FEATURES.bgm ? '・BGM' : ''}。`,
   '  本文には一切触れない別レコードで、公開されません。',
   '',
   '守ってほしい手順：',
@@ -525,8 +525,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'get_staging',
-    description:
-      '1 つの話の演出譜（サウンドノベル書き出し用の話者・場面の切れ目・背景・BGM）を、本文の行ごとの [block_id: …] 付きで返す。話者が未設定のセリフには候補、空行 2 つ以上のあとの行には場面の切れ目の提案が〔提案: …〕として付く（提案は保存されていない）。set_staging の対象 block_id と使える背景・BGM のキーはここで確認する。',
+    description: `1 つの話の演出譜（ビジュアルノベル書き出し用の話者・場面の切れ目・背景${GAME_FEATURES.bgm ? '・BGM' : ''}）を、本文の行ごとの [block_id: …] 付きで返す。話者が未設定のセリフには候補、空行 2 つ以上のあとの行には場面の切れ目の提案が〔提案: …〕として付く（提案は保存されていない）。set_staging の対象 block_id と使える背景${GAME_FEATURES.bgm ? '・BGM' : ''}のキーはここで確認する。`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -539,7 +538,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'set_staging',
-    description: `1 つの話の演出（話者・立ち絵・場面の切れ目・背景・BGM${GAME_FEATURES.se ? '・効果音' : ''}・切り替え方）を行単位でまとめて付ける。本文は一切変わらない。cues の各要素は get_staging の [block_id: …] を指し、渡した項目だけ書き換える（省略＝据え置き・空文字＝削除・clear: true でその行の演出を丸ごと外す）。話者はセリフの行にだけ付けられ、用語集の人物名／？？？（名前を伏せる）／自由な名前が使える。**話者は名前枠だけで、立ち絵は出さない**。立ち絵は sprites で席（left / center / right・3 人まで）ごとに人物と表情を指示する（地の文でもセリフでも可・次の指示か場面の切れ目まで立ち続ける・話者が舞台にいればその人だけ明るくなる）。人物ごと描いた一枚絵の背景では hide_sprite で全員下げられる（次の場面の切れ目まで）。scene_break の行は暗転＋間をはさんでフェードで明ける（立ち絵は全員下がり、BGM も止まる）。BGM は bgm にキーを付けた行から鳴り始め、次の曲か bgm: "stop" か場面の切れ目まで続く（切れ目をまたいで鳴らす曲は切れ目の行で選び直す）。${GAME_FEATURES.se ? '効果音は se_repeat で 1回／2回／ずっと を選べ、se: "stop" で鳴っている環境音を止める。' : ''}どれか 1 行でもエラーになると全体が保存されない。`,
+    description: `1 つの話の演出（話者${GAME_FEATURES.sprite ? '・立ち絵' : ''}・場面の切れ目・背景${GAME_FEATURES.bgm ? '・BGM' : ''}${GAME_FEATURES.se ? '・効果音' : ''}・切り替え方）を行単位でまとめて付ける。本文は一切変わらない。cues の各要素は get_staging の [block_id: …] を指し、渡した項目だけ書き換える（省略＝据え置き・空文字＝削除・clear: true でその行の演出を丸ごと外す）。話者はセリフの行にだけ付けられ、用語集の人物名／？？？（名前を伏せる）／自由な名前が使える。${GAME_FEATURES.sprite ? '**話者は名前枠だけで、立ち絵は出さない**。立ち絵は sprites で席（left / center / right・3 人まで）ごとに人物と表情を指示する（地の文でもセリフでも可・次の指示か場面の切れ目まで立ち続ける・話者が舞台にいればその人だけ明るくなる）。人物ごと描いた一枚絵の背景では hide_sprite で全員下げられる（次の場面の切れ目まで）。' : ''}scene_break の行は暗転＋間をはさんでフェードで明ける。${GAME_FEATURES.bgm ? 'BGM は bgm にキーを付けた行から鳴り始め、次の曲か bgm: "stop" か場面の切れ目まで続く（切れ目をまたいで鳴らす曲は切れ目の行で選び直す）。' : ''}${GAME_FEATURES.se ? '効果音は se_repeat で 1回／2回／ずっと を選べ、se: "stop" で鳴っている環境音を止める。' : ''}どれか 1 行でもエラーになると全体が保存されない。`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -556,63 +555,71 @@ export const MCP_TOOLS = [
                 type: 'string',
                 description: '話者名（セリフの行のみ。？？？で名前を伏せる。空文字で外す）',
               },
-              sprites: {
-                type: 'array',
-                description:
-                  'この行での立ち絵の指示（席ごと・話者とは独立）。指示した席だけ変わる。空配列でこの行の指示を外す',
-                items: {
-                  type: 'object',
-                  properties: {
-                    position: {
-                      type: 'string',
-                      enum: ['left', 'center', 'right', 'auto'],
+              ...(GAME_FEATURES.sprite
+                ? {
+                    sprites: {
+                      type: 'array',
                       description:
-                        '席。省略・auto＝空いている席へ（中央→左→右。満席なら一番前から立っている人と交代）',
-                    },
-                    character: {
-                      type: 'string',
-                      description:
-                        '立たせる人物名（get_staging の「立ち絵」一覧にある人物）。空文字で position の席を下げる',
+                        'この行での立ち絵の指示（席ごと・話者とは独立）。指示した席だけ変わる。空配列でこの行の指示を外す',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          position: {
+                            type: 'string',
+                            enum: ['left', 'center', 'right', 'auto'],
+                            description:
+                              '席。省略・auto＝空いている席へ（中央→左→右。満席なら一番前から立っている人と交代）',
+                          },
+                          character: {
+                            type: 'string',
+                            description:
+                              '立たせる人物名（get_staging の「立ち絵」一覧にある人物）。空文字で position の席を下げる',
+                          },
+                          expression: {
+                            type: 'string',
+                            description:
+                              '表情（その人物の立ち絵にある表情から。省略＝立っていればそのまま・初めてなら既定の表情）',
+                          },
+                        },
+                        additionalProperties: false,
+                      },
                     },
                     expression: {
                       type: 'string',
                       description:
-                        '表情（その人物の立ち絵にある表情から。省略＝立っていればそのまま・初めてなら既定の表情）',
+                        '旧式（sprites を使う）。舞台に立っている話者の表情を差し替える。空文字で外す',
                     },
-                  },
-                  additionalProperties: false,
-                },
-              },
-              expression: {
-                type: 'string',
-                description:
-                  '旧式（sprites を使う）。舞台に立っている話者の表情を差し替える。空文字で外す',
-              },
-              appear: {
-                type: 'string',
-                description:
-                  '旧式（sprites を使う）。人物名を渡すと空いている席に立たせる。空文字で外す',
-              },
-              hide_sprite: {
-                type: 'boolean',
-                description:
-                  'この行で立ち絵を全員下げ、次の場面の切れ目まで出さない（人物ごと描いた一枚絵の背景に使う。話者名は出る。sprites で明示すれば戻る。false で外す）',
-              },
+                    appear: {
+                      type: 'string',
+                      description:
+                        '旧式（sprites を使う）。人物名を渡すと空いている席に立たせる。空文字で外す',
+                    },
+                    hide_sprite: {
+                      type: 'boolean',
+                      description:
+                        'この行で立ち絵を全員下げ、次の場面の切れ目まで出さない（人物ごと描いた一枚絵の背景に使う。話者名は出る。sprites で明示すれば戻る。false で外す）',
+                    },
+                  }
+                : {}),
               scene_break: {
                 type: 'boolean',
                 description:
-                  'ここから場面が変わる（暗転して一呼吸おき、この行がフェードで入る。立ち絵は全員下がり、BGM と環境音も止まる。背景はこの行で選んだもの、無ければ前のまま。false で外す）',
+                  'ここから場面が変わる（暗転して一呼吸おき、この行がフェードで入る。背景はこの行で選んだもの、無ければ前のまま。false で外す）',
               },
               bg: {
                 type: 'string',
                 description:
                   '背景キー（get_staging の「使える背景キー」から。"blackout" で真っ黒。空文字で外す）',
               },
-              bgm: {
-                type: 'string',
-                description:
-                  'BGM キー（get_staging の「使える BGM キー」から。この行から鳴り始め、次の曲か "stop" か場面の切れ目まで続く。"stop" で停止。空文字で外す）',
-              },
+              ...(GAME_FEATURES.bgm
+                ? {
+                    bgm: {
+                      type: 'string',
+                      description:
+                        'BGM キー（get_staging の「使える BGM キー」から。この行から鳴り始め、次の曲か "stop" か場面の切れ目まで続く。"stop" で停止。空文字で外す）',
+                    },
+                  }
+                : {}),
               // 効果音を出さない版（GAME_FEATURES.se＝false）では欄ごと出さない（渡しても mcp-edit が断る）
               ...(GAME_FEATURES.se
                 ? {

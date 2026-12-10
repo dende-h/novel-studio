@@ -99,6 +99,15 @@ export class WorkRepository {
     return works.map((w) => WorkSchema.parse(w))
   }
 
+  /** 全作品を生のまま取得（同期のハッシュキャッシュ用。スキーマ検証と破損除外は呼び出し側で行う）。 */
+  async listWorksRaw(): Promise<Array<{ id: string; raw: unknown }>> {
+    const keys = await this.store.keys('work:')
+    const works = await Promise.all(keys.map((k) => this.store.get(k)))
+    return keys
+      .map((k, i) => ({ id: k.slice('work:'.length), raw: works[i] }))
+      .filter((entry) => entry.raw !== undefined)
+  }
+
   /** ゴミ箱を本体つきで取得（全体バックアップ用）。 */
   async listTrashFull(): Promise<Array<{ work: Work; trashedAt: number }>> {
     const keys = await this.store.keys('trash:')
@@ -106,6 +115,15 @@ export class WorkRepository {
     return records
       .filter((r): r is TrashedRecord => r !== undefined)
       .map((r) => ({ work: WorkSchema.parse(r.work), trashedAt: r.trashedAt }))
+  }
+
+  /** ゴミ箱を生のまま取得（同期のハッシュキャッシュ用）。 */
+  async listTrashRaw(): Promise<Array<{ id: string; raw: unknown }>> {
+    const keys = await this.store.keys('trash:')
+    const records = await Promise.all(keys.map((k) => this.store.get(k)))
+    return keys
+      .map((k, i) => ({ id: k.slice('trash:'.length), raw: records[i] }))
+      .filter((entry) => entry.raw !== undefined)
   }
 
   /**

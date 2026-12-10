@@ -185,16 +185,27 @@ export function SeHelp() {
 }
 
 export function ContinuityHelp() {
+  const lanes = [
+    '背景',
+    ...(GAME_FEATURES.sprite ? ['立ち絵'] : []),
+    ...(GAME_FEATURES.bgm ? ['BGM'] : []),
+    ...(GAME_FEATURES.se ? ['環境音'] : []),
+  ]
   return (
     <FieldHelp
       title="行の左の線"
-      description={`背景・立ち絵・BGM${GAME_FEATURES.se ? '・環境音' : ''}が、どこから どこまで効いているかを示します。`}
+      description={`${lanes.join('・')}が、どこから どこまで効いているかを示します。`}
     >
       <Item label="線が伸びている間は続いています">
         演出は設定した行から先へ続きます。線の頭の丸が「ここで変わった」印で、線が切れるところが
         終わりです。線にカーソルを合わせると、いま何が効いているか出ます。
       </Item>
-      {GAME_FEATURES.se ? (
+      {lanes.length === 1 ? (
+        <Item label="線の意味">
+          背景がどこからどこまで続いているかを示します。次に別の背景を選ぶまで同じ背景が続きます。
+          場面の切れ目では暗転が入り、その行で選んだ背景（未指定なら同じ背景）で明けます。
+        </Item>
+      ) : GAME_FEATURES.se ? (
         <Item label="4本の意味">
           左から、背景（次に変えるまで）、立ち絵（場面が変わるまで）、BGM（次の曲か「停止する」か、
           場面が変わるまで）、環境音（同じ）。場面が変わると暗転が入り、立ち絵・BGM・環境音は下ります。
@@ -207,10 +218,12 @@ export function ContinuityHelp() {
           同じ背景で明けます。
         </Item>
       )}
-      <Item label="薄い線">
-        立ち絵を出さない指示（AI 連携の hide_sprite）が効いている区間です。人物は決まっているのに、
-        絵は出ません。
-      </Item>
+      {GAME_FEATURES.sprite ? (
+        <Item label="薄い線">
+          立ち絵を出さない指示（AI 連携の
+          hide_sprite）が効いている区間です。人物は決まっているのに、 絵は出ません。
+        </Item>
+      ) : null}
       <Item label="行を選ぶと確かめられます">
         選んだ行から実際に再生して確かめられます（「この行から見る」）。
       </Item>

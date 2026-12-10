@@ -22,7 +22,7 @@ import {
 
 // この版は効果音を隠している（features.ts）。MCP の効果音経路そのものはここで検証し続ける。
 // フラグが落ちているときの振る舞いは index.features.test.ts
-vi.mock('../game/features', () => ({ GAME_FEATURES: { se: true } }))
+vi.mock('../game/features', () => ({ GAME_FEATURES: { se: true, bgm: true, sprite: true } }))
 
 const work = (): Work => ({
   id: 'w1',

@@ -1,11 +1,16 @@
-import { Monitor, Moon, Sun } from 'lucide-react'
+import { BookOpen, Monitor, Moon, Sun } from 'lucide-react'
 import type { ComponentType } from 'react'
 import { NotificationScopeSchema, notificationScopeLabel } from '@/core/board/notifications'
 import { cn } from '@/lib/utils'
 import { useBoardNotifications } from '@/ui/board/board-notifications-provider'
 import { PageLayout } from '@/ui/components/PageLayout/page-layout'
 import { Button } from '@/ui/components/ui/button'
-import { type ReadingSize, type Theme, usePreferences } from '@/ui/hooks/use-preferences'
+import {
+  type ReadingSize,
+  type SidebarLayout,
+  type Theme,
+  usePreferences,
+} from '@/ui/hooks/use-preferences'
 import { useIsStaff } from '@/ui/hooks/use-staff'
 
 interface SegmentedOption<T extends string> {
@@ -86,9 +91,22 @@ const SIZE_OPTIONS: SegmentedOption<ReadingSize>[] = [
   { value: 'large', label: '大' },
 ]
 
-/** 設定ページ（外観テーマ・本文の文字サイズ）。 */
-export function SettingsPage({ showNotifications = false }: { showNotifications?: boolean }) {
-  const { theme, readingSize, setTheme, setReadingSize } = usePreferences()
+const SIDEBAR_LAYOUT_OPTIONS: SegmentedOption<SidebarLayout>[] = [
+  { value: 'list', label: '標準' },
+  { value: 'compact', label: 'コンパクト' },
+  { value: 'tabs', label: 'タブ' },
+]
+
+/** 設定ページ（外観テーマ・サイドバー表示・本文の文字サイズ・通知）。 */
+export function SettingsPage({
+  showNotifications = false,
+  onOpenUiGuide,
+}: {
+  showNotifications?: boolean
+  onOpenUiGuide?: () => void
+}) {
+  const { theme, readingSize, sidebarLayout, setTheme, setReadingSize, setSidebarLayout } =
+    usePreferences()
   // 運営だけに管理ページの入口を出す（それ以外は何も出ない）
   const staff = useIsStaff(true)
   const notifications = useBoardNotifications()
@@ -99,18 +117,44 @@ export function SettingsPage({ showNotifications = false }: { showNotifications?
         {/* 外観 */}
         <div>
           <h2 className="mb-2.5 font-semibold font-serif text-[17px] text-on-surface">外観</h2>
-          <SettingRow
-            label="テーマ"
-            description="「システム」は端末の設定（ライト／ダーク）に自動で合わせます。"
-            control={
-              <Segmented
-                ariaLabel="テーマ"
-                value={theme}
-                onChange={setTheme}
-                options={THEME_OPTIONS}
+          <div className="flex flex-col gap-2.5">
+            <SettingRow
+              label="テーマ"
+              description="「システム」は端末の設定（ライト／ダーク）に自動で合わせます。"
+              control={
+                <Segmented
+                  ariaLabel="テーマ"
+                  value={theme}
+                  onChange={setTheme}
+                  options={THEME_OPTIONS}
+                />
+              }
+            />
+            <SettingRow
+              label="執筆画面のサイドバー"
+              description="「標準」は全体を一本でスクロール、「コンパクト」は道具を上部に集約、「タブ」は原稿と道具を切り替えます。"
+              control={
+                <Segmented
+                  ariaLabel="執筆画面のサイドバー"
+                  value={sidebarLayout}
+                  onChange={setSidebarLayout}
+                  options={SIDEBAR_LAYOUT_OPTIONS}
+                />
+              }
+            />
+            {onOpenUiGuide ? (
+              <SettingRow
+                label="画面の使い方ガイド"
+                description="サイドバーの切替、幅の調整、取り込み・書き出しなどの操作ガイドをもう一度見られます。"
+                control={
+                  <Button type="button" variant="outline" size="sm" onClick={onOpenUiGuide}>
+                    <BookOpen className="size-3.5" aria-hidden />
+                    ガイドを見る
+                  </Button>
+                }
               />
-            }
-          />
+            ) : null}
+          </div>
         </div>
 
         {/* 本文の表示 */}

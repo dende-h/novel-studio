@@ -155,22 +155,38 @@ export const isTemplateAudioMime = (mime: string): boolean => mime.startsWith('a
 export const templateExt = (mime: string): string =>
   TEMPLATE_EXT_BY_MIME[mime] ?? (isTemplateAudioMime(mime) ? 'mp3' : 'webp')
 
-/** 配信パス（Pages Functions `functions/game-templates/[[path]].ts` が R2 から返す）。 */
+/** 公開 CDN オリジン（設定時は R2 公開ドメインの `/_templates/*` を直配信して Functions を経由しない）。 */
+const trimOrigin = (origin?: string): string => (origin ?? '').trim().replace(/\/+$/, '')
+
+/** テンプレ目録の URL（公開 CDN オリジン指定時は直配信、未指定時は Pages Functions 経由）。 */
+export function templateManifestUrl(origin?: string): string {
+  const base = trimOrigin(origin)
+  return base ? `${base}/_templates/manifest.json` : '/game-templates/manifest.json'
+}
+
+/** 配信パス（公開 CDN オリジン指定時は `/_templates/*` 直配信、未指定時は `/game-templates/*`）。 */
 export function templatePath(
   kind: TemplateKind,
   slug: string,
   variant: TemplateVariant = 'full',
   ext = 'webp',
+  origin?: string,
 ): string {
-  return `/game-templates/${kind}/${slug}${variant === 'thumb' ? '.thumb' : ''}.${ext}`
+  const base = trimOrigin(origin)
+  const prefix = base ? `${base}/_templates` : '/game-templates'
+  return `${prefix}/${kind}/${slug}${variant === 'thumb' ? '.thumb' : ''}.${ext}`
 }
 
 /** 実体の URL（内容ハッシュ付き＝置き換えたら URL が変わる）。 */
-export function templateUrl(entry: TemplateEntry, variant: TemplateVariant = 'full'): string {
+export function templateUrl(
+  entry: TemplateEntry,
+  variant: TemplateVariant = 'full',
+  origin?: string,
+): string {
   const thumb = variant === 'thumb'
   const v = thumb ? (entry.thumbHash ?? entry.hash) : entry.hash
   const ext = templateExt(thumb ? (entry.thumbMime ?? entry.mime) : entry.mime)
-  return `${templatePath(entry.kind, entry.slug, variant, ext)}?v=${encodeURIComponent(v)}`
+  return `${templatePath(entry.kind, entry.slug, variant, ext, origin)}?v=${encodeURIComponent(v)}`
 }
 
 // ---------------------------------------------------------------------------

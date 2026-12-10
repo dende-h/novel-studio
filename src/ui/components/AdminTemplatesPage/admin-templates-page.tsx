@@ -91,10 +91,13 @@ function upsertEntry(manifest: TemplateManifest, entry: TemplateEntry): Template
 
 const kb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024))} KB`
 
-/** 管理ページに出す種類。効果音は機能フラグ（GAME_FEATURES.se）が立っているときだけ（基盤は残る） */
-const TEMPLATE_KINDS: readonly TemplateKind[] = GAME_FEATURES.se
-  ? ['bg', 'sprite', 'bgm', 'se']
-  : ['bg', 'sprite', 'bgm']
+/** 管理ページに出す種類。機能フラグ（GAME_FEATURES）が立っているものだけ出す（基盤は残る） */
+const TEMPLATE_KINDS: readonly TemplateKind[] = [
+  'bg',
+  ...(GAME_FEATURES.sprite ? (['sprite'] as const) : []),
+  ...(GAME_FEATURES.bgm ? (['bgm'] as const) : []),
+  ...(GAME_FEATURES.se ? (['se'] as const) : []),
+]
 
 const KIND_TABS: Record<TemplateKind, { label: string; unit: string }> = {
   bg: { label: '背景', unit: '画像' },

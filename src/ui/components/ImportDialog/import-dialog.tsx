@@ -210,7 +210,7 @@ export function ImportDialog({
                 <li>ネタ帳：{phase.backup.ideas.length}</li>
                 <li>プロット：{phase.backup.plots.length}</li>
                 <li>構造データ：{phase.backup.structures.length}</li>
-                <li>サウンドノベルの演出：{phase.backup.stagings.length}</li>
+                <li>ビジュアルノベルの演出：{phase.backup.stagings.length}</li>
                 <li>推敲の判断：{phase.backup.proofreads.length}話</li>
                 <li>推敲で外した語：{phase.backup.nameDismissals.length}作品</li>
                 <li>推敲の決まり：{phase.backup.proofreadRules.length}作品</li>

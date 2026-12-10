@@ -32,7 +32,7 @@ vi.mock('@/ui/_utils/bgmPlayer', () => bgmPlayer)
 
 // この版は効果音を隠している（features.ts）。効果音タブそのものはここで検証し続ける。
 // フラグが落ちているときの振る舞いは admin-templates-page.features.test.tsx
-vi.mock('@/core/game/features', () => ({ GAME_FEATURES: { se: true } }))
+vi.mock('@/core/game/features', () => ({ GAME_FEATURES: { se: true, bgm: true, sprite: true } }))
 
 // happy-dom は canvas 非対応なので、変換は固定値
 vi.mock('@/ui/_utils/imageResizer', () => ({

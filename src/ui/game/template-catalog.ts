@@ -24,6 +24,9 @@ import {
 import { bytesToDataUrl } from '@/core/image'
 import { fetchTemplateBytes, fetchTemplateManifest } from '@/ui/_api/game-templates'
 
+const GAME_TEMPLATES_ORIGIN: string | undefined =
+  (import.meta.env.VITE_GAME_TEMPLATES_ORIGIN as string | undefined)?.trim() || undefined
+
 /**
  * 運営テンプレの目録を画面へ配る（アプリ全体で 1 つ・`useSyncExternalStore`）。
  *
@@ -137,14 +140,14 @@ const svgDataUrl = (svg: string) => `data:image/svg+xml;utf8,${encodeURIComponen
 
 /** 一覧・プレビューに出す背景の src（画像 → 組み込み SVG → tone の控え）。 */
 export function templateBgSrc(bg: CatalogBackground, variant: TemplateVariant = 'full'): string {
-  if (bg.entry) return templateUrl(bg.entry, variant)
+  if (bg.entry) return templateUrl(bg.entry, variant, GAME_TEMPLATES_ORIGIN)
   if (bg.builtin) return svgDataUrl(presetBgSvg(bg.builtin))
   return svgDataUrl(toneGradientSvg(bg.tone))
 }
 
 /** 一覧に出す立ち絵の src（画像 → 組み込み SVG）。どちらも無いことは無い（目録の項目は画像を持つ）。 */
 export function templateSpriteSrc(sp: CatalogSprite, variant: TemplateVariant = 'full'): string {
-  if (sp.entry) return templateUrl(sp.entry, variant)
+  if (sp.entry) return templateUrl(sp.entry, variant, GAME_TEMPLATES_ORIGIN)
   if (sp.builtin) return presetSpriteDataUrl(sp.builtin)
   return ''
 }
@@ -159,7 +162,7 @@ const images = new Map<string, Promise<TemplateImage | null>>()
 
 /** 実体を取る（同じ URL は 1 回）。取れなければ null（呼び出し側が控えに倒す）。 */
 export function loadTemplateImage(entry: TemplateEntry): Promise<TemplateImage | null> {
-  const url = templateUrl(entry)
+  const url = templateUrl(entry, 'full', GAME_TEMPLATES_ORIGIN)
   let p = images.get(url)
   if (!p) {
     p = fetchTemplateBytes(url).then((r) =>
@@ -315,6 +318,8 @@ export async function resolveTemplateBgms(
   bgms: readonly CatalogBgm[],
   opts: { fallback: 'omit' | 'none' },
 ): Promise<ResolvedTemplateBackgrounds> {
+  // BGM を出さない版（GAME_FEATURES.bgm＝false）では何も取らない＝プレビュー・書き出し・投稿に曲を載せない
+  if (!GAME_FEATURES.bgm) return { assets: [], missing: [] }
   const byKey = new Map(bgms.map((b) => [b.key, b]))
   const assets: UserGameAsset[] = []
   const missing: string[] = []

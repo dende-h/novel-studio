@@ -448,7 +448,7 @@ export async function publishWorkToPlatform(
             ? '公開先がまだ脚本の体裁に対応していません。作品情報で形式を小説にしてから、もう一度お試しください。'
             : supported >= SCHEMA_VERSION_WITH_SHARED_ASSETS
               ? '公開先がまだ音の素材（BGM・効果音）に対応していません。演出から BGM と効果音を外してから、もう一度お試しください。'
-              : '公開先がまだサウンドノベル公開に対応していません。話ごとの「サウンドノベル」をすべて切ってから、もう一度お試しください。',
+              : '公開先がまだビジュアルノベル公開に対応していません。話ごとの「ビジュアルノベル」をすべて切ってから、もう一度お試しください。',
     }
   }
   const message = typeof payload.message === 'string' ? payload.message : defaultMessage(res.status)

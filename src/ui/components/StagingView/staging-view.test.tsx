@@ -49,7 +49,7 @@ vi.mock('@/ui/_utils/bgmPlayer', () => ({
 }))
 // この版は効果音を隠している（features.ts）。効果音の欄そのものはここで検証し続ける。
 // フラグが落ちているときの振る舞いは staging-view.features.test.tsx
-vi.mock('@/core/game/features', () => ({ GAME_FEATURES: { se: true } }))
+vi.mock('@/core/game/features', () => ({ GAME_FEATURES: { se: true, bgm: true, sprite: true } }))
 
 /** 運営テンプレの目録（テストごとに差し込み、終わったら消す＝ほかのテストに漏らさない）。 */
 const templateEntry = (over: Partial<TemplateEntry> & Pick<TemplateEntry, 'kind' | 'slug'>) => ({
@@ -448,7 +448,7 @@ describe('StagingView（演出エディタ）', () => {
     fireEvent.click(await screen.findByText('「——まだ、書いてるんだね」'))
     fireEvent.click(screen.getByRole('button', { name: 'この行から見る' }))
 
-    const frame = await screen.findByTitle('サウンドノベルのプレビュー')
+    const frame = await screen.findByTitle('ビジュアルノベルのプレビュー')
     const html = frame.getAttribute('srcdoc') ?? ''
     expect(html).toContain('<!doctype html>')
     expect(html).toContain('"start":1') // 選んだ行から始まる

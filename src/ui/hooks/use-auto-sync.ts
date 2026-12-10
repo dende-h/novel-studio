@@ -129,7 +129,10 @@ export function useAutoSync(
 
     burstUntil.current = Date.now() + BURST_MS // 開いた直後は取り込みを急ぐ
     run() // ログイン時＝全体同期（旧 D-SYNC-TRIGGER の「2 点」の 1 点目に相当）
-    const unsub = store.subscribe(schedule)
+    // 永続化を伴う変更だけ購読する（下書き入力・画面切替・同期 pull 反映の store.init で再同期ループしない）。
+    const unsub = store.subscribePersist
+      ? store.subscribePersist(schedule)
+      : store.subscribe(schedule)
     // 構造・ネタ帳の編集は store を通らないため、専用シグナル（sync-touch）でも coalesce を張る。
     const unsubTouch = subscribeSyncTouch(schedule)
     document.addEventListener('visibilitychange', onVisibility)

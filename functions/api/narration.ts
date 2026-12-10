@@ -277,8 +277,8 @@ async function runNext(env: NarrationEnv, job: Job): Promise<Response> {
        WHEN ?=0 THEN 1
        WHEN ? LIKE 'preview:%' OR (
          SELECT COUNT(*) FROM (SELECT id FROM narration_takes WHERE job_id=? LIMIT 5)
-       ) <= 4 THEN 5
-       ELSE 4
+       ) <= 4 THEN 3
+       ELSE 2
      END
      RETURNING *`,
   )

@@ -3,7 +3,10 @@ import { expect, type Locator, type Page, test } from '@playwright/test'
 test.use({ baseURL: process.env.WRITING_E2E_BASE_URL ?? 'http://localhost:5173' })
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('ns-onboarded', '1'))
+  await page.addInitScript(() => {
+    localStorage.setItem('ns-onboarded', '1')
+    localStorage.setItem('ns-ui-guide-v1', '1')
+  })
 })
 
 async function openWriter(page: Page, mobile = false) {

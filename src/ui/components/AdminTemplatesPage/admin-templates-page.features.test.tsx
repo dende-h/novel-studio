@@ -47,17 +47,19 @@ const empty: TemplateManifest = {
 
 /** 効果音を出さない版（features.ts の GAME_FEATURES.se＝false）の管理ページ。 */
 describe('AdminTemplatesPage — 効果音を出さない版（GAME_FEATURES.se＝false）', () => {
-  it('この版のフラグは落ちている', () => {
+  it('この版のフラグは落ちている（se / bgm / sprite）', () => {
     expect(GAME_FEATURES.se).toBe(false)
+    expect(GAME_FEATURES.bgm).toBe(false)
+    expect(GAME_FEATURES.sprite).toBe(false)
   })
 
-  it('効果音タブが無く、mp3 を入れても送らずに知らせる', async () => {
+  it('背景タブのみ表示され、立ち絵・BGM・効果音タブは出ない', async () => {
     api.adminFetchTemplates.mockResolvedValue(empty)
     api.adminPutTemplate.mockResolvedValue({ ok: true, entry: {} })
     render(<AdminTemplatesPage getToken={async () => 'jwt'} />)
     expect(await screen.findByRole('button', { name: /背景（画像 0）/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /立ち絵（画像 0）/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /BGM（曲 0）/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /立ち絵/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /BGM/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /効果音/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/分類-音\.mp3/)).not.toBeInTheDocument()
 
@@ -70,11 +72,6 @@ describe('AdminTemplatesPage — 効果音を出さない版（GAME_FEATURES.se�
       ),
     ).toBeInTheDocument()
     await waitFor(() => expect(api.adminPutTemplate).not.toHaveBeenCalled())
-    // 音声は BGM のために受け付ける（bgm- で始まらない音声は上で断る）
-    expect(screen.getByLabelText('テンプレ画像を選ぶ')).toHaveAttribute(
-      'accept',
-      'image/*,audio/mpeg,audio/mp4,.mp3,.m4a',
-    )
   })
 
   it('TSV に効果音の行が混ざっていても、下書きに入れずに数えて知らせる', async () => {

@@ -316,38 +316,40 @@ describe('話ごとのサウンドノベル', () => {
     renderWithGame(makeWork({ visibility: 'draft' }))
     await waitFor(() => expect(fetchAuthorStatus).toHaveBeenCalled())
     expect(
-      screen.queryByRole('switch', { name: '「第一話」をサウンドノベルにする' }),
+      screen.queryByRole('switch', { name: '「第一話」をビジュアルノベルにする' }),
     ).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('switch', { name: '「第一話」を公開する' }))
     expect(
-      await screen.findByRole('switch', { name: '「第一話」をサウンドノベルにする' }),
+      await screen.findByRole('switch', { name: '「第一話」をビジュアルノベルにする' }),
     ).toBeEnabled()
-    expect(screen.getByRole('switch', { name: '「第二話」をサウンドノベルにする' })).toBeDisabled()
+    expect(
+      screen.getByRole('switch', { name: '「第二話」をビジュアルノベルにする' }),
+    ).toBeDisabled()
 
     fireEvent.click(screen.getByRole('button', { name: 'すべて下書き' }))
     expect(
-      screen.queryByRole('switch', { name: '「第一話」をサウンドノベルにする' }),
+      screen.queryByRole('switch', { name: '「第一話」をビジュアルノベルにする' }),
     ).not.toBeInTheDocument()
   })
 
   it('選んでいない話は OFF のまま（演出を付けてあっても勝手に対象にしない）', async () => {
     renderWithGame(makeWork(publishable), ['e1'])
-    const first = await screen.findByRole('switch', { name: '「第一話」をサウンドノベルにする' })
-    const second = screen.getByRole('switch', { name: '「第二話」をサウンドノベルにする' })
+    const first = await screen.findByRole('switch', { name: '「第一話」をビジュアルノベルにする' })
+    const second = screen.getByRole('switch', { name: '「第二話」をビジュアルノベルにする' })
     // 演出譜のある第一話も、作者が選ぶまでは対象にしない（調整中の話を黙って出さない）
     expect(first).not.toBeChecked()
     expect(second).not.toBeChecked()
     expect(
       screen.getByText(
-        'いまはどの話も選ばれていません。下の一覧で、サウンドノベルにする話を選んでください。',
+        'いまはどの話も選ばれていません。下の一覧で、ビジュアルノベルにする話を選んでください。',
       ),
     ).toBeInTheDocument()
   })
 
   it('話ごとの選択は記録され、作品へ保存される', async () => {
     const { onPersist } = renderWithGame(makeWork(publishable), ['e1'])
-    const first = await screen.findByRole('switch', { name: '「第一話」をサウンドノベルにする' })
+    const first = await screen.findByRole('switch', { name: '「第一話」をビジュアルノベルにする' })
     fireEvent.click(first)
     expect(first).toBeChecked()
 
@@ -370,7 +372,7 @@ describe('話ごとのサウンドノベル', () => {
       makeWork({ ...withGame, novelGameEpisodes: { e1: true } }),
       ['e1'],
     )
-    const first = await screen.findByRole('switch', { name: '「第一話」をサウンドノベルにする' })
+    const first = await screen.findByRole('switch', { name: '「第一話」をビジュアルノベルにする' })
     expect(first).toBeChecked()
     fireEvent.click(first)
 
@@ -395,7 +397,7 @@ describe('話ごとのサウンドノベル', () => {
         presentation: { catchcopy: '星の手紙' },
       }),
     )
-    const first = await screen.findByRole('switch', { name: '「第一話」をサウンドノベルにする' })
+    const first = await screen.findByRole('switch', { name: '「第一話」をビジュアルノベルにする' })
     if (!keepPlayer) fireEvent.click(first)
     fireEvent.click(screen.getByRole('button', { name: 'すべて下書き' }))
     fireEvent.click(screen.getByRole('button', { name: '公開状態を更新' }))
@@ -410,19 +412,19 @@ describe('話ごとのサウンドノベル', () => {
 
   it('演出をまだ付けていない話を選んだら、そのことを伝える', async () => {
     renderWithGame(makeWork(publishable), ['e1'])
-    const second = await screen.findByRole('switch', { name: '「第二話」をサウンドノベルにする' })
+    const second = await screen.findByRole('switch', { name: '「第二話」をビジュアルノベルにする' })
     fireEvent.click(second)
 
     expect(
-      // 効果音を出さない版（GAME_FEATURES.se＝false）の文言
-      await screen.findByText(/話には演出（話者・背景・立ち絵・BGM）がまだありません/),
+      // ビジュアルノベル版（se / bgm / sprite ＝ false）の文言
+      await screen.findByText(/話には演出（話者・背景）がまだありません/),
     ).toBeInTheDocument()
   })
 
   it('伏せた話はサウンドノベルにもできない（読者に出ない話のプレイヤーは作らない）', async () => {
     renderWithGame(makeWork(publishable), ['e1'])
     const gameSwitch = await screen.findByRole('switch', {
-      name: '「第一話」をサウンドノベルにする',
+      name: '「第一話」をビジュアルノベルにする',
     })
     fireEvent.click(gameSwitch)
     expect(gameSwitch).toBeChecked()

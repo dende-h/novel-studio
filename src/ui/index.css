@@ -241,6 +241,41 @@
     /* UI 既定はゴシック（デザインの font-body 相当）。本文プレビュー・見出しは各所で明朝を明示。 */
     @apply bg-background text-foreground font-sans antialiased;
   }
+
+  /*
+   * 全画面のスクロールバーを細く目立たなくする（Chrome/Edge/Safari は 6px の丸みを帯びた
+   * 透過バー、Firefox 等の非 WebKit は標準の scrollbar-width: thin へ自動フォールバック）。
+   * トラックは透明にし、ホバー時だけ少し濃くすることで執筆・閲覧の視線を奪わない。
+   */
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--outline-variant) 24%, transparent);
+    border-radius: 9999px;
+  }
+  *:hover::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--outline-variant) 42%, transparent);
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in srgb, var(--outline-variant) 62%, transparent);
+  }
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--outline-variant) 26%, transparent) transparent;
+    }
+    *:hover {
+      scrollbar-color: color-mix(in srgb, var(--outline-variant) 46%, transparent) transparent;
+    }
+  }
 }
 
 /* 組版表現（ライブプレビュー＆縦書きサンプル共通） */

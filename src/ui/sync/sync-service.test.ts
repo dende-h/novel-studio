@@ -8,7 +8,7 @@ import { ProfileRepository } from '@/core/profile'
 import type { ProofreadRecord } from '@/core/proofread/decisions'
 import type { NameDismissals } from '@/core/proofread/name-dismissals'
 import type { ProofreadRules } from '@/core/proofread/work-rules'
-import type { Work } from '@/core/schema'
+import { type Work, WorkSchema } from '@/core/schema'
 import { SnapshotRepository } from '@/core/snapshot/snapshotRepository'
 import { ActivityRepository } from '@/core/storage/activityRepository'
 import { IdeaRepository } from '@/core/storage/ideaRepository'
@@ -1520,5 +1520,98 @@ describe('朗読の別端末同期', () => {
     const older = makeEnv(remote)
     expect((await older.service.reconcile())?.pulled).toBe(0)
     expect(remote.rows.get('narration:w')?.deleted).toBe(0)
+  })
+})
+
+describe('同期の軽量化・無駄な再実行防止', () => {
+  it('reconcile 完了後に世代を記録するため、直後の poll は manifest を再取得しない', async () => {
+    const remote = makeFakeRemote()
+    const { repo, service } = makeEnv(remote)
+    const manifestSpy = vi.spyOn(remote.api, 'manifest')
+    await repo.saveWork(mkWork('w1', 'v1', 100))
+
+    await service.reconcile()
+    expect(manifestSpy).toHaveBeenCalledTimes(1)
+
+    const idle = await service.poll()
+    expect(idle).toEqual({ pushed: 0, pulled: 0, conflicts: [], changedLocal: false })
+    expect(manifestSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('reconcile 実行中の poll は余分な追走（rerun）を積まない', async () => {
+    const remote = makeFakeRemote()
+    const { repo, service } = makeEnv(remote)
+    await repo.saveWork(mkWork('w1', 'v1', 100))
+
+    let releaseManifest!: () => void
+    const origManifest = remote.api.manifest
+    let calls = 0
+    remote.api.manifest = async () => {
+      calls++
+      if (calls === 1) {
+        await new Promise<void>((resolve) => {
+          releaseManifest = resolve
+        })
+      }
+      return origManifest()
+    }
+
+    const running = service.reconcile()
+    expect(await service.poll()).toBeNull()
+    releaseManifest()
+    await running
+    // poll が rerunRequested を立てていないので manifest は 1 回で終わる
+    expect(calls).toBe(1)
+  })
+
+  it('未変更の作品はハッシュキャッシュを再利用し、オフライン復帰時も遅延直列化で push できる', async () => {
+    const remote = makeFakeRemote()
+    const { repo, service } = makeEnv(remote)
+    await repo.saveWork(mkWork('w1', '作品1', 100))
+    await repo.saveWork(mkWork('w2', '作品2', 100))
+
+    const origPut = remote.api.putWork
+    remote.api.putWork = async () => null // 1 回目はオフラインで push 失敗（キャッシュだけ温まる）
+    expect((await service.reconcile())?.pushed).toBe(0)
+
+    const parseSpy = vi.spyOn(WorkSchema, 'parse')
+    remote.api.putWork = origPut
+    // 2 回目：キャッシュヒットしつつ lazyCanon で両作品を正常に push できる
+    const res = await service.reconcile()
+    expect(res?.pushed).toBe(2)
+    expect(remote.rows.get('w1')?.json).toContain('作品1')
+    expect(remote.rows.get('w2')?.json).toContain('作品2')
+
+    // 3 回目：変更なし・push 不要なので WorkSchema.parse は 0 回
+    parseSpy.mockClear()
+    const clean = await service.reconcile()
+    expect(clean?.pushed).toBe(0)
+    expect(parseSpy).not.toHaveBeenCalled()
+  })
+
+  it('429（rateLimited）を受けたら同一パスの残り書き込みを止めて次回へ持ち越す', async () => {
+    const remote = makeFakeRemote()
+    const { repo, service } = makeEnv(remote)
+    for (let i = 1; i <= 10; i++) {
+      await repo.saveWork(mkWork(`w${i}`, `作品${i}`, 100 + i))
+    }
+
+    const origPut = remote.api.putWork
+    let attempts = 0
+    remote.api.putWork = async (id, body, opts) => {
+      attempts++
+      if (attempts === 1) return { ok: false, rateLimited: true }
+      return origPut(id, body, opts)
+    }
+
+    const first = await service.reconcile()
+    expect(first?.pushed).toBeLessThan(10)
+    // 429 検知後は残り全件へ無駄に送信しない（最大でも並列数 4 程度）
+    expect(attempts).toBeLessThanOrEqual(4)
+
+    // 次回の同期で残りがすべて完了する
+    remote.api.putWork = origPut
+    const second = await service.reconcile()
+    expect((first?.pushed ?? 0) + (second?.pushed ?? 0)).toBe(10)
   })
 })

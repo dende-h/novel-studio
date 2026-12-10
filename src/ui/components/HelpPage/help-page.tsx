@@ -1,6 +1,8 @@
-import { ChevronDown, ExternalLink, MessagesSquare } from 'lucide-react'
+import { BookOpen, ChevronDown, ExternalLink, MessagesSquare } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { FEATURE_INTROS } from '@/ui/components/FeatureIntro/feature-intro'
 import { PageLayout } from '@/ui/components/PageLayout/page-layout'
+import { Button } from '@/ui/components/ui/button'
 
 // お問い合わせフォーム（Google フォーム）。回答者向けの公開 viewform URL。
 const CONTACT_FORM_URL =
@@ -39,7 +41,7 @@ function Faq({ q, children }: { q: string; children: ReactNode }) {
 }
 
 /** ヘルプページ（基本の使い方・AI 連携の設定・よくある質問・お問い合わせ）。 */
-export function HelpPage() {
+export function HelpPage({ onOpenUiGuide }: { onOpenUiGuide?: () => void }) {
   // AI 側に登録する MCP サーバーの URL。接続画面（McpConnectDialog）と同じ値。
   const mcpUrl = `${window.location.origin}/api/mcp`
   return (
@@ -47,6 +49,32 @@ export function HelpPage() {
       title="ヘルプ"
       description="コトノハ-leaf- の使い方と、よくある質問をまとめました。"
     >
+      {onOpenUiGuide ? (
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-variant/30 bg-surface-container-lowest px-4 py-3.5">
+          <div className="min-w-0">
+            <div className="font-medium text-[14px] text-on-surface">画面の使い方ガイド</div>
+            <p className="mt-0.5 text-[12px] text-on-surface-variant">
+              サイドバーの3スタイル切替、幅の調整、取り込み・書き出しなどの操作をステップで確認できます。
+            </p>
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={onOpenUiGuide}>
+            <BookOpen className="size-3.5" aria-hidden />
+            操作ガイドを見る
+          </Button>
+        </div>
+      ) : null}
+      <Section title="機能のはじめ方">
+        <div className="rounded-lg border border-outline-variant/30 bg-surface-container-lowest px-4 py-1">
+          {Object.values(FEATURE_INTROS).map(({ label, summary, firstStep }) => (
+            <HowTo key={label} term={label}>
+              {summary} {firstStep}
+            </HowTo>
+          ))}
+          <HowTo term="朗読制作">
+            書いた話を声にして、MP3で保存できます。執筆画面の「朗読制作」を開き、語り手の声を一つ選びます。
+          </HowTo>
+        </div>
+      </Section>
       <Section title="基本の使い方">
         <div className="rounded-lg border border-outline-variant/30 bg-surface-container-lowest px-4 py-1">
           <HowTo term="作品をつくる">

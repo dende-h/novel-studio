@@ -31,7 +31,7 @@ import {
   type SyncLostReason,
   SyncLostRepository,
 } from '@/core/sync/syncLostRepository'
-import type { ConflictInfo, RemoteWorkMeta } from '@/core/sync/types'
+import type { ConflictInfo, RemoteWorkMeta, SyncOp } from '@/core/sync/types'
 import {
   deleteSyncWork as apiDelete,
   getSyncWork as apiGet,
@@ -204,7 +204,9 @@ export interface SyncDeps {
   patchWork(
     workId: string,
     body: { trashedAt: number; updatedAt: number },
-  ): Promise<{ ok: true } | { ok: false; conflict: RemoteWorkMeta } | null>
+  ): Promise<
+    { ok: true } | { ok: false; conflict: RemoteWorkMeta } | { ok: false; rateLimited: true } | null
+  >
   deleteWork(workId: string, at: number): Promise<boolean>
   /** サーバの同期世代（poll 用の軽量チェック）。失敗は null。 */
   getVersion(): Promise<{ works: number; activity: number } | null>
@@ -221,14 +223,32 @@ export interface SyncDeps {
   getOpenWork?: () => { id: string; dirty: boolean } | null
 }
 
+/** 異なる workId の同期 I/O を同時実行する上限（D1/R2 への過負荷を避けつつ待ち時間を短縮）。 */
+const SYNC_CONCURRENCY = 4
+
+interface CachedHash {
+  rawDigest: string
+  canonicalHash: string
+  updatedAt: number
+  trashedAt?: number
+}
+
+interface RunOutcome {
+  summary: ReconcileSummary
+  /** リモートの取り込み（getWork）に失敗したか（true なら lastSeenVersion を進めない）。 */
+  pullFailed: boolean
+}
+
 export function createSyncService(deps: SyncDeps): SyncService {
   let inFlight: Promise<ReconcileSummary | null> | null = null
   let rerunRequested = false
   // 執筆の記録の送信スキップ判定：最後に送信した内容の署名と「リモート側が動いた」印。
   let lastActivitySig = ''
   let activityRemoteDirty = true
+  // 未変更アイテムの Zod 再検証を省くインメモリキャッシュ（raw の SHA-256 一致時のみ再利用）。
+  const hashCache = new Map<string, CachedHash>()
 
-  async function runOnce(depth: number): Promise<ReconcileSummary | null> {
+  async function runOnce(depth: number): Promise<RunOutcome | null> {
     // 全置換（復元・AI の変更の取り込み）の最中は走り出さない。
     if (deps.suspended?.()) return null
     // この実行が握る世代。全置換が始まると進むので、以後の書き込みをすべて止める
@@ -240,24 +260,84 @@ export function createSyncService(deps: SyncDeps): SyncService {
     if (remote === null) return null
 
     const now = deps.now()
-    const works = await deps.repo.listWorksFull()
-    const trash = await deps.repo.listTrashFull()
-    const bases = await deps.bases.list()
+    const [
+      rawWorks,
+      rawTrash,
+      bases,
+      structures,
+      ideaNotes,
+      plotList,
+      stagingList,
+      proofreadRows,
+      nameRows,
+      ruleRows,
+      narrationRecords,
+      profileRecord,
+    ] = await Promise.all([
+      typeof deps.repo.listWorksRaw === 'function'
+        ? deps.repo.listWorksRaw()
+        : deps.repo.listWorksFull().then((list) => list.map((w) => ({ id: w.id, raw: w }))),
+      typeof deps.repo.listTrashRaw === 'function'
+        ? deps.repo.listTrashRaw()
+        : deps.repo.listTrashFull().then((list) => list.map((t) => ({ id: t.work.id, raw: t }))),
+      deps.bases.list(),
+      deps.structures.list(),
+      deps.ideas.list(),
+      deps.plots.list(),
+      deps.stagings.list(),
+      deps.proofreads.listRaw(),
+      deps.proofreadNames.listRaw(),
+      deps.proofreadRules.listRaw(),
+      deps.narration ? deps.narration.repository.list() : Promise.resolve(null),
+      deps.profile.get(),
+    ])
 
     // push 本体と dirty 判定で同一文字列を使う（ハッシュ対象＝送信バイト列）。
     // 直列化（スキーマ検証）に失敗したレコードは、この回の同期から**完全に外す**（masked）。
     // 1 件の壊れたレコードで reconcile 全体が死ぬと「すべて同期されない」になり、
     // 逆に「ローカル欠落」として扱うと誤って purgeRemote が走るため、外して素通しする。
+    // 未変更アイテムは raw JSON の SHA-256 が一致すれば Zod 検証を丸ごとスキップし、
+    // push が必要になったときだけ lazyCanon で直列化する。
     const canon = new Map<string, string>()
+    const lazyCanon = new Map<string, () => string>()
+    const seenCacheKeys = new Set<string>()
     const maskedIds = new Set<string>()
+
+    const resolveCached = async (
+      cacheKey: string,
+      syncId: string,
+      raw: unknown,
+      serialize: () => { str: string; updatedAt: number; trashedAt?: number },
+    ): Promise<{ hash: string; updatedAt: number; trashedAt?: number }> => {
+      seenCacheKeys.add(cacheKey)
+      const rawDigest = await sha256Hex(JSON.stringify(raw))
+      const cached = hashCache.get(cacheKey)
+      if (cached && cached.rawDigest === rawDigest) {
+        lazyCanon.set(syncId, () => serialize().str)
+        return {
+          hash: cached.canonicalHash,
+          updatedAt: cached.updatedAt,
+          trashedAt: cached.trashedAt,
+        }
+      }
+      const { str, updatedAt, trashedAt } = serialize()
+      const canonicalHash = await sha256Hex(str)
+      canon.set(syncId, str)
+      hashCache.set(cacheKey, { rawDigest, canonicalHash, updatedAt, trashedAt })
+      return { hash: canonicalHash, updatedAt, trashedAt }
+    }
+
     const localWorks: Array<{ workId: string; updatedAt: number; hash: string }> = []
-    for (const w of works) {
+    for (const { id, raw } of rawWorks) {
       try {
-        const s = canonicalWorkJson(w)
-        canon.set(w.id, s)
-        localWorks.push({ workId: w.id, updatedAt: w.updatedAt ?? 0, hash: await sha256Hex(s) })
+        const resolved = await resolveCached(`work:${id}`, id, raw, () => {
+          const parsed = WorkSchema.parse(raw)
+          if (parsed.id !== id) throw new Error('id mismatch')
+          return { str: JSON.stringify(parsed), updatedAt: parsed.updatedAt ?? 0 }
+        })
+        localWorks.push({ workId: id, updatedAt: resolved.updatedAt, hash: resolved.hash })
       } catch {
-        maskedIds.add(w.id)
+        maskedIds.add(id)
       }
     }
     const localTrash: Array<{
@@ -266,32 +346,41 @@ export function createSyncService(deps: SyncDeps): SyncService {
       trashedAt: number
       hash: string
     }> = []
-    for (const t of trash) {
+    for (const { id, raw } of rawTrash) {
       try {
-        const s = canonicalWorkJson(t.work)
-        canon.set(t.work.id, s)
+        const resolved = await resolveCached(`trash:${id}`, id, raw, () => {
+          const rec = raw as { work?: unknown; trashedAt?: unknown }
+          if (typeof rec?.trashedAt !== 'number') throw new Error('invalid trashedAt')
+          const parsed = WorkSchema.parse(rec.work)
+          if (parsed.id !== id) throw new Error('id mismatch')
+          return {
+            str: JSON.stringify(parsed),
+            updatedAt: parsed.updatedAt ?? 0,
+            trashedAt: rec.trashedAt,
+          }
+        })
         localTrash.push({
-          workId: t.work.id,
-          updatedAt: t.work.updatedAt ?? 0,
-          trashedAt: t.trashedAt,
-          hash: await sha256Hex(s),
+          workId: id,
+          updatedAt: resolved.updatedAt,
+          trashedAt: resolved.trashedAt ?? 0,
+          hash: resolved.hash,
         })
       } catch {
-        maskedIds.add(t.work.id)
+        maskedIds.add(id)
       }
     }
 
     // 構造レイヤー・ネタ帳も同じ CAS 同期に載せる（種別プレフィックス付き id・D-SYNC2-ITEMS）。
     // ゴミ箱概念が無いので localTrash には入れず、削除はトゥームストーン直行になる。
-    const structures = await deps.structures.list()
-    const ideaNotes = await deps.ideas.list()
     const localItems: Array<{ workId: string; updatedAt: number; hash: string }> = []
     for (const s of structures) {
       const syncId = `structure:${s.id}`
       try {
-        const str = canonicalJson(StructureSchema, s)
-        canon.set(syncId, str)
-        localItems.push({ workId: syncId, updatedAt: s.updatedAt, hash: await sha256Hex(str) })
+        const resolved = await resolveCached(syncId, syncId, s, () => ({
+          str: canonicalJson(StructureSchema, s),
+          updatedAt: s.updatedAt,
+        }))
+        localItems.push({ workId: syncId, updatedAt: resolved.updatedAt, hash: resolved.hash })
       } catch {
         maskedIds.add(syncId)
       }
@@ -299,91 +388,97 @@ export function createSyncService(deps: SyncDeps): SyncService {
     for (const n of ideaNotes) {
       const syncId = `idea:${n.id}`
       try {
-        const str = canonicalJson(IdeaNoteSchema, n)
-        canon.set(syncId, str)
-        localItems.push({ workId: syncId, updatedAt: n.updatedAt, hash: await sha256Hex(str) })
+        const resolved = await resolveCached(syncId, syncId, n, () => ({
+          str: canonicalJson(IdeaNoteSchema, n),
+          updatedAt: n.updatedAt,
+        }))
+        localItems.push({ workId: syncId, updatedAt: resolved.updatedAt, hash: resolved.hash })
       } catch {
         maskedIds.add(syncId)
       }
     }
     // プロット（幕×ビート）も構造レイヤーと同じ流儀で相乗りする。
-    const plotList = await deps.plots.list()
     for (const p of plotList) {
       const syncId = `plot:${p.id}`
       try {
-        const str = canonicalJson(PlotSchema, p)
-        canon.set(syncId, str)
-        localItems.push({ workId: syncId, updatedAt: p.updatedAt, hash: await sha256Hex(str) })
+        const resolved = await resolveCached(syncId, syncId, p, () => ({
+          str: canonicalJson(PlotSchema, p),
+          updatedAt: p.updatedAt,
+        }))
+        localItems.push({ workId: syncId, updatedAt: resolved.updatedAt, hash: resolved.hash })
       } catch {
         maskedIds.add(syncId)
       }
     }
-    // 演出譜（サウンドノベルの Staging）もプロットと同じ流儀で相乗りする。
-    const stagingList = await deps.stagings.list()
+    // 演出譜（ビジュアルノベルの Staging）もプロットと同じ流儀で相乗りする。
     for (const s of stagingList) {
       const syncId = `staging:${stagingIdOf(s.workId, s.episodeId)}`
       try {
-        const str = canonicalJson(StagingSchema, s)
-        canon.set(syncId, str)
-        localItems.push({ workId: syncId, updatedAt: s.updatedAt, hash: await sha256Hex(str) })
+        const resolved = await resolveCached(syncId, syncId, s, () => ({
+          str: canonicalJson(StagingSchema, s),
+          updatedAt: s.updatedAt,
+        }))
+        localItems.push({ workId: syncId, updatedAt: resolved.updatedAt, hash: resolved.hash })
       } catch {
         maskedIds.add(syncId)
       }
     }
     // 推敲の判断（COT-40）も演出譜と同じ流儀で相乗りする。生のまま列挙し、読めないレコードは
     // masked に回す（黙って外すと「端末で消した」と計画され、ほかの端末の判断まで消えるため）。
-    const proofreadRows = await deps.proofreads.listRaw()
     for (const { id, raw } of proofreadRows) {
       const syncId = `proofread:${id}`
       try {
-        const r = ProofreadRecordSchema.parse(raw)
-        if (proofreadIdOf(r.workId, r.episodeId) !== id) throw new Error('id mismatch')
-        const str = canonicalJson(ProofreadRecordSchema, r)
-        canon.set(syncId, str)
-        localItems.push({ workId: syncId, updatedAt: r.updatedAt, hash: await sha256Hex(str) })
+        const resolved = await resolveCached(syncId, syncId, raw, () => {
+          const r = ProofreadRecordSchema.parse(raw)
+          if (proofreadIdOf(r.workId, r.episodeId) !== id) throw new Error('id mismatch')
+          return { str: JSON.stringify(r), updatedAt: r.updatedAt }
+        })
+        localItems.push({ workId: syncId, updatedAt: resolved.updatedAt, hash: resolved.hash })
       } catch {
         maskedIds.add(syncId)
       }
     }
     // 推敲で外した語（COT-59・作品ごと）も推敲の判断と同じ流儀。読めない記録は masked に回す。
-    const nameRows = await deps.proofreadNames.listRaw()
     for (const { id, raw } of nameRows) {
       const syncId = `proofread-names:${id}`
       try {
-        const r = NameDismissalsSchema.parse(raw)
-        if (r.workId !== id) throw new Error('id mismatch')
-        const str = canonicalJson(NameDismissalsSchema, r)
-        canon.set(syncId, str)
-        localItems.push({ workId: syncId, updatedAt: r.updatedAt, hash: await sha256Hex(str) })
+        const resolved = await resolveCached(syncId, syncId, raw, () => {
+          const r = NameDismissalsSchema.parse(raw)
+          if (r.workId !== id) throw new Error('id mismatch')
+          return { str: JSON.stringify(r), updatedAt: r.updatedAt }
+        })
+        localItems.push({ workId: syncId, updatedAt: resolved.updatedAt, hash: resolved.hash })
       } catch {
         maskedIds.add(syncId)
       }
     }
     // 推敲の作品の決まり（COT-62・作品ごと）も外した語と同じ流儀。読めない記録は masked に回す。
-    const ruleRows = await deps.proofreadRules.listRaw()
     for (const { id, raw } of ruleRows) {
       const syncId = `proofread-rules:${id}`
       try {
-        const r = ProofreadRulesSchema.parse(raw)
-        if (r.workId !== id) throw new Error('id mismatch')
-        const str = canonicalJson(ProofreadRulesSchema, r)
-        canon.set(syncId, str)
-        localItems.push({ workId: syncId, updatedAt: r.updatedAt, hash: await sha256Hex(str) })
+        const resolved = await resolveCached(syncId, syncId, raw, () => {
+          const r = ProofreadRulesSchema.parse(raw)
+          if (r.workId !== id) throw new Error('id mismatch')
+          return { str: JSON.stringify(r), updatedAt: r.updatedAt }
+        })
+        localItems.push({ workId: syncId, updatedAt: resolved.updatedAt, hash: resolved.hash })
       } catch {
         maskedIds.add(syncId)
       }
     }
-    if (deps.narration) {
-      for (const record of await deps.narration.repository.list()) {
-        const syncId = 'narration:' + record.settings.workId
+    if (deps.narration && narrationRecords) {
+      for (const record of narrationRecords) {
+        const syncId = `narration:${record.settings.workId}`
         try {
           const entry = await deps.narration.gather(record)
-          const str = canonicalJson(NarrationBackupSchema, entry)
-          canon.set(syncId, str)
+          const resolved = await resolveCached(syncId, syncId, entry, () => ({
+            str: canonicalJson(NarrationBackupSchema, entry),
+            updatedAt: record.updatedAt ?? 0,
+          }))
           localItems.push({
             workId: syncId,
-            updatedAt: record.updatedAt ?? 0,
-            hash: await sha256Hex(str),
+            updatedAt: resolved.updatedAt,
+            hash: resolved.hash,
           })
         } catch {
           maskedIds.add(syncId)
@@ -397,24 +492,36 @@ export function createSyncService(deps: SyncDeps): SyncService {
     // updatedAt が無い＝一度も設定していない端末は push しない（新端末では remote から
     // 普通に pull される。ローカル欠落と誤認した purgeRemote も起きない：プロフィールは
     // 一度設定すると空には戻らないため、base があるのに local が無い状況が生じない）。
-    const profileRecord = await deps.profile.get()
     if (profileRecord.updatedAt != null) {
+      const profileUpdatedAt = profileRecord.updatedAt
       try {
-        const str = canonicalJson(ProfileSchema, profileRecord)
-        canon.set(PROFILE_SYNC_ID, str)
+        const resolved = await resolveCached(
+          PROFILE_SYNC_ID,
+          PROFILE_SYNC_ID,
+          profileRecord,
+          () => ({
+            str: canonicalJson(ProfileSchema, profileRecord),
+            updatedAt: profileUpdatedAt,
+          }),
+        )
         localItems.push({
           workId: PROFILE_SYNC_ID,
-          updatedAt: profileRecord.updatedAt,
-          hash: await sha256Hex(str),
+          updatedAt: resolved.updatedAt,
+          hash: resolved.hash,
         })
       } catch {
         maskedIds.add(PROFILE_SYNC_ID)
       }
     }
 
+    // 削除されたアイテムのキャッシュを掃除してメモリ膨張を防ぐ。
+    for (const key of hashCache.keys()) {
+      if (!seenCacheKeys.has(key)) hashCache.delete(key)
+    }
+
     const remoteMap = new Map(remote.map((r) => [r.workId, r]))
-    const activeIds = new Set(works.map((w) => w.id))
-    const trashById = new Map(trash.map((t) => [t.work.id, t]))
+    const activeIds = new Set(localWorks.map((w) => w.workId))
+    const trashById = new Map(localTrash.map((t) => [t.workId, t]))
     // 計画時点のローカル内容ハッシュ。pull 実行直前の「その後に編集されていないか」再検証に使う。
     const planHash = new Map([
       ...localWorks.map((w) => [w.workId, w.hash] as const),
@@ -445,6 +552,8 @@ export function createSyncService(deps: SyncDeps): SyncService {
     // purge の伝播に失敗した workId（base を消すと次回 pull で復活してしまうので温存する）。
     const failedPurges = new Set<string>()
     let replanNeeded = false
+    let rateLimited = false
+    let pullFailed = false
     // op 実行のたびに問い直す：reconcile 開始後（ネットワーク往復中）にユーザーが
     // 執筆画面でその作品を開いた場合も、破壊的 op を確実に見送るため。
     const openWork = () => deps.getOpenWork?.() ?? null
@@ -509,12 +618,24 @@ export function createSyncService(deps: SyncDeps): SyncService {
       })
     }
 
+    // 同一 workId の op 順序を保ちつつ、異なる workId は上限付きで並列実行する。
+    const opGroups: SyncOp[][] = []
+    const groupIndex = new Map<string, number>()
     for (const op of ops) {
-      // 全置換が始まったら以降の op は実行しない（取り込み前の前提での書き込みを止める）。
-      if (stale()) break
+      const idx = groupIndex.get(op.workId)
+      if (idx === undefined) {
+        groupIndex.set(op.workId, opGroups.length)
+        opGroups.push([op])
+      } else {
+        opGroups[idx]!.push(op)
+      }
+    }
+
+    const executeOp = async (op: SyncOp) => {
       switch (op.op) {
         case 'push': {
-          const body = canon.get(op.workId)
+          if (rateLimited) break
+          const body = canon.get(op.workId) ?? lazyCanon.get(op.workId)?.()
           if (body === undefined) break
           if (kindOf(op.workId) === 'narration') {
             if (!deps.narration) break
@@ -537,6 +658,10 @@ export function createSyncService(deps: SyncDeps): SyncService {
             trashedAt: op.trashedAt,
           })
           if (res === null) break // オフライン等：base を触らず次の機会に任せる
+          if (!res.ok && 'rateLimited' in res) {
+            rateLimited = true
+            break
+          }
           if (!res.ok && 'narrationStorageFull' in res) {
             if (deps.narration)
               setNarrationTransfer(deps.narration.owner, {
@@ -572,7 +697,10 @@ export function createSyncService(deps: SyncDeps): SyncService {
             break
           }
           const got = await deps.getWork(op.workId)
-          if (got === null) break
+          if (got === null) {
+            pullFailed = true
+            break
+          }
           // 往復の間に全置換が走っていたら、取り込み後のローカルを古い内容で上書きしない。
           if (stale()) break
 
@@ -696,7 +824,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
                     break
                   }
                   if (conflictIds.has(op.workId)) {
-                    await recordLost(op.workId, 'conflict', 'サウンドノベルの演出', currentJson)
+                    await recordLost(op.workId, 'conflict', 'ビジュアルノベルの演出', currentJson)
                   }
                 }
                 await deps.stagings.put(pulled)
@@ -779,11 +907,16 @@ export function createSyncService(deps: SyncDeps): SyncService {
         }
         case 'patchTrash': {
           if (kindOf(op.workId) !== 'work') break // ゴミ箱状態を持つのは Work のみ（防御）
+          if (rateLimited) break
           const res = await deps.patchWork(op.workId, {
             trashedAt: op.trashedAt,
             updatedAt: op.updatedAt,
           })
           if (res === null) break
+          if (!res.ok && 'rateLimited' in res) {
+            rateLimited = true
+            break
+          }
           if (!res.ok) {
             replanNeeded = true
             break
@@ -905,7 +1038,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
               await recordLost(
                 op.workId,
                 'remoteDelete',
-                'サウンドノベルの演出',
+                'ビジュアルノベルの演出',
                 canonicalJson(StagingSchema, cur),
               )
             }
@@ -929,6 +1062,10 @@ export function createSyncService(deps: SyncDeps): SyncService {
         }
         case 'purgeRemote': {
           if (kindOf(op.workId) === 'narration') break // No implicit deletion of durable audio/editing state.
+          if (rateLimited) {
+            failedPurges.add(op.workId)
+            break
+          }
           // 失敗（オフライン・レート制限・409＝purge 後にリモートが前進）したら base を温存する。
           // ここで base を消すと次の reconcile が「他端末の新規」と誤認して pull し、
           // 消したはずの作品が復活してしまう（旧設計の失敗の再来）ため。
@@ -955,6 +1092,21 @@ export function createSyncService(deps: SyncDeps): SyncService {
         }
       }
     }
+
+    let cursor = 0
+    const workerCount = Math.min(SYNC_CONCURRENCY, opGroups.length)
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < opGroups.length) {
+          if (stale()) break
+          const group = opGroups[cursor++]!
+          for (const op of group) {
+            if (stale()) break
+            await executeOp(op)
+          }
+        }
+      }),
+    )
 
     // 執筆の記録（activity）は加算的データなので、CAS ではなく D1 max マージで同期する
     // （D-SYNC2-ACTIVITY-DB）。往復中のローカル増分を守るため、応答は**現在の**ローカルと
@@ -986,19 +1138,26 @@ export function createSyncService(deps: SyncDeps): SyncService {
 
     // CAS で弾かれた・実行中にローカルが動いた作品は、最新 manifest を取り直して
     // 1 回だけ再計画する（三方向差分に入り、勝敗と退避が正しく付く）。連敗したら次のトリガに任せる。
-    if (replanNeeded && depth === 0) {
+    if (replanNeeded && depth === 0 && !rateLimited) {
       const again = await runOnce(depth + 1)
       if (again) {
         return {
-          pushed: summary.pushed + again.pushed,
-          pulled: summary.pulled + again.pulled,
-          // 同じ作品が 1 回目と再計画の両方に出たら 1 件に畳む（同じ競合を二重に数えない）。
-          conflicts: dedupeConflicts([...summary.conflicts, ...again.conflicts]),
-          changedLocal: summary.changedLocal || again.changedLocal,
+          summary: {
+            pushed: summary.pushed + again.summary.pushed,
+            pulled: summary.pulled + again.summary.pulled,
+            // 同じ作品が 1 回目と再計画の両方に出たら 1 件に畳む（同じ競合を二重に数えない）。
+            conflicts: dedupeConflicts([...summary.conflicts, ...again.summary.conflicts]),
+            changedLocal: summary.changedLocal || again.summary.changedLocal,
+          },
+          pullFailed: again.pullFailed,
         }
       }
+      return { summary, pullFailed: true }
     }
-    return summary
+    return {
+      summary,
+      pullFailed,
+    }
   }
 
   const listeners = new Set<(summary: ReconcileSummary) => void>()
@@ -1013,6 +1172,8 @@ export function createSyncService(deps: SyncDeps): SyncService {
 
   const service: SyncService = {
     async poll() {
+      // すでに本同期が実行中なら、定期 poll から余分な追走（rerunRequested）を積まない。
+      if (inFlight) return null
       const v = await deps.getVersion()
       if (v === null) return null
       if (
@@ -1025,8 +1186,6 @@ export function createSyncService(deps: SyncDeps): SyncService {
       // 別端末が執筆の記録を進めた＝次の reconcile ではローカル不変でも送受信して取り込む。
       if (lastSeenVersion && v.activity !== lastSeenVersion.activity) activityRemoteDirty = true
       const summary = await service.reconcile()
-      // 失敗（null）時に世代を記録すると、この世代ぶんの変更を以後永遠にスキップしてしまう。
-      if (summary !== null) lastSeenVersion = (await deps.getVersion()) ?? v
       return summary
     },
     reconcile() {
@@ -1037,10 +1196,17 @@ export function createSyncService(deps: SyncDeps): SyncService {
       }
       setRunning(true) // ヘッダーの「同期中…」を灯す（消すのは finally＝追走も含めて必ず消える）
       inFlight = runOnce(0)
-        .then((summary) => {
+        .then(async (outcome) => {
+          if (!outcome) return null
+          const { summary, pullFailed } = outcome
+          // pull の取りこぼしが無ければサーバ世代を記録し、直後の poll が自分の変更で再同期するのを防ぐ。
+          if (!pullFailed && !deps.suspended?.()) {
+            const v = await deps.getVersion().catch(() => null)
+            if (v) lastSeenVersion = v
+          }
           // 追走・再試行の結果も含め、完了した実行はすべて listener に届ける
           // （reconcile() の戻り値だけだと合流後の追走分が取りこぼされる）。
-          if (summary) for (const l of listeners) l(summary)
+          for (const l of listeners) l(summary)
           return summary
         })
         .catch(() => null) // 想定外の失敗も飲み込み、次のトリガで再試行（オフライン耐性と同線）

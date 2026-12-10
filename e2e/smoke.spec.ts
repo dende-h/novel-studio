@@ -7,6 +7,7 @@ test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     try {
       localStorage.setItem('ns-onboarded', '1')
+      localStorage.setItem('ns-ui-guide-v1', '1')
     } catch {}
   })
 })
@@ -513,7 +514,7 @@ test('脚本形式を保存し、縦横プレビュー・再読込・小説へ�
   await page.getByRole('button', { name: '保存', exact: true }).click()
   // ダイアログが閉じる前はラジオのラベル「脚本」も一致するので、閉じてから一覧のバッジを見る。
   await expect(page.getByLabel('作品情報')).toBeHidden()
-  await expect(page.getByText('脚本', { exact: true })).toBeVisible()
+  await expect(page.getByRole('article').getByText('脚本', { exact: true })).toBeVisible()
   await openWriter(page, '脚本E2E')
   await addEpisode(page, '第一話')
   await expect(page.getByRole('button', { name: '柱', exact: true })).toBeVisible()
@@ -600,4 +601,138 @@ test('小説では本文の下に推敲チェックを出さず、執筆画面�
   await expect(page.getByRole('button', { name: '推敲', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /直すと決めた箇所/ })).toHaveCount(0)
   expect(heavy).toEqual([])
+})
+
+test('サイドバーと本文・プレビューの幅をドラッグで変更でき、再読込後も保持されダブルクリックで戻る', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.goto('/')
+  await createWork(page, '幅調整E2E')
+  await openWriter(page, '幅調整E2E')
+  await addEpisode(page, '第一話')
+
+  const nav = page.getByRole('navigation', { name: 'メインメニュー' })
+  const sidebarHandle = page.getByRole('separator', { name: 'サイドバーの幅を調整' })
+  const splitHandle = page.getByRole('separator', { name: '本文とプレビューの幅を調整' })
+  const editor = page.getByRole('textbox', { name: '本文' })
+
+  const initialNavWidth = (await nav.boundingBox())?.width ?? 0
+  const initialEditorWidth = (await editor.boundingBox())?.width ?? 0
+
+  // サイドバーを右へ 80px ドラッグ
+  const shBox = (await sidebarHandle.boundingBox())!
+  await page.mouse.move(shBox.x + shBox.width / 2, shBox.y + shBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(shBox.x + 80, shBox.y + shBox.height / 2, { steps: 5 })
+  await page.mouse.up()
+  const resizedNavWidth = (await nav.boundingBox())?.width ?? 0
+  expect(resizedNavWidth).toBeGreaterThan(initialNavWidth + 50)
+
+  // 本文・プレビュー境界を左へ 120px ドラッグ（本文を狭め、プレビューを広げる）
+  const spBox = (await splitHandle.boundingBox())!
+  await page.mouse.move(spBox.x + spBox.width / 2, spBox.y + spBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(spBox.x - 120, spBox.y + spBox.height / 2, { steps: 5 })
+  await page.mouse.up()
+  const resizedEditorWidth = (await editor.boundingBox())?.width ?? 0
+  expect(resizedEditorWidth).toBeLessThan(initialEditorWidth - 80)
+
+  // 再読込後もライブラリ・執筆画面の両方で幅が保持される
+  await page.goto('/')
+  await page.reload()
+  await expect(nav).toBeVisible()
+  expect(Math.abs(((await nav.boundingBox())?.width ?? 0) - resizedNavWidth)).toBeLessThan(4)
+  await openWriter(page, '幅調整E2E')
+  await expect(editor).toBeVisible()
+  expect(Math.abs(((await editor.boundingBox())?.width ?? 0) - resizedEditorWidth)).toBeLessThan(4)
+
+  // ダブルクリックで初期幅に戻る
+  await sidebarHandle.dblclick()
+  expect(Math.abs(((await nav.boundingBox())?.width ?? 0) - initialNavWidth)).toBeLessThan(4)
+  await splitHandle.dblclick()
+  expect(Math.abs(((await editor.boundingBox())?.width ?? 0) - initialEditorWidth)).toBeLessThan(4)
+})
+
+test('サイドバーの3スタイル（標準・コンパクト・タブ）を設定で切替でき、二重スクロールがない', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.goto('/')
+  await createWork(page, 'サイドバー切替E2E')
+  await openWriter(page, 'サイドバー切替E2E')
+  await addEpisode(page, '第一話')
+  await addEpisode(page, '第二話')
+
+  const nav = page.getByRole('navigation', { name: 'メインメニュー' })
+  // 既定は標準（list）で、外側 nav は overflow-hidden、内側スクロール領域は 1 本だけ
+  await expect(nav).toHaveAttribute('data-sidebar-layout', 'list')
+  expect(await nav.evaluate((el) => getComputedStyle(el).overflowY)).toBe('hidden')
+  await expect(nav.locator('[data-sidebar-scroll="true"]')).toHaveCount(1)
+
+  // 設定から「コンパクト」へ切替
+  await nav.getByRole('button', { name: '設定', exact: true }).click()
+  await expect(page).toHaveURL(/#\/settings/)
+  await page.getByRole('button', { name: '執筆画面のサイドバー: コンパクト' }).click()
+  await page.goto('/')
+  await openWriter(page, 'サイドバー切替E2E')
+  await expect(nav).toHaveAttribute('data-sidebar-layout', 'compact')
+  await expect(nav.locator('[data-sidebar-scroll="true"]')).toHaveCount(1)
+  await expect(nav.getByRole('button', { name: '第一話', exact: true })).toBeVisible()
+
+  // 設定から「タブ」へ切替し、原稿・道具タブの切替と再読込後の維持を確認
+  await nav.getByRole('button', { name: '設定', exact: true }).click()
+  await page.getByRole('button', { name: '執筆画面のサイドバー: タブ' }).click()
+  await page.goto('/')
+  await page.reload()
+  await openWriter(page, 'サイドバー切替E2E')
+  await expect(nav).toHaveAttribute('data-sidebar-layout', 'tabs')
+  await expect(nav.locator('[data-sidebar-scroll="true"]')).toHaveCount(1)
+  await expect(nav.getByRole('button', { name: '第一話', exact: true })).toBeVisible()
+  await nav.getByRole('tab', { name: '道具' }).click()
+  await expect(nav.getByRole('button', { name: '用語集', exact: true })).toBeVisible()
+  await nav.getByRole('tab', { name: /原稿/ }).click()
+  await expect(nav.getByRole('button', { name: '第二話', exact: true })).toBeVisible()
+})
+
+test('UI/UXオンボーディングガイドが初回表示され、スタイル選択後に閉じて設定から再表示できる', async ({
+  browser,
+}) => {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  // 既存ユーザー想定（FirstRunDialog 済み・UI ガイド未表示）
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem('ns-onboarded', '1')
+    } catch {}
+  })
+  await page.goto('/')
+
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByText('サイドバーの表示を 3 種類から選べます')).toBeVisible()
+
+  // ステップ 1 でコンパクトを選択し、全 5 ステップを進めて閉じる
+  await dialog.getByRole('button', { name: /コンパクト/ }).click()
+  for (let i = 0; i < 4; i++) {
+    await dialog.getByRole('button', { name: '次へ' }).click()
+  }
+  await expect(dialog.getByText('ライブラリの絞り込みと並び替え')).toBeVisible()
+  await dialog.getByRole('button', { name: 'はじめる' }).click()
+  await expect(dialog).toBeHidden()
+
+  // 再読込では自動表示されず、選択したスタイルも設定に反映されている
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'マイライブラリ' })).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  await page.getByRole('button', { name: '設定', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: '執筆画面のサイドバー: コンパクト' }),
+  ).toHaveAttribute('aria-pressed', 'true')
+
+  // 設定の「ガイドを見る」からいつでも再表示できる
+  await page.getByRole('button', { name: 'ガイドを見る' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await context.close()
 })

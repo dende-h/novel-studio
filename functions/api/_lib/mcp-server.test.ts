@@ -1,11 +1,16 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { CloudBackup } from '../../../src/core/backup'
 import type { UserGameAsset } from '../../../src/core/game/assets'
 import { parseEpisodeBody } from '../../../src/core/parser/parseNotation'
 import type { Work } from '../../../src/core/schema'
 import { addEdge, addNode, emptyStructure, type Structure } from '../../../src/core/structure'
 import { handleMcpMessage, MCP_TOOLS, type McpDeps } from './mcp-server'
+
+// 立ち絵・BGM を含む基盤経路をここで検証し続ける（オフ版は mcp-edit/index.features.test.ts で検証）
+vi.mock('../../../src/core/game/features', () => ({
+  GAME_FEATURES: { se: false, bgm: true, sprite: true },
+}))
 
 const work = (over: Partial<Work> = {}): Work => ({
   id: 'w1',

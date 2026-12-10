@@ -9,7 +9,7 @@ import { buildNovelGameFiles, buildNovelGamePlayer, unitsOfInlines } from './toN
 
 // この版は効果音を隠している（features.ts）。書き出しの効果音経路そのものはここで検証し続ける。
 // フラグが落ちているときの振る舞いは toNovelGame.features.test.ts
-vi.mock('../game/features', () => ({ GAME_FEATURES: { se: true } }))
+vi.mock('../game/features', () => ({ GAME_FEATURES: { se: true, bgm: true, sprite: true } }))
 
 const episode: Episode = {
   id: 'e1',

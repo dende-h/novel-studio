@@ -81,6 +81,12 @@ export interface EditorStore {
   }): Promise<{ start: number; end: number }>
   getSnapshot(): EditorState
   subscribe(listener: () => void): () => void
+  /**
+   * 永続データ（作品・ゴミ箱・プロフィール）が実際にローカルへ書き込まれたときだけ通知する。
+   * 未保存の下書き入力（setDraft）・画面切替（openWork/openEpisode）・同期 pull の再読込（init/refreshOpenWork）
+   * では発火しないため、自動同期・自動バックアップの不要な再実行ループを防ぐ。
+   */
+  subscribePersist?(listener: () => void): () => void
   init(): Promise<void>
   createWork(title: string, format?: Work['format']): Promise<void>
   openWork(id: string): Promise<void>
@@ -258,6 +264,7 @@ export function createEditorStore({
 }: EditorStoreDeps): EditorStore {
   let state: EditorState = INITIAL
   const listeners = new Set<() => void>()
+  const persistListeners = new Set<() => void>()
   // 復元直後の最初の保存は集約（record）せず必ず新しい版として積む（append）。
   // 集約すると「復元前＝現在の版」の最新スナップショットが復元内容で上書きされ、
   // 復元の取り消しができなくなるため。
@@ -265,6 +272,9 @@ export function createEditorStore({
 
   const emit = () => {
     for (const l of listeners) l()
+  }
+  const emitPersist = () => {
+    for (const l of persistListeners) l()
   }
 
   /**
@@ -362,6 +372,7 @@ export function createEditorStore({
       appendNextSnapshot = true
       set({ snapshots })
       await repo.saveWork(after)
+      emitPersist()
       const draft = plans.find((p) => p.episodeId === state.currentEpisodeId)?.after ?? state.draft
       set({ work: after, draft, dirty: false, status: 'saved' })
       const count = plans.reduce((n, p) => n + p.count, 0)
@@ -432,20 +443,30 @@ export function createEditorStore({
       }
     },
 
+    subscribePersist(listener) {
+      persistListeners.add(listener)
+      return () => {
+        persistListeners.delete(listener)
+      }
+    },
+
     async init() {
       // 起動時にゴミ箱の期限切れ（30日超）を自動 purge し、履歴も掃除する。
       const trash = await repo.listTrash()
+      let purgedExpired = false
       for (const item of trash) {
         await withWorkMutationLock(item.id, async () => {
           const fresh = (await repo.listTrash()).find((entry) => entry.id === item.id)
           if (!fresh || fresh.trashedAt + trashTtlMs > now()) return
           await repo.purgeTrashedWork(item.id)
           await purgeWorkArtifacts(item.id)
+          purgedExpired = true
         })
       }
       await refreshList()
       await refreshTrash()
       set({ profile: await profileRepo.get(), profileAccountId: await profileRepo.getAccountId() })
+      if (purgedExpired) emitPersist()
     },
 
     async createWork(title, format) {
@@ -460,6 +481,7 @@ export function createEditorStore({
         ...(format === 'script' ? { format } : {}),
       }
       await repo.saveWork(work)
+      emitPersist()
       set({
         work,
         currentEpisodeId: null,
@@ -523,6 +545,7 @@ export function createEditorStore({
         updatedAt: now(),
       }
       await repo.saveWork(work)
+      emitPersist()
       set({ work, currentEpisodeId: episode.id, draft: '', dirty: false, status: 'idle' })
     },
 
@@ -560,6 +583,7 @@ export function createEditorStore({
         updatedAt: now(),
       }
       await repo.saveWork(work)
+      emitPersist()
       set({
         work,
         dirty: state.draft !== savedDraft,
@@ -596,6 +620,7 @@ export function createEditorStore({
       // ソフト削除：履歴（snap:<id>）は復元のため残し、本体だけ trash 名前空間へ退避。
       const trashedAt = now()
       await repo.trashWork(id, trashedAt)
+      emitPersist()
       const workList = sortByUpdatedDesc(await repo.listWorks())
       if (state.work?.id === id) {
         set({
@@ -616,6 +641,7 @@ export function createEditorStore({
 
     async restoreWork(id) {
       await repo.restoreWork(id)
+      emitPersist()
       await refreshList()
       await refreshTrash()
       // 復元をリモートへ即時伝播（trashed_at=0）。内容 push は差分無しだと飛ばないため PATCH で確実に。
@@ -624,14 +650,17 @@ export function createEditorStore({
     async purgeWork(id) {
       await repo.purgeTrashedWork(id)
       await purgeWorkArtifacts(id)
+      emitPersist()
       await refreshTrash()
     },
 
     async emptyTrash() {
+      const hadTrash = state.trashList.length > 0
       for (const t of state.trashList) {
         await repo.purgeTrashedWork(t.id)
         await purgeWorkArtifacts(t.id)
       }
+      if (hadTrash) emitPersist()
       await refreshTrash()
     },
 
@@ -640,6 +669,7 @@ export function createEditorStore({
       const episodes = state.work.episodes.filter((e) => e.id !== episodeId)
       const work: Work = { ...state.work, episodes, updatedAt: now() }
       await repo.saveWork(work)
+      emitPersist()
       if (state.currentEpisodeId === episodeId) {
         const next = episodes[0] ?? null
         set({
@@ -669,6 +699,7 @@ export function createEditorStore({
         updatedAt: now(),
       }
       await repo.saveWork(work)
+      emitPersist()
       set({ work })
       await refreshList()
     },
@@ -685,6 +716,7 @@ export function createEditorStore({
       if (episodes.every((e, i) => e.id === state.work?.episodes[i]?.id)) return
       const work: Work = { ...state.work, episodes, updatedAt: now() }
       await repo.saveWork(work)
+      emitPersist()
       set({ work })
       await refreshList()
     },
@@ -704,12 +736,14 @@ export function createEditorStore({
       if (groveWorkId !== undefined) work.groveWorkId = groveWorkId
       if (groveSyncedAt !== undefined) work.groveSyncedAt = groveSyncedAt
       await repo.saveWork(work)
+      emitPersist()
       if (state.work?.id === id) set({ work })
       await refreshList()
     },
 
     async importWorks(works) {
       for (const w of works) await repo.saveWork(w)
+      if (works.length > 0) emitPersist()
       await refreshList()
     },
 
@@ -732,6 +766,7 @@ export function createEditorStore({
           platformOrigin: options?.platformOrigin,
         })
         await repo.saveWork(next)
+        emitPersist()
         if (state.work?.id === next.id) {
           const keep = next.episodes.some((e) => e.id === state.currentEpisodeId)
           const epId = keep ? state.currentEpisodeId : (next.episodes[0]?.id ?? null)
@@ -777,6 +812,7 @@ export function createEditorStore({
           : {}),
       })
       await repo.saveWork(work)
+      emitPersist()
       if (state.work?.id === workId) set({ work })
       await refreshList()
     },
@@ -862,6 +898,7 @@ export function createEditorStore({
         }
         const work: Work = { ...state.work, glossary: [...entries, entry], updatedAt: ts }
         await repo.saveWork(work)
+        emitPersist()
         set({ work })
         await refreshList()
         return entry
@@ -890,6 +927,7 @@ export function createEditorStore({
           updatedAt: ts,
         }
         await repo.saveWork(work)
+        emitPersist()
         set({ work })
         await refreshList()
       })()
@@ -910,6 +948,7 @@ export function createEditorStore({
           updatedAt: ts,
         }
         await repo.saveWork(work)
+        emitPersist()
         const patch: Partial<EditorState> = { work }
         // rewriteBody で現在話の本文が変わったら draft も再生成する。
         // そうしないと古い名前を保持した draft が次の save で本文を巻き戻してしまう。
@@ -938,6 +977,7 @@ export function createEditorStore({
           updatedAt: now(),
         }
         await repo.saveWork(work)
+        emitPersist()
         set({ work })
         await refreshList()
       })()
@@ -957,6 +997,7 @@ export function createEditorStore({
       const profileAccountId = penName ? kept : undefined
       await profileRepo.save(profile)
       await profileRepo.saveAccountId(profileAccountId)
+      emitPersist()
       set({ profile, profileAccountId })
     },
 
@@ -968,6 +1009,7 @@ export function createEditorStore({
       const profileAccountId = name && accountId ? accountId : undefined
       await profileRepo.save(next)
       await profileRepo.saveAccountId(profileAccountId)
+      emitPersist()
       set({ profile: next, profileAccountId })
     },
   }
@@ -1046,8 +1088,10 @@ export function createEditorStore({
           try {
             // Bulk imports and grove pulls acquire their own work locks.
             if (name === 'importWorks') {
-              for (const work of args[0] as Work[])
+              const works = args[0] as Work[]
+              for (const work of works)
                 await withWorkMutationLock(work.id, () => repo.saveWork(work))
+              if (works.length > 0) emitPersist()
               await refreshList()
               return
             }
@@ -1055,11 +1099,13 @@ export function createEditorStore({
               return await invoke(...args)
             }
             if (name === 'emptyTrash') {
+              const hadTrash = state.trashList.length > 0
               for (const trash of state.trashList)
                 await withWorkMutationLock(trash.id, async () => {
                   await repo.purgeTrashedWork(trash.id)
                   await purgeWorkArtifacts(trash.id)
                 })
+              if (hadTrash) emitPersist()
               await refreshTrash()
               return
             }

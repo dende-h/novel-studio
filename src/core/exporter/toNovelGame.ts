@@ -180,7 +180,7 @@ export function unitsOfInlines(inlines: Inline[]): Unit[] {
 
 function buildReadme(work: Work, episode: Episode, fontEmbedded: boolean): string {
   const lines = [
-    `${work.title}「${episode.title}」 — サウンドノベル`,
+    `${work.title}「${episode.title}」 — ビジュアルノベル`,
     '',
     'index.html をブラウザで開くと、そのまま読み始められます。',
     'フォルダごと Web サーバに置いても、このまま人に渡しても動きます。',
@@ -190,7 +190,7 @@ function buildReadme(work: Work, episode: Episode, fontEmbedded: boolean): strin
   if (fontEmbedded) {
     lines.push(`フォント（しっぽり明朝 B1）のライセンス全文は ${FONT_LICENSE_PATH} にあります。`)
   }
-  lines.push('', 'このゲームは、コトノハ-leaf- の「サウンドノベル書き出し」で作られました。', '')
+  lines.push('', 'このゲームは、コトノハ-leaf- の「ビジュアルノベル書き出し」で作られました。', '')
   return lines.join('\n')
 }
 
@@ -321,9 +321,9 @@ export function buildNovelGameFiles(
   //  - 誰も話していない・話者が舞台にいないときは、全員ふつうの明るさ（プレイヤーは a の付いた
   //    人物がいるときだけ、それ以外を減光する）。
   //  - 場面の切れ目・「出さない」で全員退場。
-  const spriteAssets = (opts.userAssets ?? []).filter(
-    (a) => a.kind === 'sprite' && (!inline || a.dataUrl),
-  )
+  const spriteAssets = GAME_FEATURES.sprite
+    ? (opts.userAssets ?? []).filter((a) => a.kind === 'sprite' && (!inline || a.dataUrl))
+    : []
   const spritePathOf = (a: NovelGameUserAsset) =>
     inline
       ? inline.externalAssets
@@ -383,18 +383,20 @@ export function buildNovelGameFiles(
     // sceneBreak で下ろす＝ページに 'stop' は載せない）ので、切れ目の行で選び直した同じ曲は載せ直す。
     // 「止める」は鳴っているときだけ載せる。未知キー（手元に無い曲）は無視して壊さない
     let bgm: string | undefined
-    if (page.sceneBreak) currentBgm = ''
-    if (page.bgm === BGM_STOP) {
-      if (currentBgm) {
-        bgm = BGM_STOP
-        currentBgm = ''
-      }
-    } else if (page.bgm) {
-      const track = bgmByKey.get(page.bgm)
-      if (track && track.key !== currentBgm) {
-        usedBgms.set(track.key, track)
-        bgm = track.key
-        currentBgm = track.key
+    if (GAME_FEATURES.bgm) {
+      if (page.sceneBreak) currentBgm = ''
+      if (page.bgm === BGM_STOP) {
+        if (currentBgm) {
+          bgm = BGM_STOP
+          currentBgm = ''
+        }
+      } else if (page.bgm) {
+        const track = bgmByKey.get(page.bgm)
+        if (track && track.key !== currentBgm) {
+          usedBgms.set(track.key, track)
+          bgm = track.key
+          currentBgm = track.key
+        }
       }
     }
     return {

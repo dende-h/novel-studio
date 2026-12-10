@@ -1,18 +1,14 @@
-import { ArrowLeft, Download, Headphones } from 'lucide-react'
+import { ArrowLeft, Download, Headphones, Play, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Staging } from '@/core/game'
 import { narrationFilename } from '@/core/narration/mp3'
 import {
-  cueIsValid,
-  cuesForBlock,
   locateRef,
   openingSegments,
   plainText,
-  readingCuesNeedingReview,
   resolveSegments,
   segmentFingerprint,
 } from '@/core/narration/resolve'
-import { selectNarrationSentence } from '@/core/narration/selection'
 import {
   type Entitlement,
   NARRATION_MODEL_LABELS,
@@ -25,17 +21,15 @@ import {
 } from '@/core/narration/types'
 import type { Work } from '@/core/schema'
 import type { StagingRepository } from '@/core/storage/stagingRepository'
-import { zipStore } from '@/core/zip'
 import { triggerDownload } from '@/ui/_utils/download'
 import { useAuth } from '@/ui/auth/auth-context'
 import { ConfirmDialog } from '@/ui/components/ConfirmDialog/confirm-dialog'
+import { McpUpdateButton } from '@/ui/components/McpUpdateButton/mcp-update-button'
 import { Button } from '@/ui/components/ui/button'
 import { useEditorStore } from '@/ui/hooks/use-editor-store'
 import { assembleNarration } from '@/ui/narration/audio'
 import { narrationService } from '@/ui/narration/service'
-import { narrationTransfer, subscribeNarrationTransfer } from '@/ui/narration/transfer-status'
 import type { EditorStore } from '@/ui/store/editorStore'
-import { NarrationCloudStatus } from './narration-cloud-status'
 import { NarrationPlayer } from './narration-player'
 import './narration.css'
 
@@ -51,6 +45,18 @@ function matchesAdopted(
   return models.some(
     (model) => take.fingerprint === segmentFingerprint(segment, model, voiceVersion),
   )
+}
+
+function remainingRetentionLabel(takes: (VoiceTake | undefined)[]): string | null {
+  const expiries = takes
+    .map((t) => t?.expiresAt)
+    .filter((v): v is number => typeof v === 'number' && v > 0)
+  if (!expiries.length) return null
+  const earliest = Math.min(...expiries)
+  const diffMs = earliest - Date.now()
+  if (diffMs <= 0) return 'サーバー保管期限切れ（再生成が必要）'
+  const days = Math.max(1, Math.ceil(diffMs / 86400_000))
+  return `サーバー保管：あと約${days}日`
 }
 
 export function NarrationRoute({
@@ -92,6 +98,15 @@ export function NarrationRoute({
     />
   )
 }
+
+interface PlaybackState {
+  url: string
+  timeline: { start: number; end: number }[]
+  segments: VoiceSegment[]
+  label: string
+  kind: 'full' | 'block' | 'preview'
+}
+
 function NarrationPage({
   work,
   initialEpisodeId,
@@ -104,9 +119,6 @@ function NarrationPage({
   syncAudioRemoval?: () => Promise<unknown>
 }) {
   const auth = useAuth()
-  const cloud = useSyncExternalStore(subscribeNarrationTransfer, () =>
-    narrationTransfer(auth.userId ?? 'local'),
-  )
   const service = useMemo(
     () => narrationService(work.id, auth.getToken, auth.userId ?? 'local'),
     [work.id, auth.getToken, auth.userId],
@@ -115,6 +127,7 @@ function NarrationPage({
     service.subscribe,
     service.getSnapshot,
   )
+
   useEffect(() => {
     const refreshOnReturn = () => {
       if (document.visibilityState === 'visible' && service.getSnapshot().record)
@@ -124,6 +137,7 @@ function NarrationPage({
     document.addEventListener('visibilitychange', refreshOnReturn)
     return () => document.removeEventListener('visibilitychange', refreshOnReturn)
   }, [service])
+
   const [showSaving, setShowSaving] = useState(false)
   useEffect(() => {
     if (!saving) {
@@ -133,13 +147,16 @@ function NarrationPage({
     const timer = window.setTimeout(() => setShowSaving(true), 450)
     return () => window.clearTimeout(timer)
   }, [saving])
+
   const [episodeId, setEpisodeId] = useState(initialEpisodeId || work.episodes[0]?.id || '')
   const episode = work.episodes.find((e) => e.id === episodeId) ?? work.episodes[0]
   const [stagings, setStagings] = useState<Staging[]>([])
-  const [selection, setSelection] = useState<string[]>([])
-  const [offsets, setOffsets] = useState<Record<string, { start: number; end: number }>>({})
-  const [compareSource, setCompareSource] = useState<'accepted' | 'candidate'>('candidate')
-  const [commonReading, setCommonReading] = useState(true)
+  const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null)
+  const [dictSurface, setDictSurface] = useState('')
+  const [dictReading, setDictReading] = useState('')
+  const [notice, setNotice] = useState('')
+  const [mobilePanel, setMobilePanel] = useState<'manuscript' | 'inspector'>('manuscript')
+  const [busy, setBusy] = useState(false)
   const [confirmation, setConfirmation] = useState<{
     title: string
     description: string
@@ -147,11 +164,6 @@ function NarrationPage({
     destructive?: boolean
     action: () => void
   } | null>(null)
-  const manuscript = useRef<HTMLDivElement>(null)
-  const [scope, setScope] = useState<VoiceCue['scope']>('episode')
-  const [notice, setNotice] = useState('')
-  const [mobilePanel, setMobilePanel] = useState<'manuscript' | 'inspector'>('manuscript')
-  const [busy, setBusy] = useState(false)
   const [generationRequest, setGenerationRequest] = useState<{
     segments: VoiceSegment[]
     regenerate: boolean
@@ -161,32 +173,27 @@ function NarrationPage({
     model?: NarrationPaidModel
   } | null>(null)
   const [consent, setConsent] = useState(() => localStorage.getItem('ns-narration-consent') === '1')
-  const [playing, setPlaying] = useState<{
-    url: string
-    timeline: { start: number; end: number }[]
-    segments: VoiceSegment[]
-    label: string
-  } | null>(null)
+
+  // 共通プレーヤー 1 本（通し再生 / 1ブロック再生 / 冒頭試聴）
+  const audioRef = useRef<HTMLAudioElement>(null)
+  const [playback, setPlayback] = useState<PlaybackState | null>(null)
   const [position, setPosition] = useState(0)
-  const audio = useRef<HTMLAudioElement>(null)
-  const fullAudio = useRef<HTMLAudioElement>(null)
-  const [fullPlayback, setFullPlayback] = useState<typeof playing>(null)
-  const [fullPosition, setFullPosition] = useState(0)
-  const [activePlayer, setActivePlayer] = useState<'full' | 'detail'>('full')
+  const inspectorRef = useRef<HTMLElement>(null)
+
   const acceptedKey = JSON.stringify(record?.accepted ?? {})
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Only adopted audio changes invalidate the full reading, not polling or draft edits.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Only adopted audio changes invalidate loaded playback.
   useEffect(() => {
-    setFullPlayback(null)
-  }, [acceptedKey])
+    setPlayback(null)
+    setPosition(0)
+  }, [acceptedKey, episode?.id])
 
   useEffect(
     () => () => {
-      if (fullPlayback) URL.revokeObjectURL(fullPlayback.url)
+      if (playback) URL.revokeObjectURL(playback.url)
     },
-    [fullPlayback],
+    [playback],
   )
 
-  const inspector = useRef<HTMLElement>(null)
   useEffect(() => {
     const dismiss = (event: Event) => {
       for (const menu of document.querySelectorAll<HTMLDetailsElement>(
@@ -209,86 +216,19 @@ function NarrationPage({
   }, [])
 
   useEffect(() => {
-    if (inspector.current && (scope === 'episode' || selection.length > 0))
-      inspector.current.scrollTop = 0
-  }, [scope, selection])
-  const [exportIds, setExportIds] = useState<string[]>([])
+    if (selectedBlockId === undefined) return
+    if (inspectorRef.current) inspectorRef.current.scrollTop = 0
+  }, [selectedBlockId])
+
   useEffect(() => {
     void stagingRepo.listByWork(work.id).then(setStagings)
   }, [work.id, stagingRepo])
-  useEffect(
-    () => () => {
-      if (playing) URL.revokeObjectURL(playing.url)
-    },
-    [playing],
-  )
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Rebuild only when the chosen comparison changes; polling must not reset playback.
-  useEffect(() => {
-    if (!record || !episode || !entitlement || !selection.length) return
-    const all = resolveSegments(
-      episode,
-      record.settings,
-      stagings.find((s) => s.episodeId === episode.id),
-      { model: entitlement.model, voices: entitlement.voices },
-    )
-    const first = all.findIndex((s) => selection.includes(s.id)),
-      last = all.findLastIndex((s) => selection.includes(s.id))
-    if (first < 0 || !all.some((s) => selection.includes(s.id) && record.candidates?.[s.id])) return
-    const items = all
-      .slice(Math.max(0, first - 1), last + 2)
-      .filter((s) => selection.includes(s.id) || record.accepted[s.id])
-    const takes = items.map((s) =>
-      record.takes.find(
-        (t) =>
-          t.id ===
-            (compareSource === 'candidate' && selection.includes(s.id)
-              ? (record.candidates?.[s.id] ?? record.accepted[s.id])
-              : record.accepted[s.id]) && t.state === 'ready',
-      ),
-    )
-    if (takes.some((t) => !t)) return
-    let canceled = false
-    void assembleNarration(items, takes as VoiceTake[], service)
-      .then((built) => {
-        if (canceled) return
-        audio.current?.pause()
-        fullAudio.current?.pause()
-        setPosition(0)
-        setPlaying({
-          url: URL.createObjectURL(new Blob([built.data], { type: 'audio/mpeg' })),
-          segments: items,
-          timeline: built.timeline,
-          label: compareSource === 'candidate' ? '新しい読み' : '採用中の読み',
-        })
-      })
-      .catch((e) => {
-        if (!canceled) setNotice(e.message)
-      })
-    return () => {
-      canceled = true
-    }
-  }, [record?.candidates, selection, compareSource, episode?.id, service])
+
   const routeRef = useRef(window.location.hash)
   const leaving = useRef(false)
   useEffect(() => {
     if (!record) return
-    const gen = entitlement ? { model: entitlement.model, voices: entitlement.voices } : undefined
-    const unfinished =
-      record.takes.some((t) => ['queued', 'generating'].includes(t.state)) ||
-      Object.keys(record.candidates ?? {}).length > 0 ||
-      work.episodes.some((ep) =>
-        resolveSegments(
-          ep,
-          record.settings,
-          stagings.find((s) => s.episodeId === ep.id),
-          gen,
-        ).some((s) => {
-          const take = record.takes.find((t) => t.id === record.accepted[s.id])
-          return take
-            ? !matchesAdopted(s, take, entitlement)
-            : record.settings.cues.some((c) => c.episodeId === ep.id)
-        }),
-      )
+    const runningNow = record.takes.some((t) => ['queued', 'generating'].includes(t.state))
     const move = (next: string) => {
       const action = () => {
         void service
@@ -299,15 +239,13 @@ function NarrationPage({
           })
           .catch((e) => setNotice(e.message))
       }
-      if (!unfinished && !saving) action()
+      if (!runningNow && !saving) action()
       else
         setConfirmation({
-          title: '朗読の作業を中断しますか？',
+          title: '朗読の画面を離れますか？',
           description:
-            '作業内容と修正候補を保存して移動します。戻って続きを進められます。' +
-            (record.takes.some((t) => ['queued', 'generating'].includes(t.state))
-              ? '生成中の音声は画面を離れても生成を続けます。'
-              : ''),
+            '設定を保存して移動します。' +
+            (runningNow ? '生成中の音声は画面を離れてもサーバー側で生成を続けます。' : ''),
           label: '保存して移動',
           action,
         })
@@ -324,7 +262,7 @@ function NarrationPage({
         routeRef.current = window.location.hash
         return
       }
-      if (!unfinished && !saving) return
+      if (!runningNow && !saving) return
       e.stopImmediatePropagation()
       const next = window.location.hash
       history.replaceState(null, '', routeRef.current)
@@ -334,11 +272,7 @@ function NarrationPage({
       if (saving) e.preventDefault()
     }
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setSelection([])
-        setOffsets({})
-        setScope('episode')
-      }
+      if (e.key === 'Escape') setSelectedBlockId(null)
     }
     document.addEventListener('click', click, true)
     window.addEventListener('hashchange', hash, true)
@@ -350,26 +284,8 @@ function NarrationPage({
       window.removeEventListener('beforeunload', unload)
       document.removeEventListener('keydown', key)
     }
-  }, [record, entitlement, work, stagings, saving, service])
-  useEffect(() => {
-    if (!record || !entitlement) return
-    const snapshots = { ...record.snapshots }
-    let changed = false
-    for (const ep of work.episodes) {
-      if (snapshots[ep.id]) continue
-      const legacy = resolveSegments(
-        ep,
-        record.settings,
-        stagings.find((s) => s.episodeId === ep.id),
-        { model: entitlement.model, voices: entitlement.voices, legacy: true },
-      )
-      if (legacy.length && legacy.every((s) => record.accepted[s.id])) {
-        snapshots[ep.id] = legacy
-        changed = true
-      }
-    }
-    if (changed) void service.setRecord({ snapshots })
-  }, [record, entitlement, work, stagings, service])
+  }, [record, saving, service])
+
   if (!record || !episode)
     return (
       <main className="narration-studio" data-mobile-panel={mobilePanel}>
@@ -377,7 +293,13 @@ function NarrationPage({
         <p>{episode ? '設定を読み込み中…' : '話を追加すると朗読を作れます。'}</p>
       </main>
     )
-  const settings = { ...record.settings, ...record.settings.episodes?.[episode.id] }
+
+  // ひとり朗読に一本化（旧データの mode='cast' も互換読み込みしつつ solo として扱う）
+  const settings = {
+    ...record.settings,
+    ...record.settings.episodes?.[episode.id],
+    mode: 'solo' as const,
+  }
   settings.cues = settings.cues.map((c) =>
     c.episodeId === episode.id
       ? {
@@ -392,6 +314,7 @@ function NarrationPage({
         }
       : c,
   )
+
   const staging = stagings.find((s) => s.episodeId === episode.id)
   const modelAllowances = entitlement?.modelAllowances
   const requestedModel = modelAllowances ? (settings.model ?? 'drama-3') : undefined
@@ -400,47 +323,52 @@ function NarrationPage({
   const generation = entitlement
     ? { model: model ?? entitlement.model, voices: entitlement.voices }
     : undefined
+
   const segments = resolveSegments(episode, settings, staging, generation)
-  const paragraphs = segments.map((segment) => [segment])
-  const needsSentenceRebuild = (record.snapshots?.[episode.id] ?? []).some(
-    (saved) => !segments.some((current) => current.id === saved.id),
-  )
-  const targets = scope === 'episode' ? segments : segments.filter((s) => selection.includes(s.id))
-  const selectedRefs = targets.map((s) => {
-    const siblings = segments.filter((v) => v.blockId === s.blockId)
-    const base = siblings
-      .slice(
-        0,
-        siblings.findIndex((v) => v.id === s.id),
-      )
-      .reduce((n, v) => n + plainText(v.source.inlines).length, 0)
-    return {
-      blockId: s.blockId,
-      snapshot: plainText(episode.blocks.find((b) => b.id === s.blockId)!.inlines),
-      start: base,
-      end: base + plainText(s.source.inlines).length,
+  // 1ブロック＝1塊にまとめる（複数ブロック選択・文単位の細切れ選択を廃止）
+  const blocks = (() => {
+    const map = new Map<string, VoiceSegment[]>()
+    for (const seg of segments) {
+      const list = map.get(seg.blockId)
+      if (list) list.push(seg)
+      else map.set(seg.blockId, [seg])
     }
-  })
-  const readingRefs = selectedRefs.flatMap((ref, i) => {
-    const offset = offsets[targets[i]!.id]
-    return offset ? [{ ...ref, start: ref.start + offset.start, end: ref.start + offset.end }] : []
-  })
+    return [...map.entries()].map(([blockId, segs]) => ({
+      blockId,
+      segments: segs,
+      text: plainText(episode.blocks.find((b) => b.id === blockId)?.inlines ?? []),
+    }))
+  })()
+
+  const selectedBlock = selectedBlockId
+    ? (blocks.find((b) => b.blockId === selectedBlockId) ?? null)
+    : null
+  const scope: 'episode' | 'range' = selectedBlock ? 'range' : 'episode'
+  const targetSegments = selectedBlock ? selectedBlock.segments : segments
+
+  const selectedBlockRef = selectedBlock
+    ? [{ blockId: selectedBlock.blockId, snapshot: selectedBlock.text }]
+    : []
+
   const matchingCue = settings.cues.findLast(
     (c) =>
       c.episodeId === episode.id &&
-      c.scope === scope &&
-      (scope === 'episode' || JSON.stringify(c.refs) === JSON.stringify(selectedRefs)),
+      (scope === 'episode'
+        ? c.scope === 'episode'
+        : c.scope === 'range' &&
+          c.refs.length === 1 &&
+          c.refs[0]?.blockId === selectedBlock?.blockId &&
+          c.refs[0]?.start === undefined),
   )
-  const cue: VoiceCue = matchingCue ?? {
+
+  const activeCue: VoiceCue = matchingCue ?? {
     id: crypto.randomUUID(),
     episodeId: episode.id,
     scope,
-    refs: scope === 'episode' ? [] : selectedRefs,
+    refs: selectedBlockRef,
     direction: '',
   }
-  const selectedText = targets.map((s) => plainText(s.source.inlines)).join('')
-  const currentIndex =
-    playing?.timeline.findIndex((t) => position >= t.start && position < t.end) ?? -1
+
   const episodeTakes = record.takes.filter((take) => take.segmentId.startsWith(episode.id + ':'))
   const deletableAudio = episodeTakes.some(
     (take) => take.state === 'ready' || take.state === 'missing',
@@ -449,17 +377,17 @@ function NarrationPage({
     ['queued', 'generating', 'unknown'].includes(take.state),
   )
   const running = record.takes.filter((t) => t.state === 'queued' || t.state === 'generating')
+
   const accepted = (segment: VoiceSegment) =>
     record.takes.find((t) => t.id === record.accepted[segment.id] && t.state === 'ready')
-  const latest = (segment: VoiceSegment) =>
-    record.takes.find((t) => t.id === record.candidates?.[segment.id] && t.state === 'ready')
   const cached = (s: VoiceSegment) =>
     record.takes
       .filter((t) => t.segmentId === s.id && t.fingerprint === s.fingerprint && t.state === 'ready')
       .at(-1)
+
   const opening = openingSegments(segments)
   const previewReady = opening.length > 0 && opening.every(cached)
-  const previewIds = new Set(opening.filter(cached).map((segment) => segment.id))
+
   const operation = record.operation
   const operationJobs = new Set(operation?.jobs)
   const generated = new Set(
@@ -471,8 +399,8 @@ function NarrationPage({
     (segment) => !generated.has(JSON.stringify([segment.id, segment.fingerprint])),
   )
   const preparing = !!operation && ungenerated?.length === 0
-  const preparingIds = new Set(preparing ? operation?.segments.map((segment) => segment.id) : [])
-  const preparingLabel = error ? '音声の端末保存を再試行します' : '音声を端末に保存中…'
+
+  const missing = segments.filter((s) => !accepted(s))
   const pending = segments.filter(
     (s) =>
       !matchesAdopted(s, accepted(s), entitlement) &&
@@ -481,38 +409,18 @@ function NarrationPage({
       ) &&
       !running.some((t) => t.segmentId === s.id),
   )
-  const missing = segments.filter((s) => !accepted(s))
-  const hasUnapplied = (id: string) => {
-    const saved = record.snapshots?.[id]
-    if (!saved) return false
-    const ep = work.episodes.find((e) => e.id === id)
-    if (!ep) return true
-    const current = resolveSegments(
-      ep,
-      record.settings,
-      stagings.find((s) => s.episodeId === id),
-      generation,
-    )
-    return (
-      saved.length !== current.length ||
-      saved.some(
-        (s, i) =>
-          current[i]?.id !== s.id ||
-          !matchesAdopted(current[i]!, accepted(current[i]!), entitlement),
-      )
-    )
-  }
   const changed = segments.filter(
     (s) => accepted(s) && !matchesAdopted(s, accepted(s), entitlement),
   )
-  const readingReview = readingCuesNeedingReview(episode, settings)
+
+  const needsSentenceRebuild = (record.snapshots?.[episode.id] ?? []).some(
+    (saved) => !segments.some((current) => current.id === saved.id),
+  )
+
   const cost = (items: VoiceSegment[]) => items.reduce((n, s) => n + s.characters, 0)
   const readyToGenerate = (items: VoiceSegment[], allowance = quota) =>
     !!entitlement?.enabled &&
     items.length > 0 &&
-    !readingReview.some(
-      (c) => !c.refs.length || c.refs.some((r) => items.some((s) => s.blockId === r.blockId)),
-    ) &&
     !!allowance &&
     cost(items) <= allowance.remaining &&
     !sending &&
@@ -520,19 +428,20 @@ function NarrationPage({
     !running.length &&
     !record.takes.some((t) => t.state === 'unknown') &&
     !items.some((s) => s.characters > 800)
+
   const patchSettings = (patch: Partial<typeof settings>) => {
-    const { style, narrator, mode, model, ...rest } = patch
+    const { style, narrator, mode: _mode, model: nextModel, ...rest } = patch
     service.changeSettings({
       ...record.settings,
       ...rest,
       episodes:
-        style !== undefined || narrator !== undefined || mode !== undefined || model !== undefined
+        style !== undefined || narrator !== undefined || nextModel !== undefined
           ? {
               ...record.settings.episodes,
               [episode.id]: {
                 ...record.settings.episodes?.[episode.id],
-                ...(mode !== undefined ? { mode } : {}),
-                ...(model !== undefined ? { model } : {}),
+                mode: 'solo',
+                ...(nextModel !== undefined ? { model: nextModel } : {}),
                 style: style ?? settings.style,
                 narrator: narrator ?? settings.narrator,
               },
@@ -540,78 +449,26 @@ function NarrationPage({
           : record.settings.episodes,
     })
   }
+
   const patchCue = (patch: Partial<VoiceCue>) => {
-    const next = { ...cue, ...patch }
-    patchSettings({ cues: [...settings.cues.filter((c) => c.id !== cue.id), next] })
+    const next = { ...activeCue, ...patch }
+    patchSettings({ cues: [...settings.cues.filter((c) => c.id !== activeCue.id), next] })
   }
-  const clearSelection = () => {
-    window.getSelection()?.removeAllRanges()
-    setSelection([])
-    setOffsets({})
-    setScope('episode')
+
+  const clearSelectedBlockCue = () => {
+    if (!selectedBlock) return
+    patchSettings({
+      cues: settings.cues.filter(
+        (c) =>
+          !(
+            c.episodeId === episode.id &&
+            c.scope === 'range' &&
+            c.refs.some((r) => r.blockId === selectedBlock.blockId)
+          ),
+      ),
+    })
   }
-  const select = (id: string, only = false) => {
-    audio.current?.pause()
-    fullAudio.current?.pause()
-    window.getSelection()?.removeAllRanges()
-    const next = selectNarrationSentence(
-      segments.map((segment) => segment.id),
-      selection,
-      id,
-      only,
-    )
-    if (!next.length) {
-      clearSelection()
-      return
-    }
-    setSelection(next)
-    setOffsets({})
-    setScope('range')
-  }
-  const selectReading = (start: number, end: number) => {
-    if (start === end) return
-    let at = 0
-    const next: Record<string, { start: number; end: number }> = {}
-    for (const part of targets) {
-      const length = plainText(part.source.inlines).length
-      if (start < at + length && end > at)
-        next[part.id] = { start: Math.max(0, start - at), end: Math.min(length, end - at) }
-      at += length
-    }
-    if (Object.keys(next).length > 1) {
-      setNotice('読み仮名は一文の中の語句を選んで指定してください。')
-      setOffsets({})
-      return
-    }
-    setNotice('')
-    setOffsets(next)
-  }
-  const openCue = (c: VoiceCue) => {
-    audio.current?.pause()
-    fullAudio.current?.pause()
-    setScope(c.scope)
-    const next: Record<string, { start: number; end: number }> = {}
-    for (const [i, segment] of segments.entries()) {
-      const at = segments
-        .slice(0, i)
-        .filter((s) => s.blockId === segment.blockId)
-        .reduce((n, s) => n + plainText(s.source.inlines).length, 0)
-      const length = plainText(segment.source.inlines).length
-      const refs = c.refs.filter(
-        (r) =>
-          r.blockId === segment.blockId && (r.start ?? 0) < at + length && (r.end ?? Infinity) > at,
-      )
-      if (refs.length)
-        next[segment.id] = {
-          start: Math.max(0, Math.min(...refs.map((r) => r.start ?? 0)) - at),
-          end: Math.min(length, Math.max(...refs.map((r) => r.end ?? Infinity)) - at),
-        }
-    }
-    const ids = segments.filter((v) => next[v.id]).map((v) => v.id)
-    setSelection(ids)
-    setOffsets(c.reading ? next : {})
-    setMobilePanel('inspector')
-  }
+
   const act = async (task: () => Promise<void>) => {
     setBusy(true)
     setNotice('')
@@ -623,6 +480,7 @@ function NarrationPage({
       setBusy(false)
     }
   }
+
   const generate = (
     items: VoiceSegment[],
     regenerate = false,
@@ -633,16 +491,8 @@ function NarrationPage({
   ) => {
     if (!whole && !preview && needsSentenceRebuild) {
       setNotice(
-        '前回の音声と区間の分け方が異なります。部分修正するには、一話を再生成してください。',
+        '前回の音声と区間の分け方が異なります。一話を再生成するとブロック単位の調整が使えます。',
       )
-      return
-    }
-    if (
-      readingReview.some(
-        (c) => !c.refs.length || c.refs.some((r) => items.some((s) => s.blockId === r.blockId)),
-      )
-    ) {
-      setNotice('複数の文にまたがる以前の読み指定を確認してください。')
       return
     }
     if (whole && !regenerate) {
@@ -662,107 +512,93 @@ function NarrationPage({
     }
     void act(() => service.generate(items, regenerate, { whole, preview, retry, model: jobModel }))
   }
-  const play = async (items: VoiceSegment[], variant: 'accepted' | 'candidate', from = 0) => {
-    audio.current?.pause()
-    const takes = items.map((s) =>
-      variant === 'candidate' ? (latest(s) ?? accepted(s)) : accepted(s),
-    )
-    if (takes.some((t) => !t))
-      throw new Error('まだ音声のない区間があります。先に生成してください。')
-    const built = await assembleNarration(items, takes as VoiceTake[], service)
-    setPlaying({
-      url: URL.createObjectURL(new Blob([built.data], { type: 'audio/mpeg' })),
-      timeline: built.timeline,
-      segments: items,
-      label:
-        items === record.snapshots?.[episode.id] || items === segments
-          ? '一話の朗読'
-          : variant === 'candidate'
-            ? '新しい読み'
-            : '採用中の読み',
-    })
-    setPosition(from)
-  }
-  const loadFullPlayback = async () => {
-    audio.current?.pause()
-    const items = record.snapshots?.[episode.id] ?? segments
-    const takes = items.map(accepted)
-    if (!items.length || takes.some((t) => !t)) return
-    const built = await assembleNarration(items, takes as VoiceTake[], service)
-    setFullPlayback({
-      url: URL.createObjectURL(new Blob([built.data], { type: 'audio/mpeg' })),
-      timeline: built.timeline,
-      segments: items,
-      label: '一話の読み',
-    })
-    setActivePlayer('full')
-  }
-  const audition = async (variant: 'accepted' | 'candidate') => {
-    const first = segments.findIndex((s) => s.id === targets[0]?.id),
-      last = segments.findIndex((s) => s.id === targets.at(-1)?.id)
-    if (first < 0) return
-    // Include available neighbouring audio to judge the transition without forcing another generation.
-    const context = segments
-      .slice(Math.max(0, first - 1), Math.min(segments.length, last + 2))
-      .filter((s) => targets.some((t) => t.id === s.id) || accepted(s))
-    const sameRange = playing?.segments.map((s) => s.id).join() === context.map((s) => s.id).join()
-    await play(context, variant, sameRange ? (audio.current?.currentTime ?? 0) : 0)
-  }
-  const exportEpisodes = async (ids: string[]) => {
-    const files = []
-    for (const id of ids) {
-      const ep = work.episodes.find((e) => e.id === id)
-      if (!ep) continue
-      const pieces =
-        record.snapshots?.[id] ??
-        resolveSegments(
-          ep,
-          settings,
-          stagings.find((s) => s.episodeId === id),
-          generation,
-        )
-      const takes = pieces.map(accepted)
-      if (takes.some((t) => !t))
-        throw new Error(`「${ep.title}」に未採用または変更ありの区間があります。`)
-      const built = await assembleNarration(pieces, takes as VoiceTake[], service)
-      files.push({
-        path: narrationFilename(work.title, ep.title, work.episodes.indexOf(ep)),
-        data: built.data,
-      })
+
+  const playSegments = async (
+    items: VoiceSegment[],
+    kind: PlaybackState['kind'],
+    label: string,
+    useCached = false,
+  ) => {
+    audioRef.current?.pause()
+    const takes = items.map((s) => (useCached ? cached(s) : accepted(s)))
+    if (!items.length || takes.some((t) => !t)) {
+      throw new Error('まだ音声のない箇所があります。先に生成してください。')
     }
-    if (!files.length) return
-    triggerDownload(
-      files.length === 1
-        ? { filename: files[0]!.path, mime: 'audio/mpeg', data: files[0]!.data }
-        : { filename: '朗読.zip', mime: 'application/zip', data: zipStore(files) },
-    )
-    setNotice('音声を書き出しました')
+    const built = await assembleNarration(items, takes as VoiceTake[], service)
+    setPlayback({
+      url: URL.createObjectURL(new Blob([built.data], { type: 'audio/mpeg' })),
+      timeline: built.timeline,
+      segments: items,
+      label,
+      kind,
+    })
+    setPosition(0)
   }
-  const requestExport = (ids: string[]) => {
-    const action = () => void act(() => exportEpisodes(ids))
-    if (changed.length || ids.some(hasUnapplied) || Object.keys(record.candidates ?? {}).length)
+
+  const loadFullPlayback = async () => {
+    const items = record.snapshots?.[episode.id] ?? segments
+    await playSegments(items, 'full', '一話の読み')
+  }
+
+  const exportCurrentEpisode = async () => {
+    const pieces = record.snapshots?.[episode.id] ?? segments
+    const takes = pieces.map(accepted)
+    if (!pieces.length || takes.some((t) => !t))
+      throw new Error(`「${episode.title}」に未生成の箇所があります。`)
+    const built = await assembleNarration(pieces, takes as VoiceTake[], service)
+    triggerDownload({
+      filename: narrationFilename(work.title, episode.title, work.episodes.indexOf(episode)),
+      mime: 'audio/mpeg',
+      data: built.data,
+    })
+    setNotice('MP3を保存しました。')
+  }
+
+  const requestExport = () => {
+    const action = () => void act(exportCurrentEpisode)
+    if (changed.length > 0) {
       setConfirmation({
-        title: '現在の音声を書き出しますか？',
+        title: '現在の音声をMP3で保存しますか？',
         description:
-          '本文の変更や修正候補が音声に反映されていない箇所があります。現在採用中の音声を書き出します。',
-        label: '書き出す',
+          '設定や原稿の変更がまだ反映されていない箇所があります。現在生成済みの音声をそのまま保存します。',
+        label: 'MP3で保存',
         action,
       })
-    else action()
+    } else {
+      action()
+    }
   }
+
+  const addDictionaryEntry = () => {
+    const surface = dictSurface.trim()
+    const reading = dictReading.trim()
+    if (!surface || !reading) return
+    patchSettings({
+      dictionary: [
+        ...settings.dictionary.filter((d) => d.surface !== surface),
+        { id: crypto.randomUUID(), surface, reading },
+      ],
+    })
+    setDictSurface('')
+    setDictReading('')
+  }
+
+  const fullItems = record.snapshots?.[episode.id] ?? segments
+  const canPlayOrExport = fullItems.length > 0 && fullItems.every((s) => Boolean(accepted(s)))
+  const retentionText = remainingRetentionLabel(fullItems.map(accepted))
+
+  const currentPlayingSegmentId = playback
+    ? playback.segments[playback.timeline.findIndex((t) => position >= t.start && position < t.end)]
+        ?.id
+    : undefined
+
   const availabilityError = error === '朗読制作は現在、運営による検証中です。' ? error : ''
   const showSignIn =
     auth.available && !auth.isSignedIn && error === '朗読を作るにはサインインしてください。'
   const bannerError = availabilityError || showSignIn ? '' : error
-  const saveLabel = showSaving ? '保存中…' : '端末に保存済み'
+  const saveLabel = showSaving ? '保存中…' : '設定を保存済み'
   const voices = entitlement?.voices ?? []
-  const voiceRanges = settings.cues.filter(
-    (c) =>
-      c.episodeId === episode.id &&
-      c.scope !== 'episode' &&
-      cueIsValid(c, episode) &&
-      (c.voiceId || c.style),
-  )
+
   const voiceSample = (voiceId: string) => {
     const sample = voices.find((voice) => voice.id === voiceId)
     if (!sample?.sampleUrl) return null
@@ -777,93 +613,11 @@ function NarrationPage({
       />
     )
   }
-  const baseControls = (
-    <>
-      {' '}
-      <label>
-        語り手の声
-        <select
-          value={settings.narrator}
-          onChange={(e) => patchSettings({ narrator: e.target.value })}
-        >
-          {voices.length ? (
-            voices.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.label}
-              </option>
-            ))
-          ) : (
-            <option value="default">設定済みの声</option>
-          )}
-        </select>
-      </label>
-      {voiceSample(settings.narrator)}
-      <label>
-        朗読スタイル
-        <select value={settings.style} onChange={(e) => patchSettings({ style: e.target.value })}>
-          {STYLES.map((style) => (
-            <option key={style.id} value={style.id}>
-              {style.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="narration-timing">
-        {' '}
-        <label>
-          速さ
-          <select
-            value={matchingCue?.speed ?? ''}
-            onChange={(e) =>
-              patchCue({ speed: e.target.value ? Number(e.target.value) : undefined })
-            }
-          >
-            <option value="">スタイル通り</option>
-            <option value="0.9">ゆっくり</option>
-            <option value="1">普段の速さ</option>
-            <option value="1.1">少し速く</option>
-          </select>
-        </label>
-        <label>
-          段落のあとの間
-          <select
-            value={matchingCue?.pauseMs ?? ''}
-            onChange={(e) =>
-              patchCue({ pauseMs: e.target.value ? Number(e.target.value) : undefined })
-            }
-          >
-            <option value="">スタイル通り</option>
-            <option value="0">文末の間のみ</option>
-            <option value="350">短め 0.35秒</option>
-            <option value="700">長め 0.7秒</option>
-            <option value="1500">余韻 1.5秒</option>
-          </select>
-        </label>
-      </div>
-    </>
-  )
-  const invalid = settings.cues.filter((c) => c.episodeId === episode.id && !cueIsValid(c, episode))
-  const detachedCues = settings.cues.filter(
-    (c) =>
-      c.episodeId === episode.id &&
-      (!cueIsValid(c, episode) || c.scope === 'scene' || (c.scope === 'episode' && !!c.direction)),
-  )
-  const comparisonPlayback = playing?.label === '新しい読み' || playing?.label === '採用中の読み'
-  const player = playing && (
-    <div className="narration-player">
-      <NarrationPlayer
-        audioRef={audio}
-        url={playing.url}
-        label={playing.label}
-        position={position}
-        onPosition={setPosition}
-        onStart={() => {
-          fullAudio.current?.pause()
-          setActivePlayer('detail')
-        }}
-      />
-    </div>
-  )
+
+  const wholeGenerationTargets =
+    !record.snapshots?.[episode.id] && missing.length ? pending : segments
+  const wholeIsRegenerate = !!record.snapshots?.[episode.id] || !missing.length
+
   return (
     <main className="narration-studio" data-mobile-panel={mobilePanel}>
       <header className="narration-header">
@@ -878,6 +632,7 @@ function NarrationPage({
             朗読制作
           </h1>
         </div>
+        <McpUpdateButton />
         <details className="narration-popover">
           <summary className="narration-quota-trigger">
             <span className="narration-model">{model && NARRATION_MODEL_LABELS[model]}</span>
@@ -964,83 +719,16 @@ function NarrationPage({
         <span className="narration-save" role="status">
           {saveLabel}
         </span>
-        {(record.snapshots?.[episode.id] || !missing.length) && (
-          <Button variant="outline" disabled={busy} onClick={() => requestExport([episode.id])}>
-            <Download size={15} />
-            MP3で保存
-          </Button>
-        )}
-        <details className="narration-popover narration-export-menu">
-          <summary>
-            書き出し設定 <span aria-hidden="true">⌄</span>
-          </summary>
-          <div className="narration-popover-body">
-            <NarrationCloudStatus />
-            {deletableAudio && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busy || saving || sending || deletionBlocked}
-                onClick={() =>
-                  setConfirmation({
-                    title: 'この話の朗読音声を削除しますか？',
-                    description:
-                      '生成した音声と修正候補を削除します。原稿や読み方の設定は残ります。保存済みのバックアップからは復元できます。',
-                    label: '音声を削除',
-                    destructive: true,
-                    action: () =>
-                      void act(async () => {
-                        await service.deleteEpisodeAudio(episode.id)
-                        audio.current?.pause()
-                        fullAudio.current?.pause()
-                        setPlaying(null)
-                        setFullPlayback(null)
-                        setNotice('この話の朗読音声を削除しました。')
-                        await syncAudioRemoval?.()
-                      }),
-                  })
-                }
-              >
-                この話の音声を削除
-              </Button>
-            )}
-            <h2>複数話をZIPで保存</h2>
-            <div className="narration-export-list">
-              {work.episodes.map((ep) => (
-                <label key={ep.id}>
-                  <input
-                    type="checkbox"
-                    checked={exportIds.includes(ep.id)}
-                    onChange={(e) =>
-                      setExportIds(
-                        e.target.checked
-                          ? [...exportIds, ep.id]
-                          : exportIds.filter((id) => id !== ep.id),
-                      )
-                    }
-                  />
-                  {ep.title}
-                </label>
-              ))}
-            </div>
-            <Button
-              size="sm"
-              disabled={busy || !exportIds.length}
-              onClick={() =>
-                requestExport(
-                  work.episodes.filter((e) => exportIds.includes(e.id)).map((e) => e.id),
-                )
-              }
-            >
-              選んだ話を書き出す
-            </Button>
-            <p className="narration-help">
-              生成直後の一時音声はサーバーに7日間保管します。端末に保存した音声は、この期間を過ぎても使えます。
-            </p>
-          </div>
-        </details>
+        <Button
+          variant={canPlayOrExport ? 'default' : 'outline'}
+          disabled={busy || !canPlayOrExport}
+          onClick={requestExport}
+        >
+          <Download size={15} />
+          MP3で保存
+        </Button>
       </header>
+
       <nav className="narration-mobile-nav" aria-label="作業画面">
         <button
           type="button"
@@ -1052,13 +740,12 @@ function NarrationPage({
         <button
           type="button"
           aria-pressed={mobilePanel === 'inspector'}
-          onClick={() => {
-            setMobilePanel('inspector')
-          }}
+          onClick={() => setMobilePanel('inspector')}
         >
-          読み方
+          {selectedBlock ? '選択中の行' : '一話の設定'}
         </button>
       </nav>
+
       {showSignIn && (
         <div className="narration-notice flex flex-wrap items-center gap-2">
           <span>無料アカウントで最初の500文字を試せます。</span>
@@ -1070,14 +757,16 @@ function NarrationPage({
           </Button>
         </div>
       )}
-      {(bannerError || notice || cloud.error) && (
+
+      {(bannerError || notice) && (
         <div className="narration-notice" role="status">
-          {notice || bannerError || cloud.error}
+          {notice || bannerError}
           <button type="button" onClick={() => void act(() => service.refresh(true))}>
             状態を更新
           </button>
         </div>
       )}
+
       <div className="narration-workspace">
         <section className="narration-manuscript">
           <div className="narration-manuscript-toolbar">
@@ -1089,12 +778,9 @@ function NarrationPage({
                   title={episode.title}
                   onChange={(e) => {
                     setEpisodeId(e.target.value)
-                    setSelection([])
-                    setOffsets({})
-                    setPlaying(null)
-                    setFullPlayback(null)
-                    setFullPosition(0)
-                    setScope('episode')
+                    setSelectedBlockId(null)
+                    setPlayback(null)
+                    setPosition(0)
                     window.history.replaceState(
                       null,
                       '',
@@ -1105,42 +791,27 @@ function NarrationPage({
                   {work.episodes.map((e, i) => (
                     <option key={e.id} value={e.id}>
                       {i + 1}. {e.title}
-                      {(() => {
-                        const count = resolveSegments(
-                          e,
-                          record.settings,
-                          stagings.find((v) => v.episodeId === e.id),
-                          generation,
-                        ).filter(
-                          (s) =>
-                            latest(s) ||
-                            (accepted(s) && !matchesAdopted(s, accepted(s), entitlement)),
-                        ).length
-                        return count ? ' · 作業途中 ' + count : ''
-                      })()}
                     </option>
                   ))}
                 </select>
               </label>
             </div>
             <div className="narration-selection-bar">
-              <span>{scope === 'episode' ? '一話全体' : selectedText.length + '文字を選択中'}</span>
+              <span>
+                {selectedBlock
+                  ? `1ブロック選択中（${selectedBlock.text.length}文字）`
+                  : '一話全体（ブロックを選ぶと個別に指示できます）'}
+              </span>
             </div>
-
             <section className="narration-state-legend" aria-label="本文の色分け">
-              <span className="narration-legend-title">色の見方</span>
+              <span className="narration-legend-title">状態</span>
               {(
                 [
                   ['empty', '未生成'],
                   ['ready', '生成済み'],
-                  ['compare', '比較待ち'],
-                  ['changed', '変更・未反映'],
-                  ['selected', '選択中'],
-                  ...(running.length || preparing ? [['working', '生成・保存中']] : []),
-                  ...(previewIds.size ? [['preview', '試聴可']] : []),
-                  ...(record.takes.some((t) => ['failed', 'unknown', 'missing'].includes(t.state))
-                    ? [['error', '要確認']]
-                    : []),
+                  ['changed', '変更あり'],
+                  ['working', '生成中'],
+                  ['error', '要確認'],
                 ] as const
               ).map(([tone, label]) => (
                 <span key={tone} data-narration-state={tone} className="narration-state-tag">
@@ -1148,343 +819,162 @@ function NarrationPage({
                 </span>
               ))}
             </section>
+            <p className="narration-help">
+              生成した音声はサーバーに7日間保管されます。期限前に「MP3で保存」から端末へ保存してください。
+            </p>
           </div>
 
-          {invalid.length > 0 && (
-            <div className="narration-notice">
-              原稿が変わったため、{invalid.length}
-              件の指示を確認してください。元の指示は「本文から開けない指示」に残っています。
-            </div>
-          )}
           {segments.some((s) => s.characters > 800) && (
             <p role="alert" className="narration-notice">
               800文字を超える区間があります。長い文やセリフは本文で分けてください。
             </p>
           )}
+
           {/* biome-ignore lint/a11y/noStaticElementInteractions: Blank space deselects; Escape and the explicit button provide keyboard equivalents. */}
           <div
-            ref={manuscript}
             className="narration-paragraphs"
             onClick={(e) => {
-              if (!(e.target as HTMLElement).closest('[data-selectable]')) clearSelection()
+              if (!(e.target as HTMLElement).closest('[data-selectable]')) setSelectedBlockId(null)
             }}
             role="presentation"
           >
-            {paragraphs.map((parts) => {
-              const details = parts.map((segment) => {
-                const i = segments.indexOf(segment)
-                const take = accepted(segment),
-                  candidate = latest(segment),
-                  instructions = cuesForBlock(settings, episode, segment.blockId).filter((c) => {
-                    const start = segments
-                      .slice(0, i)
-                      .filter((v) => v.blockId === segment.blockId)
-                      .reduce((n, v) => n + plainText(v.source.inlines).length, 0)
-                    return (
-                      c.scope === 'episode' ||
-                      c.refs.some(
-                        (r) =>
-                          r.blockId === segment.blockId &&
-                          (r.start === undefined ||
-                            (r.start < start + plainText(segment.source.inlines).length &&
-                              (r.end ?? Infinity) > start)),
-                      )
-                    )
-                  })
-                const isCurrent =
-                  (activePlayer === 'full'
-                    ? fullPlayback?.segments[
-                        fullPlayback.timeline.findIndex(
-                          (t) => fullPosition >= t.start && fullPosition < t.end,
-                        )
-                      ]?.id
-                    : playing?.segments[currentIndex]?.id) === segment.id
-                const active = scope !== 'episode' && selection.includes(segment.id)
-                const lastAttempt = record.takes.filter((t) => t.segmentId === segment.id).at(-1)
-                const status = running.some((t) => t.segmentId === segment.id)
-                  ? '生成中'
-                  : preparingIds.has(segment.id)
-                    ? '端末に保存中'
-                    : candidate && candidate.id !== take?.id
-                      ? '比較待ち'
-                      : take
-                        ? matchesAdopted(segment, take, entitlement)
-                          ? '生成済み'
-                          : '変更あり'
-                        : previewIds.has(segment.id)
-                          ? '試聴可'
-                          : lastAttempt?.state === 'failed'
-                            ? '生成に失敗'
-                            : lastAttempt?.state === 'unknown'
-                              ? '結果を確認中'
-                              : lastAttempt?.state === 'missing'
-                                ? '保管期限切れ'
-                                : record.snapshots?.[episode.id]
-                                  ? '音声に未反映'
-                                  : '未生成'
-                const tone = {
-                  生成済み: 'ready',
-                  比較待ち: 'compare',
-                  未生成: 'empty',
-                  生成中: 'working',
-                  端末に保存中: 'working',
-                  試聴可: 'preview',
-                  変更あり: 'changed',
-                  音声に未反映: 'changed',
-                  生成に失敗: 'error',
-                  結果を確認中: 'error',
-                  保管期限切れ: 'error',
-                }[status]
-                return { segment, active, isCurrent, status, tone, instructions, lastAttempt }
-              })
-              const statuses = details.filter(
-                (d, i) => details.findIndex((v) => v.status === d.status) === i,
+            {blocks.map((block, index) => {
+              const segs = block.segments
+              const active = selectedBlockId === block.blockId
+              const isCurrent = segs.some((s) => s.id === currentPlayingSegmentId)
+              const hasRunning = segs.some((s) => running.some((t) => t.segmentId === s.id))
+              const allAccepted = segs.every((s) => Boolean(accepted(s)))
+              const allMatch =
+                allAccepted && segs.every((s) => matchesAdopted(s, accepted(s), entitlement))
+              const lastAttempt = segs
+                .map((s) => record.takes.filter((t) => t.segmentId === s.id).at(-1))
+                .find((t) => t && ['failed', 'unknown', 'missing'].includes(t.state))
+
+              const status = hasRunning
+                ? '生成中'
+                : allMatch
+                  ? '生成済み'
+                  : allAccepted
+                    ? '変更あり'
+                    : lastAttempt?.state === 'failed'
+                      ? '生成に失敗'
+                      : lastAttempt?.state === 'unknown'
+                        ? '結果を確認中'
+                        : lastAttempt?.state === 'missing'
+                          ? '保管期限切れ'
+                          : '未生成'
+
+              const tone = {
+                生成済み: 'ready',
+                未生成: 'empty',
+                生成中: 'working',
+                変更あり: 'changed',
+                生成に失敗: 'error',
+                結果を確認中: 'error',
+                保管期限切れ: 'error',
+              }[status]
+
+              const blockCue = settings.cues.findLast(
+                (c) =>
+                  c.episodeId === episode.id &&
+                  c.scope === 'range' &&
+                  c.refs.some((r) => r.blockId === block.blockId),
               )
-              const instructions = Array.from(
-                new Map(
-                  details
-                    .flatMap((d) => d.instructions)
-                    .filter((c) => c.scope === 'range')
-                    .map((c) => [c.id, c]),
-                ).values(),
-              )
+
               return (
-                <div className="narration-block" key={parts[0]!.id}>
-                  <div className="narration-block-select">
-                    {details.map(({ segment, active, isCurrent, tone }) => (
-                      <span
-                        key={segment.id}
-                        data-narration-state={tone}
-                        className={`narration-paragraph ${active ? 'is-selected' : ''} ${isCurrent ? 'is-playing' : ''}`}
-                      >
-                        <button
-                          type="button"
-                          data-selectable
-                          className="narration-paragraph-select"
-                          aria-pressed={active}
-                          aria-label={`文${segments.indexOf(segment) + 1}を選ぶ`}
-                          onClick={() => select(segment.id)}
-                        >
-                          <span className="narration-prose" data-segment={segment.id}>
-                            {active ? (
-                              <mark>{plainText(segment.source.inlines)}</mark>
-                            ) : (
-                              plainText(segment.source.inlines)
-                            )}
-                          </span>
-                        </button>
+                <div className="narration-block" key={block.blockId}>
+                  <div
+                    data-narration-state={tone}
+                    className={`narration-paragraph ${active ? 'is-selected' : ''} ${isCurrent ? 'is-playing' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      data-selectable
+                      className="narration-paragraph-select"
+                      aria-pressed={active}
+                      aria-label={`段落${index + 1}を選ぶ`}
+                      onClick={() => {
+                        setSelectedBlockId(active ? null : block.blockId)
+                        if (!active) setMobilePanel('inspector')
+                      }}
+                    >
+                      <span className="narration-prose">
+                        {active ? <mark>{block.text}</mark> : block.text}
                       </span>
-                    ))}
+                    </button>
                   </div>
                   <div className="narration-paragraph-meta">
-                    {statuses.map(({ status, tone }) => (
-                      <span
-                        key={status}
-                        data-narration-state={tone}
-                        className="narration-state-tag"
-                      >
-                        {status}
-                      </span>
-                    ))}
-                    {Array.from(
-                      new Set(details.map((d) => d.lastAttempt?.error).filter(Boolean)),
-                    ).map((error) => (
-                      <span key={error} role="status">
-                        {error}
-                      </span>
-                    ))}
-                    {instructions.map((c) => (
+                    <span data-narration-state={tone} className="narration-state-tag">
+                      {status}
+                    </span>
+                    {allAccepted && (
                       <button
                         type="button"
-                        className="narration-instruction-link"
-                        key={c.id}
-                        title={[
-                          c.refs.map((r) => r.snapshot.slice(r.start, r.end)).join(' … '),
-                          c.direction,
-                          c.reading,
-                        ]
-                          .filter(Boolean)
-                          .join(' / ')}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          openCue(c)
-                        }}
+                        data-selectable
+                        disabled={busy}
+                        onClick={() =>
+                          void act(() => playSegments(segs, 'block', `段落${index + 1}の読み`))
+                        }
                       >
-                        {c.reading ? '読み：' + c.reading : c.voiceId ? '声の指定' : '演技の指定'}
+                        <Play size={12} style={{ display: 'inline', verticalAlign: '-2px' }} /> 再生
                       </button>
-                    ))}
+                    )}
+                    {blockCue?.direction && (
+                      <span title={blockCue.direction}>
+                        指示：{blockCue.direction.slice(0, 24)}
+                        {blockCue.direction.length > 24 ? '…' : ''}
+                      </span>
+                    )}
+                    {lastAttempt?.error && <span role="status">{lastAttempt.error}</span>}
                   </div>
                 </div>
               )
             })}
           </div>
         </section>
+
         <aside
-          ref={inspector}
+          ref={inspectorRef}
           data-scope={scope}
           className="narration-inspector"
           aria-label="読み方の設定"
         >
-          <fieldset className="narration-mode" aria-label="朗読の作り方">
-            {(['solo', 'cast'] as const).map((mode) => (
-              <button
-                type="button"
-                key={mode}
-                aria-pressed={settings.mode === mode}
-                onClick={() => {
-                  // Preserve legacy casting as explicit manuscript ranges on first mode choice.
-                  const migrated =
-                    record.settings.episodes?.[episode.id]?.mode === undefined
-                      ? segments
-                          .filter((part) => part.voiceId !== settings.narrator)
-                          .map((part) => {
-                            const block = episode.blocks.find((b) => b.id === part.blockId)!
-                            const start = segments
-                              .filter((v) => v.blockId === part.blockId)
-                              .slice(
-                                0,
-                                segments
-                                  .filter((v) => v.blockId === part.blockId)
-                                  .findIndex((v) => v.id === part.id),
-                              )
-                              .reduce((n, v) => n + plainText(v.source.inlines).length, 0)
-                            const refs = [
-                              {
-                                blockId: block.id,
-                                snapshot: plainText(block.inlines),
-                                start,
-                                end: start + plainText(part.source.inlines).length,
-                              },
-                            ]
-                            const previous = settings.cues.findLast(
-                              (c) =>
-                                c.episodeId === episode.id &&
-                                c.scope === 'range' &&
-                                JSON.stringify(c.refs) === JSON.stringify(refs),
-                            )
-                            return {
-                              ...previous,
-                              id: previous?.id ?? crypto.randomUUID(),
-                              episodeId: episode.id,
-                              scope: 'range' as const,
-                              refs,
-                              voiceId: part.voiceId,
-                            }
-                          })
-                      : []
-                  patchSettings({
-                    mode,
-                    cues: [
-                      ...settings.cues.filter((c) => !migrated.some((v) => v.id === c.id)),
-                      ...migrated,
-                    ],
-                  })
-                }}
-              >
-                {mode === 'solo' ? 'ひとり朗読' : '複数の声'}
-              </button>
-            ))}
-          </fieldset>
-          {scope === 'episode' && settings.mode === 'cast' && (
-            <section className="narration-cast-overview">
-              <h2>本文に声を付ける</h2>
-              <p className="narration-help">声を変えたい部分を、本文から選んでください。</p>
-              {voices.length < 2 && <p className="narration-help">現在使える声は1種類です。</p>}
-              <div className="narration-voice-ranges">
-                {voiceRanges.length ? (
-                  voiceRanges.map((c) => (
-                    <button type="button" key={c.id} onClick={() => openCue(c)}>
-                      <strong>
-                        {voices.find((v) => v.id === c.voiceId)?.label ?? '基本の声'}
-                        {c.style && <> · {STYLES.find((v) => v.id === c.style)?.label}</>}
-                      </strong>
-                      <span>{c.refs.map((r) => r.snapshot.slice(r.start, r.end)).join(' … ')}</span>
-                    </button>
-                  ))
-                ) : (
-                  <div className="narration-cast-empty">本文を選択 → 声とスタイルを指定</div>
-                )}
-              </div>
-            </section>
-          )}
-          {scope === 'episode' && (
-            <section>
-              {settings.mode === 'solo' ? (
-                <>
-                  <h2>一話の声とスタイル</h2>
-                  {baseControls}
-                </>
-              ) : (
-                <details className="narration-base-voice">
-                  <summary>
-                    指定のない部分の読み方
-                    <span>
-                      {voices.find((v) => v.id === settings.narrator)?.label ?? '基本の声'} ·{' '}
-                      {STYLES.find((v) => v.id === settings.style)?.label}
-                    </span>
-                  </summary>
-                  {baseControls}
-                </details>
-              )}
-            </section>
-          )}
-          <section className="narration-direction">
-            <div className="narration-section-head">
-              {scope !== 'episode' && <h2>この部分の読み方</h2>}
-              {scope !== 'episode' && (
-                <button type="button" onClick={clearSelection}>
-                  × 選択解除
-                </button>
-              )}
-            </div>
-            <button
-              type="button"
-              className="narration-return"
-              onClick={() => {
-                setMobilePanel('manuscript')
-                requestAnimationFrame(() =>
-                  document
-                    .querySelector('.narration-paragraph.is-selected')
-                    ?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
-                )
-              }}
-            >
-              ← 原稿に戻る
-            </button>
-            {scope !== 'episode' && <blockquote>{selectedText}</blockquote>}
-            {scope !== 'episode' && settings.mode === 'cast' && (
-              <div className="narration-range-style">
+          {scope === 'episode' ? (
+            <>
+              <section>
+                <h2>一話全体の設定</h2>
                 <label>
-                  この部分の声
+                  語り手の声（ひとり朗読）
                   <select
-                    value={matchingCue?.voiceId ?? ''}
-                    onChange={(e) => patchCue({ voiceId: e.target.value || undefined })}
+                    value={settings.narrator}
+                    onChange={(e) => patchSettings({ narrator: e.target.value })}
                   >
-                    <option value="">語り手と同じ</option>
-                    {voices.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.label}
-                      </option>
-                    ))}
+                    {voices.length ? (
+                      voices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))
+                    ) : (
+                      <option value="default">設定済みの声</option>
+                    )}
                   </select>
                 </label>
-                {voiceSample(matchingCue?.voiceId || settings.narrator)}
+                {voiceSample(settings.narrator)}
                 <label>
-                  この部分のスタイル
+                  朗読スタイル
                   <select
-                    value={matchingCue?.style ?? ''}
-                    onChange={(e) => patchCue({ style: e.target.value || undefined })}
+                    value={settings.style}
+                    onChange={(e) => patchSettings({ style: e.target.value })}
                   >
-                    <option value="">一話の設定と同じ</option>
-                    {STYLES.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.label}
+                    {STYLES.map((style) => (
+                      <option key={style.id} value={style.id}>
+                        {style.label}
                       </option>
                     ))}
                   </select>
                 </label>
                 <div className="narration-timing">
-                  {' '}
                   <label>
                     速さ
                     <select
@@ -1515,12 +1005,202 @@ function NarrationPage({
                     </select>
                   </label>
                 </div>
+              </section>
+
+              <section className="narration-trial">
+                <Button
+                  variant="outline"
+                  className="narration-wide"
+                  disabled={
+                    busy ||
+                    (!previewReady &&
+                      (!entitlement?.preview?.remaining || !opening.length || running.length > 0))
+                  }
+                  onClick={() => {
+                    if (previewReady) {
+                      void act(() => playSegments(opening, 'preview', '冒頭の試聴', true))
+                    } else {
+                      generate(opening, false, false, true)
+                    }
+                  }}
+                >
+                  冒頭を試聴
+                </Button>
+                <p className="narration-help">
+                  冒頭 {cost(opening)}文字 · 文字数消費なし（本日残り{' '}
+                  {entitlement?.preview?.remaining ?? '—'}回）
+                </p>
+              </section>
+
+              <section className="narration-generate">
+                {segments.length > 0 && (
+                  <Button
+                    className="narration-wide"
+                    disabled={
+                      !!record.operation ||
+                      !(
+                        readyToGenerate(wholeGenerationTargets) ||
+                        (missing.length > 0 && !pending.length && !running.length)
+                      ) ||
+                      busy
+                    }
+                    onClick={() => generate(segments, wholeIsRegenerate, true)}
+                  >
+                    {sending
+                      ? '生成を開始中…'
+                      : wholeIsRegenerate
+                        ? '一話を再生成（上書き）'
+                        : '一話を生成'}
+                  </Button>
+                )}
+                <p className="narration-cost">
+                  今回の消費 <strong>{cost(wholeGenerationTargets).toLocaleString()}文字</strong>
+                  {quota && <> / 残り {quota.remaining.toLocaleString()}文字</>}
+                </p>
+                {wholeIsRegenerate && (
+                  <p className="narration-help">
+                    再生成が完了すると、この話の現在の音声は上書きされます。
+                  </p>
+                )}
+              </section>
+
+              <details className="narration-dictionary">
+                <summary>作品の読み辞書（{settings.dictionary.length}件）</summary>
+                <p className="narration-help">
+                  読み間違いやすい固有名詞などを登録します（原稿のルビが優先されます）。
+                </p>
+                <div className="narration-dict-row">
+                  <label>
+                    表記
+                    <input
+                      value={dictSurface}
+                      placeholder="例：雨音"
+                      onChange={(e) => setDictSurface(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    読み
+                    <input
+                      value={dictReading}
+                      placeholder="例：あまね"
+                      onChange={(e) => setDictReading(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') addDictionaryEntry()
+                      }}
+                    />
+                  </label>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!dictSurface.trim() || !dictReading.trim()}
+                    onClick={addDictionaryEntry}
+                  >
+                    追加
+                  </Button>
+                </div>
+                {settings.dictionary.map((entry) => (
+                  <div className="narration-dict-row" key={entry.id}>
+                    <label>
+                      表記
+                      <input
+                        value={entry.surface}
+                        onChange={(e) =>
+                          patchSettings({
+                            dictionary: settings.dictionary.map((d) =>
+                              d.id === entry.id ? { ...d, surface: e.target.value } : d,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      読み
+                      <input
+                        value={entry.reading}
+                        onChange={(e) =>
+                          patchSettings({
+                            dictionary: settings.dictionary.map((d) =>
+                              d.id === entry.id ? { ...d, reading: e.target.value } : d,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      aria-label={`${entry.surface}を辞書から外す`}
+                      onClick={() =>
+                        patchSettings({
+                          dictionary: settings.dictionary.filter((d) => d.id !== entry.id),
+                        })
+                      }
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </details>
+
+              {deletableAudio && (
+                <div style={{ marginTop: 16 }}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="narration-wide text-destructive"
+                    disabled={busy || saving || sending || deletionBlocked}
+                    onClick={() =>
+                      setConfirmation({
+                        title: 'この話の朗読音声を削除しますか？',
+                        description:
+                          'この端末に保存されている音声を削除します。原稿や読み方の設定は残ります。',
+                        label: '音声を削除',
+                        destructive: true,
+                        action: () =>
+                          void act(async () => {
+                            await service.deleteEpisodeAudio(episode.id)
+                            audioRef.current?.pause()
+                            setPlayback(null)
+                            setNotice('この話の朗読音声を削除しました。')
+                            await syncAudioRemoval?.()
+                          }),
+                      })
+                    }
+                  >
+                    <Trash2 size={14} />
+                    この話の音声を削除
+                  </Button>
+                </div>
+              )}
+            </>
+          ) : (
+            <section className="narration-direction">
+              <div className="narration-section-head">
+                <h2>選択中のブロック</h2>
+                <button type="button" onClick={() => setSelectedBlockId(null)}>
+                  × 一話全体へ
+                </button>
               </div>
-            )}
-            {scope !== 'episode' && (
+              <button
+                type="button"
+                className="narration-return"
+                onClick={() => {
+                  setMobilePanel('manuscript')
+                  requestAnimationFrame(() =>
+                    document
+                      .querySelector('.narration-paragraph.is-selected')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+                  )
+                }}
+              >
+                ← 原稿に戻る
+              </button>
+              <blockquote>{selectedBlock?.text}</blockquote>
+
               <div className="narration-performance">
                 <label>
-                  どう読んでほしい？
+                  どう読んでほしい？（任意）
                   <textarea
                     rows={3}
                     maxLength={180}
@@ -1530,7 +1210,7 @@ function NarrationPage({
                   />
                 </label>
                 <div className="narration-chips">
-                  {['ささやく', '寂しそうに', '温かく'].map((text) => (
+                  {['ささやく', '寂しそうに', '温かく', '元気に'].map((text) => (
                     <button
                       type="button"
                       key={text}
@@ -1549,470 +1229,105 @@ function NarrationPage({
                   ))}
                 </div>
               </div>
-            )}
-            {scope !== 'episode' && (
-              <details
-                className="narration-reading"
-                key={selection.join()}
-                open={Object.keys(offsets).length > 0 || undefined}
-              >
-                <summary>読み方の修正</summary>
-                <p className="narration-help">
-                  読みを直す語句を下の文から選んでください。再生成は一文全体に適用します。
-                </p>
-                <textarea
-                  className="narration-reading-picker"
-                  aria-label="読みを直す語句を選択"
-                  readOnly
-                  value={selectedText}
-                  rows={3}
-                  onKeyDown={(e) => {
-                    if (
-                      e.ctrlKey ||
-                      e.metaKey ||
-                      !['Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(e.key)
-                    )
-                      return
-                    e.preventDefault()
-                    const el = e.currentTarget
-                    const backward = el.selectionDirection === 'backward'
-                    const anchor = backward ? el.selectionEnd : el.selectionStart
-                    const focus = backward ? el.selectionStart : el.selectionEnd
-                    const next =
-                      e.key === 'Home'
-                        ? 0
-                        : e.key === 'End'
-                          ? el.value.length
-                          : e.key === 'ArrowLeft'
-                            ? Math.max(
-                                0,
-                                focus - (Array.from(el.value.slice(0, focus)).at(-1)?.length ?? 1),
-                              )
-                            : Math.min(
-                                el.value.length,
-                                focus + (Array.from(el.value.slice(focus))[0]?.length ?? 1),
-                              )
-                    el.setSelectionRange(
-                      e.shiftKey ? Math.min(anchor, next) : next,
-                      e.shiftKey ? Math.max(anchor, next) : next,
-                      next < anchor ? 'backward' : 'forward',
-                    )
-                  }}
-                  onPointerUp={(e) =>
-                    selectReading(e.currentTarget.selectionStart, e.currentTarget.selectionEnd)
-                  }
-                  onKeyUp={(e) =>
-                    selectReading(e.currentTarget.selectionStart, e.currentTarget.selectionEnd)
-                  }
-                />
-                {readingRefs.map((ref) => {
-                  const surface = ref.snapshot.slice(ref.start, ref.end)
-                  const existing = settings.cues.findLast(
-                    (c) =>
-                      c.episodeId === episode.id &&
-                      c.scope === 'range' &&
-                      c.refs.length === 1 &&
-                      JSON.stringify(c.refs[0]) === JSON.stringify(ref),
-                  )
-                  return (
-                    <label key={ref.blockId + ':' + ref.start + ':' + ref.end}>
-                      <span className="narration-reading-source">「{surface}」の読み仮名</span>
-                      <input
-                        value={existing?.reading ?? ''}
-                        maxLength={3000}
-                        placeholder="ひらがな・カタカナで入力"
-                        onChange={(e) => {
-                          const reading = e.target.value
-                          const next: VoiceCue = {
-                            ...existing,
-                            id: existing?.id ?? crypto.randomUUID(),
-                            episodeId: episode.id,
-                            scope: 'range',
-                            refs: [ref],
-                            reading: reading || undefined,
-                          }
-                          patchSettings({
-                            cues: [...settings.cues.filter((c) => c.id !== next.id), next],
-                            dictionary: commonReading
-                              ? [
-                                  ...settings.dictionary.filter((d) => d.surface !== surface),
-                                  ...(reading
-                                    ? [{ id: crypto.randomUUID(), surface, reading }]
-                                    : []),
-                                ]
-                              : settings.dictionary,
-                          })
-                        }}
-                      />
-                    </label>
-                  )
-                })}
-                <label className="narration-inline-check">
-                  <input
-                    type="checkbox"
-                    checked={commonReading}
-                    disabled={!readingRefs.length}
-                    onChange={(e) => {
-                      setCommonReading(e.target.checked)
-                      const entries = readingRefs.map((ref) => {
-                        const c = settings.cues.findLast(
-                          (c) =>
-                            c.episodeId === episode.id &&
-                            c.scope === 'range' &&
-                            c.refs.length === 1 &&
-                            JSON.stringify(c.refs[0]) === JSON.stringify(ref),
-                        )
-                        return {
-                          id: crypto.randomUUID(),
-                          surface: ref.snapshot.slice(ref.start, ref.end),
-                          reading: c?.reading ?? '',
-                        }
-                      })
-                      patchSettings({
-                        dictionary: [
-                          ...settings.dictionary.filter(
-                            (d) => !entries.some((v) => v.reading && v.surface === d.surface),
-                          ),
-                          ...(e.target.checked ? entries.filter((v) => v.reading) : []),
-                        ],
-                      })
-                    }}
-                  />
-                  この作品の同じ表記にも使う
-                </label>
+
+              <details>
+                <summary>速さ・間の調整（詳細）</summary>
+                <div className="narration-timing">
+                  <label>
+                    速さ
+                    <select
+                      value={matchingCue?.speed ?? ''}
+                      onChange={(e) =>
+                        patchCue({ speed: e.target.value ? Number(e.target.value) : undefined })
+                      }
+                    >
+                      <option value="">スタイル通り</option>
+                      <option value="0.9">ゆっくり</option>
+                      <option value="1">普段の速さ</option>
+                      <option value="1.1">少し速く</option>
+                    </select>
+                  </label>
+                  <label>
+                    段落のあとの間
+                    <select
+                      value={matchingCue?.pauseMs ?? ''}
+                      onChange={(e) =>
+                        patchCue({ pauseMs: e.target.value ? Number(e.target.value) : undefined })
+                      }
+                    >
+                      <option value="">スタイル通り</option>
+                      <option value="0">文末の間のみ</option>
+                      <option value="350">短め 0.35秒</option>
+                      <option value="700">長め 0.7秒</option>
+                      <option value="1500">余韻 1.5秒</option>
+                    </select>
+                  </label>
+                </div>
               </details>
-            )}
-            {scope !== 'episode' && needsSentenceRebuild && (
-              <p role="status" className="narration-help">
-                前回の音声と区間の分け方が異なります。選択を解除して一話を再生成すると、部分修正が使えます。以前の音声は再生成の完了まで残ります。
-              </p>
-            )}
-            <div className="narration-trial">
-              {scope !== 'episode' && (
-                <Button
-                  className="narration-wide"
-                  disabled={
-                    needsSentenceRebuild || !readyToGenerate(targets) || busy || !!record.operation
-                  }
-                  onClick={() => generate(targets, true)}
-                >
-                  {targets.some(latest)
-                    ? 'もう一度修正して生成'
-                    : targets.some(accepted)
-                      ? '選択部分を修正して生成'
-                      : '選択部分を生成'}
-                </Button>
-              )}
-              {scope !== 'episode' && (
-                <p className="narration-cost">
-                  今回の消費 <strong>{cost(targets).toLocaleString()}文字</strong>
+
+              {needsSentenceRebuild && (
+                <p role="status" className="narration-help">
+                  前回の音声と区間の分け方が異なります。一話全体へ戻って再生成してください。
                 </p>
-              )}
-              {scope !== 'episode' && targets.some(latest) && (
-                <>
-                  <p className="narration-help">生成に成功すると、修正候補を置き換えます。</p>
-                  <div className="narration-compare">
-                    <button
-                      type="button"
-                      aria-pressed={compareSource === 'accepted'}
-                      disabled={targets.some((s) => !accepted(s))}
-                      onClick={() => {
-                        setCompareSource('accepted')
-                        void act(() => audition('accepted'))
-                      }}
-                    >
-                      元の読み
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={compareSource === 'candidate'}
-                      onClick={() => {
-                        setCompareSource('candidate')
-                        void act(() => audition('candidate'))
-                      }}
-                    >
-                      新しい読み
-                    </button>
-                  </div>
-                  {comparisonPlayback && player}
-                  <Button
-                    className="narration-wide"
-                    disabled={
-                      busy || (compareSource === 'accepted' && targets.some((s) => !accepted(s)))
-                    }
-                    onClick={() =>
-                      void act(() => service.adopt(targets, compareSource === 'candidate'))
-                    }
-                  >
-                    こちらを採用
-                  </Button>
-                </>
-              )}
-              {scope !== 'episode' &&
-                targets.length > 0 &&
-                targets.every(accepted) &&
-                !targets.some(latest) && (
-                  <>
-                    <Button
-                      variant="outline"
-                      className="narration-wide"
-                      onClick={() => void act(() => play(targets, 'accepted'))}
-                    >
-                      選択部分を聴く
-                    </Button>
-                    {playing?.label === '採用中の読み' && player}
-                  </>
-                )}
-              {record.undo && (
-                <button type="button" onClick={() => void act(() => service.undoAdoption())}>
-                  元に戻す
-                </button>
-              )}
-              {scope === 'episode' && (
-                <>
-                  <Button
-                    disabled={
-                      busy ||
-                      (!previewReady &&
-                        (!entitlement?.preview?.remaining ||
-                          !opening.length ||
-                          running.length > 0 ||
-                          readingReview.some(
-                            (c) =>
-                              !c.refs.length ||
-                              c.refs.some((r) => opening.some((s) => s.blockId === r.blockId)),
-                          )))
-                    }
-                    onClick={() => {
-                      if (previewReady)
-                        void act(async () => {
-                          const built = await assembleNarration(
-                            opening,
-                            opening.map(cached) as VoiceTake[],
-                            service,
-                          )
-                          setPlaying({
-                            url: URL.createObjectURL(
-                              new Blob([built.data], { type: 'audio/mpeg' }),
-                            ),
-                            timeline: built.timeline,
-                            segments: opening,
-                            label: 'スタイル試聴',
-                          })
-                          setPosition(0)
-                        })
-                      else generate(opening, false, false, true)
-                    }}
-                  >
-                    スタイルを試聴
-                  </Button>
-                  <p className="narration-help">
-                    冒頭 {cost(opening)}文字 · 文字数消費なし
-                    <br />
-                    本日の残り {entitlement?.preview?.remaining ?? '—'}
-                    回。同条件の再生は回数を使いません。
-                  </p>
-                </>
-              )}
-            </div>
-            {scope === 'episode' && playing?.label === 'スタイル試聴' && player}
-            <div className="narration-generate">
-              {scope === 'episode' && segments.length > 0 && (
-                <Button
-                  className="narration-wide"
-                  disabled={
-                    !!record.operation ||
-                    !(
-                      readyToGenerate(
-                        !record.snapshots?.[episode.id] && missing.length ? pending : segments,
-                      ) ||
-                      (missing.length > 0 && !pending.length && !running.length)
-                    ) ||
-                    busy
-                  }
-                  onClick={() =>
-                    generate(segments, !!record.snapshots?.[episode.id] || !missing.length, true)
-                  }
-                >
-                  {sending
-                    ? '生成を開始中…'
-                    : !record.snapshots?.[episode.id] && missing.length
-                      ? '一話を生成'
-                      : '一話を再生成'}
-                </Button>
               )}
 
-              {scope === 'episode' && (
-                <p className="narration-cost">
-                  今回の消費{' '}
-                  <strong>
-                    {cost(
-                      !record.snapshots?.[episode.id] && missing.length ? pending : segments,
-                    ).toLocaleString()}
-                    文字
-                  </strong>
-                  {quota && <> / 残り {quota.remaining.toLocaleString()}文字</>}
-                </p>
-              )}
-            </div>
-          </section>
-          {record.takes.some(
-            (t) =>
-              t.state === 'ready' &&
-              t.segmentId.startsWith(episode.id + ':') &&
-              !segments.some((s) => s.id === t.segmentId),
-          ) && (
-            <details>
-              <summary>以前の生成音声</summary>
-              {playing?.label === '以前の音声' && player}
-              {record.takes
-                .filter(
-                  (t) =>
-                    t.state === 'ready' &&
-                    t.segmentId.startsWith(episode.id + ':') &&
-                    !segments.some((s) => s.id === t.segmentId),
-                )
-                .map((t, i) => (
-                  <div className="narration-take" key={t.id}>
-                    <span>音声 {i + 1}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void act(async () => {
-                          const blob = await service.audio(t.id)
-                          setPlaying({
-                            url: URL.createObjectURL(blob),
-                            segments: [],
-                            timeline: [],
-                            label: '以前の音声',
-                          })
-                        })
-                      }
-                    >
-                      聴く
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void act(async () => {
-                          const blob = await service.audio(t.id)
-                          triggerDownload({
-                            filename: '朗読-' + (i + 1) + '.mp3',
-                            mime: 'audio/mpeg',
-                            data: new Uint8Array(await blob.arrayBuffer()),
-                          })
-                        })
-                      }
-                    >
-                      MP3で保存
-                    </button>
-                  </div>
-                ))}
-            </details>
-          )}
-          {scope === 'episode' && settings.dictionary.length > 0 && (
-            <details className="narration-dictionary">
-              <summary>この作品で使う読み</summary>
-              <p className="narration-help">原稿のルビを優先します。本文や用語集は変更しません。</p>
-              {settings.dictionary.map((entry) => (
-                <div className="narration-dict-row" key={entry.id}>
-                  <label>
-                    表記
-                    <input
-                      value={entry.surface}
-                      onChange={(e) =>
-                        patchSettings({
-                          dictionary: settings.dictionary.map((d) =>
-                            d.id === entry.id ? { ...d, surface: e.target.value } : d,
-                          ),
-                        })
-                      }
-                    />
-                  </label>
-                  <label>
-                    読み
-                    <input
-                      value={entry.reading}
-                      onChange={(e) =>
-                        patchSettings({
-                          dictionary: settings.dictionary.map((d) =>
-                            d.id === entry.id ? { ...d, reading: e.target.value } : d,
-                          ),
-                        })
-                      }
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    aria-label={`${entry.surface}を辞書から外す`}
-                    onClick={() =>
-                      patchSettings({
-                        dictionary: settings.dictionary.filter((d) => d.id !== entry.id),
-                      })
-                    }
-                  >
-                    ×
-                  </button>
-                </div>
-              ))}
-            </details>
-          )}
-          {readingReview.length > 0 && (
-            <details className="narration-reading-review" open>
-              <summary>範囲を確認する読み（{readingReview.length}件）</summary>
-              <p className="narration-help">
-                以前の読み指定が複数の文にまたがっています。対象の文を選んで読みを指定し直し、以前の指定を外してください。確認が終わるまで、その文は生成できません。
-              </p>
-              {readingReview.map((c) => (
-                <div key={c.id} className="narration-saved-cue">
-                  <span>{c.refs.map((r) => r.snapshot.slice(r.start, r.end)).join(' / ')}</span>
-                  <span>読み：{c.reading}</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      patchSettings({ cues: settings.cues.filter((v) => v.id !== c.id) })
-                    }
-                  >
-                    以前の読み指定を外す
-                  </button>
-                </div>
-              ))}
-            </details>
-          )}
-          <details hidden={!detachedCues.length}>
-            <summary>本文から開けない指示（{detachedCues.length}件）</summary>
-            {detachedCues.map((c) => (
-              <div className="narration-saved-cue" key={c.id}>
-                <button type="button" onClick={() => openCue(c)}>
-                  {c.scope === 'episode' ? 'この話全体' : c.refs[0]?.snapshot.slice(0, 50)}
-                  <span>
-                    {[
-                      c.direction,
-                      c.reading && '読み：' + c.reading,
-                      c.voiceId && '声：' + c.voiceId,
-                    ]
-                      .filter(Boolean)
-                      .join(' / ') || '読み・声・間の指定'}
-                  </span>
-                </button>
-                {!cueIsValid(c, episode) && <p>原稿との対応を確認してください。</p>}
-                <button
-                  type="button"
-                  onClick={() =>
-                    patchSettings({ cues: settings.cues.filter((v) => v.id !== c.id) })
+              <div className="narration-trial">
+                <Button
+                  className="narration-wide"
+                  disabled={
+                    needsSentenceRebuild ||
+                    !readyToGenerate(targetSegments) ||
+                    busy ||
+                    !!record.operation
                   }
+                  onClick={() => generate(targetSegments, true)}
                 >
-                  指定を削除
-                </button>
+                  {targetSegments.some((s) => Boolean(accepted(s)))
+                    ? 'このブロックを再生成（上書き）'
+                    : 'このブロックを生成'}
+                </Button>
+                <p className="narration-cost">
+                  今回の消費 <strong>{cost(targetSegments).toLocaleString()}文字</strong>
+                </p>
+                <p className="narration-help">
+                  生成が完了すると、このブロックの音声は新しい読みで上書きされます。
+                </p>
+
+                {targetSegments.length > 0 && targetSegments.every((s) => Boolean(accepted(s))) && (
+                  <Button
+                    variant="outline"
+                    className="narration-wide"
+                    disabled={busy}
+                    onClick={() =>
+                      void act(() => playSegments(targetSegments, 'block', '選択中のブロック'))
+                    }
+                  >
+                    <Play size={14} />
+                    このブロックを再生
+                  </Button>
+                )}
+
+                {matchingCue && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="narration-wide text-destructive"
+                    onClick={clearSelectedBlockCue}
+                  >
+                    このブロックの個別設定をクリア
+                  </Button>
+                )}
               </div>
-            ))}
-          </details>
+            </section>
+          )}
         </aside>
       </div>
+
       <footer className="narration-transport">
         {operation && !sending && !running.length && !!ungenerated?.length && (
           <div className="narration-progress">
-            現在の音声は保持されています。
+            未完了の区間があります。
             <Button
               disabled={
                 busy ||
@@ -2046,38 +1361,29 @@ function NarrationPage({
             ))}
           </div>
         )}
+
         <div className="narration-player narration-full-player">
           <NarrationPlayer
-            audioRef={fullAudio}
-            url={fullPlayback?.url}
-            label="一話の読み"
-            position={fullPosition}
-            onPosition={setFullPosition}
+            audioRef={audioRef}
+            url={playback?.url}
+            label={playback?.label ?? '一話の読み'}
+            position={position}
+            onPosition={setPosition}
             transport
-            disabled={
-              busy ||
-              !(record.snapshots?.[episode.id] ?? segments).length ||
-              !(record.snapshots?.[episode.id] ?? segments).every(accepted)
-            }
+            disabled={busy || (!playback && !canPlayOrExport)}
             onRequestPlay={() => void act(loadFullPlayback)}
-            onStart={() => {
-              audio.current?.pause()
-              setActivePlayer('full')
-            }}
           />
           <Button
             variant="outline"
             size="sm"
-            disabled={!fullPlayback}
+            disabled={!playback || playback.kind !== 'full'}
             onClick={() => {
-              const index =
-                fullPlayback?.timeline.findIndex(
-                  (t) => fullPosition >= t.start && fullPosition < t.end,
-                ) ?? -1
-              const part =
-                fullPlayback?.segments[index < 0 ? fullPlayback.segments.length - 1 : index]
+              const idx =
+                playback?.timeline.findIndex((t) => position >= t.start && position < t.end) ?? -1
+              const part = playback?.segments[idx < 0 ? playback.segments.length - 1 : idx]
               if (part) {
-                select(part.id, true)
+                audioRef.current?.pause()
+                setSelectedBlockId(part.blockId)
                 setMobilePanel('inspector')
               }
             }}
@@ -2085,23 +1391,21 @@ function NarrationPage({
             ここを直す
           </Button>
         </div>
+
         <div className="narration-footer-status">
           <span role="status">
             {running.length || sending
               ? '音声を生成中'
               : preparing
-                ? preparingLabel
-                : targets.some(latest)
-                  ? '修正候補を比較できます'
-                  : previewReady && missing.length
-                    ? '冒頭のスタイルを試聴できます'
-                    : pending.length
-                      ? '未生成・変更あり ' + pending.length + '文'
-                      : missing.length || changed.length
-                        ? '試聴して読みを採用'
-                        : '書き出せます'}
+                ? '音声を読み込み中…'
+                : canPlayOrExport
+                  ? changed.length
+                    ? `変更あり ${changed.length}区間（このままMP3保存もできます）`
+                    : '再生・MP3保存ができます'
+                  : '一話を生成すると再生・保存できます'}
           </span>
           <span>
+            {retentionText && <>{retentionText} · </>}
             {quota && (
               <>
                 使用 {quota.used.toLocaleString()} / {quota.limit.toLocaleString()}文字
@@ -2110,6 +1414,7 @@ function NarrationPage({
           </span>
         </div>
       </footer>
+
       <ConfirmDialog
         open={generationRequest !== null}
         onOpenChange={(open) => {
@@ -2123,7 +1428,7 @@ function NarrationPage({
         description={
           '原稿・読み・演技指示をFish Audioへ送信します。' +
           (generationRequest?.preview
-            ? 'スタイル試聴は文字数消費なし。'
+            ? '冒頭試聴は文字数消費なし。'
             : '今回 ' +
               cost(
                 (generationRequest?.segments ?? []).filter(
@@ -2143,7 +1448,7 @@ function NarrationPage({
               ).toLocaleString() +
               '文字。') +
           (generationRequest?.whole && (!!record.snapshots?.[episode.id] || segments.some(accepted))
-            ? '全区間の成功後に上書きします。個別指示は引き継ぎます。今の音声を残す場合は先にMP3を保存してください。'
+            ? '生成が完了すると現在の音声を上書きします。残したい場合は先にMP3で保存してください。'
             : '')
         }
         confirmLabel="同意して生成"

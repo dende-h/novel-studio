@@ -10,6 +10,18 @@ import type { RemoteWorkMeta } from '@/core/sync/types'
 
 type GetToken = () => Promise<string | null>
 
+/** 通信が詰まったまま「同期中…」が固まらないための既定タイムアウト。 */
+const SHORT_TIMEOUT_MS = 15_000
+const DEFAULT_TIMEOUT_MS = 30_000
+const TRANSFER_TIMEOUT_MS = 60_000
+
+function timeoutSignal(ms: number): { signal?: AbortSignal } {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return { signal: AbortSignal.timeout(ms) }
+  }
+  return {}
+}
+
 /**
  * タブを閉じる直前の送信を生き残らせる keepalive。ブラウザ仕様で本文 64KiB までの
  * 制限があるため、小さい本文のときだけ付ける（大きい作品は通常の送信＝次回起動時に再送）。
@@ -37,7 +49,7 @@ export async function getSyncVersion(getToken: GetToken): Promise<SyncVersion | 
   const headers = await authHeader(getToken)
   if (!headers) return null
   try {
-    const res = await fetch('/api/sync/version', { headers })
+    const res = await fetch('/api/sync/version', { headers, ...timeoutSignal(SHORT_TIMEOUT_MS) })
     if (!res.ok) return null
     return (await res.json()) as SyncVersion
   } catch {
@@ -50,7 +62,10 @@ export async function getSyncManifest(getToken: GetToken): Promise<RemoteWorkMet
   const headers = await authHeader(getToken)
   if (!headers) return null
   try {
-    const res = await fetch('/api/sync/manifest', { headers })
+    const res = await fetch('/api/sync/manifest', {
+      headers,
+      ...timeoutSignal(DEFAULT_TIMEOUT_MS),
+    })
     if (!res.ok) return null
     return ((await res.json()) as { works: RemoteWorkMeta[] }).works
   } catch {
@@ -66,7 +81,10 @@ export async function getSyncWork(
   const headers = await authHeader(getToken)
   if (!headers) return null
   try {
-    const res = await fetch(`/api/sync/work?id=${encodeURIComponent(workId)}`, { headers })
+    const res = await fetch(`/api/sync/work?id=${encodeURIComponent(workId)}`, {
+      headers,
+      ...timeoutSignal(TRANSFER_TIMEOUT_MS),
+    })
     if (!res.ok) return null
     return {
       json: await res.text(),
@@ -84,6 +102,7 @@ export type PutSyncResult =
   | { ok: true; docHash: string; syncedAt: number }
   | { ok: false; conflict: RemoteWorkMeta }
   | { ok: false; narrationStorageFull: true }
+  | { ok: false; rateLimited: true }
 
 /**
  * CAS 付き push。`baseHash` が最後に同期した時点のサーバ docHash（新規は ''）。
@@ -109,10 +128,14 @@ export async function putSyncWork(
       },
       body: plaintext,
       ...keepaliveIf(plaintext.length),
+      ...timeoutSignal(TRANSFER_TIMEOUT_MS),
     })
     if (res.status === 409) {
       const body = (await res.json()) as { meta: RemoteWorkMeta }
       return { ok: false, conflict: body.meta }
+    }
+    if (res.status === 429) {
+      return { ok: false, rateLimited: true }
     }
     if (res.status === 507 && workId.startsWith('narration:')) {
       const body = (await res.json()) as { error?: string }
@@ -131,7 +154,9 @@ export async function patchSyncWork(
   getToken: GetToken,
   workId: string,
   body: { trashedAt: number; updatedAt: number },
-): Promise<{ ok: true } | { ok: false; conflict: RemoteWorkMeta } | null> {
+): Promise<
+  { ok: true } | { ok: false; conflict: RemoteWorkMeta } | { ok: false; rateLimited: true } | null
+> {
   const headers = await authHeader(getToken)
   if (!headers) return null
   try {
@@ -141,10 +166,14 @@ export async function patchSyncWork(
       headers: { ...headers, 'content-type': 'application/json' },
       body: payload,
       ...keepaliveIf(payload.length),
+      ...timeoutSignal(DEFAULT_TIMEOUT_MS),
     })
     if (res.status === 409) {
       const data = (await res.json()) as { meta: RemoteWorkMeta }
       return { ok: false, conflict: data.meta }
+    }
+    if (res.status === 429) {
+      return { ok: false, rateLimited: true }
     }
     return res.ok ? { ok: true } : null
   } catch {
@@ -169,6 +198,7 @@ export async function postSyncActivity(
       headers: { ...headers, 'content-type': 'application/json' },
       body: payload,
       ...keepaliveIf(payload.length),
+      ...timeoutSignal(DEFAULT_TIMEOUT_MS),
     })
     if (!res.ok) return null
     return ((await res.json()) as { days: ActivityDay[] }).days
@@ -188,7 +218,7 @@ export async function deleteSyncWork(
   try {
     const res = await fetch(
       `/api/sync/work?id=${encodeURIComponent(workId)}&at=${encodeURIComponent(String(at))}`,
-      { method: 'DELETE', headers, keepalive: true },
+      { method: 'DELETE', headers, keepalive: true, ...timeoutSignal(DEFAULT_TIMEOUT_MS) },
     )
     return res.ok
   } catch {

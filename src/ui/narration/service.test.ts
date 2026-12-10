@@ -80,7 +80,7 @@ describe('朗読の保存と生成', () => {
     await restored.init()
     expect(restored.getSnapshot().record?.accepted).toEqual(service.getSnapshot().record?.accepted)
   })
-  it('候補は採用前に既存音声を置換せず、元の読みの採用は生成を呼ばない', async () => {
+  it('1ブロック再生成が完了すると聴き比べなしで既存音声を上書き採用する', async () => {
     const record = emptyNarration('w')
     const segments = resolveSegments(
       { id: 'e', title: '話', blocks: parseEpisodeBody('ありがとう。') },
@@ -116,11 +116,8 @@ describe('朗読の保存と生成', () => {
     const service = new NarrationService('w', async () => null)
     await service.init()
     await service.generate(segments, true)
-    expect(service.getSnapshot().record?.accepted[old.segmentId]).toBe('old')
-    expect(service.getSnapshot().record?.candidates?.[old.segmentId]).toBe('new')
-    await service.adopt(segments, false)
     expect(posts).toBe(1)
-    expect(service.getSnapshot().record?.accepted[old.segmentId]).toBe('old')
+    expect(service.getSnapshot().record?.accepted[old.segmentId]).toBe('new')
     expect(service.getSnapshot().record?.candidates).toEqual({})
   })
 })
@@ -151,7 +148,7 @@ it('APIで拒否された要求は未完了ジョブとして残さず、指示�
 it.each([
   false,
   true,
-])('初回部分生成は自動反映し、既存音声との混在でも比較は再生成部分だけにする（混在=%s）', async (mixed) => {
+])('部分生成は初回でも再生成でも完了時に即上書き反映する（既存あり=%s）', async (mixed) => {
   const record = emptyNarration('w')
   const segments = resolveSegments(
     { id: 'e', title: '話', blocks: parseEpisodeBody('朝。夜。') },
@@ -197,17 +194,13 @@ it.each([
   await service.init()
   await service.generate(segments, true)
   expect(service.getSnapshot().record?.accepted).toEqual({
-    [first.id]: mixed ? 'old' : 'new0',
+    [first.id]: 'new0',
     [segments[1]!.id]: 'new1',
   })
-  expect(service.getSnapshot().record?.candidates).toEqual(mixed ? { [first.id]: 'new0' } : {})
+  expect(service.getSnapshot().record?.candidates).toEqual({})
   const restored = new NarrationService('w', async () => null)
   await restored.init()
   expect(restored.getSnapshot().record?.accepted).toEqual(service.getSnapshot().record?.accepted)
-  if (mixed) {
-    await restored.adopt(segments, false)
-    expect(restored.getSnapshot().record?.accepted[segments[1]!.id]).toBe('new1')
-  }
 })
 
 it('無料の冒頭試聴は初回でも本文に反映しない', async () => {
@@ -244,7 +237,7 @@ it('無料の冒頭試聴は初回でも本文に反映しない', async () => {
   expect(service.getSnapshot().record?.candidates ?? {}).toEqual({})
 })
 
-it('旧UIの初回候補を復元すると自動反映し、試聴キャッシュは残す', async () => {
+it('旧レコードの candidates が残っていても init で壊れず accepted を維持する', async () => {
   const record = emptyNarration('w')
   const segments = resolveSegments(
     { id: 'e', title: '話', blocks: parseEpisodeBody('朝。夜。') },
@@ -258,8 +251,8 @@ it('旧UIの初回候補を復元すると自動反映し、試聴キャッシ�
     state: 'ready',
     createdAt: 1,
   }))
-  record.candidates = { [segments[0]!.id]: 'take0' }
-  record.candidateSegments = { [segments[0]!.id]: segments[0]! }
+  record.accepted = { [segments[0]!.id]: 'take0' }
+  record.candidates = { [segments[1]!.id]: 'take1' }
   memory.set('narration:local:w', record)
   vi.stubGlobal(
     'fetch',
@@ -272,7 +265,6 @@ it('旧UIの初回候補を復元すると自動反映し、試聴キャッシ�
   const service = new NarrationService('w', async () => null)
   await service.init()
   expect(service.getSnapshot().record?.accepted).toEqual({ [segments[0]!.id]: 'take0' })
-  expect(service.getSnapshot().record?.candidates).toEqual({})
   expect(service.getSnapshot().record?.takes).toHaveLength(2)
 })
 
@@ -384,12 +376,12 @@ it('送信前の状態確認と重なっても、新しい生成結果を取り�
   releaseStale()
   await Promise.all([first, staleRefresh])
   expect(service.getSnapshot().record?.operation).toBeUndefined()
-  expect(service.getSnapshot().record?.candidates?.[segment!.id]).toBe('candidate-1')
+  expect(service.getSnapshot().record?.accepted[segment!.id]).toBe('candidate-1')
 
   await service.generate([segment!], true)
   expect(service.getSnapshot().record?.operation).toBeUndefined()
-  expect(service.getSnapshot().record?.candidates?.[segment!.id]).toBe('candidate-2')
-  expect(service.getSnapshot().record?.accepted[segment!.id]).toBe('original')
+  expect(service.getSnapshot().record?.accepted[segment!.id]).toBe('candidate-2')
+  expect(service.getSnapshot().record?.candidates).toEqual({})
   expect(posts).toBe(2)
 })
 

@@ -63,7 +63,9 @@ export function useLiveSnapshot(
       if (document.visibilityState === 'hidden') flush()
     }
 
-    const unsub = store.subscribe(schedule)
+    const unsub = store.subscribePersist
+      ? store.subscribePersist(schedule)
+      : store.subscribe(schedule)
     // 構造・プロット・ネタ帳の編集は store を通らないので専用シグナルでも拾う。
     const unsubTouch = subscribeSyncTouch(schedule)
     document.addEventListener('visibilitychange', onVisibility)

@@ -50,8 +50,29 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response('method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
   }
+  const edgeCache =
+    typeof caches !== 'undefined'
+      ? (caches as CacheStorage & { default?: Cache }).default
+      : undefined
+  const cacheKey = new Request(request.url, { method: 'GET' })
+  if (edgeCache) {
+    const cached = await edgeCache.match(cacheKey)
+    if (cached) {
+      return request.method === 'HEAD'
+        ? new Response(null, { status: cached.status, headers: cached.headers })
+        : cached
+    }
+  }
+
   const url = new URL(request.url)
   const rel = url.pathname.replace(/^\/game-templates\/?/, '')
+
+  const putEdgeCache = (res: Response) => {
+    if (edgeCache && request.method === 'GET' && res.ok) {
+      context.waitUntil?.(edgeCache.put(cacheKey, res.clone()).catch(() => {}))
+    }
+    return res
+  }
 
   if (rel === 'manifest.json') {
     // 目録は変わりうるので短命。管理ページは別口（/api/admin/templates・no-store）で最新を読む
@@ -59,12 +80,13 @@ export const onRequest: PagesFunction<Env> = async (context) => {
     const body = obj
       ? new TextDecoder().decode(await obj.arrayBuffer())
       : JSON.stringify(await readTemplateManifest(env.MEDIA))
-    return new Response(request.method === 'HEAD' ? null : body, {
+    const res = new Response(request.method === 'HEAD' ? null : body, {
       headers: {
         'content-type': 'application/json',
         'cache-control': 'public, max-age=300',
       },
     })
+    return putEdgeCache(res)
   }
 
   const parsed = parseTemplateObjectPath(rel)
@@ -81,5 +103,5 @@ export const onRequest: PagesFunction<Env> = async (context) => {
   })
   if (obj.httpEtag) headers.set('etag', obj.httpEtag)
   if (request.method === 'HEAD') return new Response(null, { headers })
-  return new Response(await obj.arrayBuffer(), { headers })
+  return putEdgeCache(new Response(await obj.arrayBuffer(), { headers }))
 }

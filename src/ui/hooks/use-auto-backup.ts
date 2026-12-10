@@ -77,7 +77,9 @@ export function useAutoBackup(
       if (document.visibilityState === 'hidden') flush()
     }
 
-    const unsub = store.subscribe(schedule)
+    const unsub = store.subscribePersist
+      ? store.subscribePersist(schedule)
+      : store.subscribe(schedule)
     // store を通らないローカル変更（推敲の判断・構造・ネタ帳など Repository 直書き）も
     // 静止判定に数える。ラッパー（withSyncTouch）が変更のたびに鳴らす。
     const unsubTouch = subscribeSyncTouch(schedule)
