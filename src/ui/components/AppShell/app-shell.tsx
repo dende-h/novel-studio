@@ -2,7 +2,14 @@ import { type CSSProperties, type ReactNode, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { ResizeHandle } from '@/ui/components/ResizeHandle/resize-handle'
 import { type SaveState, TopAppBar } from '@/ui/components/TopAppBar/top-app-bar'
-import { SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, useSidebarWidth } from '@/ui/hooks/use-pane-sizes'
+import {
+  ASIDE_WIDTH_MAX,
+  ASIDE_WIDTH_MIN,
+  SIDEBAR_WIDTH_MAX,
+  SIDEBAR_WIDTH_MIN,
+  useAsideWidth,
+  useSidebarWidth,
+} from '@/ui/hooks/use-pane-sizes'
 
 interface AppShellProps {
   focusMode?: boolean
@@ -66,6 +73,11 @@ export function AppShell({
     setWidth: setSidebarWidth,
     resetWidth: resetSidebarWidth,
   } = useSidebarWidth()
+  const {
+    width: asideWidth,
+    setWidth: setAsideWidth,
+    resetWidth: resetAsideWidth,
+  } = useAsideWidth()
   return (
     <div
       className={cn(
@@ -142,7 +154,7 @@ export function AppShell({
           className={cn('-ml-px max-lg:hidden', focusMode && 'hidden!')}
         />
         <main className="flex min-h-0 min-w-0 flex-1">{children}</main>
-        {/* 右ペイン（履歴）。xl 以上は行内の列、xl 未満（対応下限〜）は本文を狭めないようオーバーレイ表示。 */}
+        {/* 右ペイン（プロット・用語集・履歴など）。xl 以上は行内の列（ドラッグで幅変更可）、xl 未満（対応下限〜）は本文を狭めないようオーバーレイ表示。 */}
         {aside ? (
           <>
             {onCloseAside && !focusMode ? (
@@ -153,9 +165,26 @@ export function AppShell({
                 className="absolute inset-0 z-30 bg-black/30 xl:hidden"
               />
             ) : null}
+            <ResizeHandle
+              label="右パネルの幅を調整"
+              value={asideWidth}
+              min={ASIDE_WIDTH_MIN}
+              max={ASIDE_WIDTH_MAX}
+              onDrag={(clientX) => {
+                const rect = bodyRowRef.current?.getBoundingClientRect()
+                if (!rect) return
+                setAsideWidth(rect.right - clientX, rect.width)
+              }}
+              onStep={(dir) =>
+                setAsideWidth(asideWidth - dir * 16, bodyRowRef.current?.clientWidth)
+              }
+              onReset={resetAsideWidth}
+              className={cn('-mr-px max-xl:hidden', focusMode && 'hidden!')}
+            />
             <div
+              style={{ '--aside-width': `${asideWidth}px` } as CSSProperties}
               className={cn(
-                'absolute inset-y-0 right-0 z-40 flex shrink-0 shadow-2xl xl:static xl:z-auto xl:shadow-none',
+                'absolute inset-y-0 right-0 z-40 flex shrink-0 shadow-2xl xl:static xl:z-auto xl:w-[var(--aside-width,300px)] xl:shadow-none [&>aside]:xl:w-full',
                 focusMode && 'hidden!',
               )}
             >

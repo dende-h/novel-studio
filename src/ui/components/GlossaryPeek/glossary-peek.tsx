@@ -74,7 +74,7 @@ export function GlossaryPeek({
   return (
     // 狭幅では 300px 固定だと画面の 8 割を覆うので、ビューポートに応じて詰める
     // （min() なのでブレークポイント無しで全幅域に効く）。
-    <aside className="flex w-[min(300px,85vw)] shrink-0 flex-col border-outline-variant/30 border-l bg-surface-container-lowest font-sans">
+    <aside className="flex w-[min(300px,85vw)] min-w-0 shrink-0 flex-col overflow-hidden border-outline-variant/30 border-l bg-surface-container-lowest font-sans">
       <div className="flex items-center justify-between border-outline-variant/30 border-b px-4 py-3">
         <span className="font-medium text-[12px] text-on-surface tracking-widest">
           用語集パネル
@@ -90,7 +90,8 @@ export function GlossaryPeek({
         </Button>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1">
+      {/* Radix ScrollArea は子を display:table でラップして横へはみ出すため block 固定にする。 */}
+      <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
         {/* この話に登場する用語チップ */}
         <div className="flex flex-col gap-2 px-4 py-3.5">
           <span className="text-[10px] text-on-surface-variant/60 tracking-widest">
