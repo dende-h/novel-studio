@@ -139,7 +139,7 @@ export function PlotPeek({
       {plot && openBeat ? (
         <aside
           aria-label="ビートの詳細"
-          className="flex w-[min(300px,85vw)] shrink-0 flex-col border-outline-variant/30 border-l bg-surface-container-lowest font-sans"
+          className="flex w-[min(300px,85vw)] min-w-0 shrink-0 flex-col overflow-hidden border-outline-variant/30 border-l bg-surface-container-lowest font-sans"
         >
           <div className="flex shrink-0 items-center gap-1 border-outline-variant/30 border-b px-2 py-3">
             <Button
@@ -165,7 +165,9 @@ export function PlotPeek({
               <X className="size-4" aria-hidden />
             </Button>
           </div>
-          <ScrollArea className="min-h-0 flex-1">
+          {/* Radix ScrollArea は内側を display:table でラップしてコンテンツ幅へ伸びるため、
+              長いタイトルや要約でカード・本文が右端に見切れないよう block 固定にする。 */}
+          <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
             <BeatDetail
               plot={plot}
               beat={openBeat}
@@ -184,7 +186,7 @@ export function PlotPeek({
       {openBeat ? null : (
         <aside
           aria-label="この話のプロット"
-          className="flex w-[min(300px,85vw)] shrink-0 flex-col border-outline-variant/30 border-l bg-surface-container-lowest font-sans"
+          className="flex w-[min(300px,85vw)] min-w-0 shrink-0 flex-col overflow-hidden border-outline-variant/30 border-l bg-surface-container-lowest font-sans"
         >
           <div className="flex items-center justify-between border-outline-variant/30 border-b px-4 py-3">
             <span className="flex items-center gap-1.5 font-medium text-[13px] text-on-surface">
@@ -202,7 +204,9 @@ export function PlotPeek({
             </Button>
           </div>
 
-          <ScrollArea className="min-h-0 flex-1">
+          {/* Radix ScrollArea は内側を display:table でラップしてコンテンツ幅へ伸びるため、
+              長いタイトルや要約でカード・本文が右端に見切れないよう block 固定にする。 */}
+          <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
             <div className="flex flex-col gap-3 px-4 py-3">
               {!loaded ? null : plot === null ? (
                 <Hint text="この作品のプロットはまだありません。">
@@ -216,7 +220,7 @@ export function PlotPeek({
                 <>
                   {targetTotal > 0 ? (
                     <div>
-                      <div className="flex items-baseline justify-between text-[11.5px] text-on-surface-variant tabular-nums">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[11.5px] text-on-surface-variant tabular-nums">
                         <span>
                           実績 {fmtCount(actualChars)}字 ／ 予定 {fmtCount(targetTotal)}字
                         </span>
@@ -238,9 +242,9 @@ export function PlotPeek({
                       return (
                         <li
                           key={beat.id}
-                          className="rounded-lg border border-outline-variant/30 bg-surface p-2.5 transition-colors hover:border-primary/40"
+                          className="min-w-0 overflow-hidden rounded-lg border border-outline-variant/30 bg-surface p-2.5 transition-colors hover:border-primary/40"
                         >
-                          <div className="flex items-start gap-1.5">
+                          <div className="flex min-w-0 items-start gap-1.5">
                             <button
                               type="button"
                               onClick={() => cycleStatus(beat)}
@@ -267,7 +271,7 @@ export function PlotPeek({
                                 （あとに出る .block が勝って刈り込みが効かなくなる）。 */}
                               {preview || beat.guide ? (
                                 <span
-                                  className={`mt-1 line-clamp-2 text-[11.5px] leading-relaxed ${
+                                  className={`mt-1 line-clamp-2 [overflow-wrap:anywhere] break-words text-[11.5px] leading-relaxed ${
                                     preview
                                       ? 'text-on-surface-variant'
                                       : 'text-on-surface-variant/50'

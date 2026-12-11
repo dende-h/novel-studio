@@ -6,6 +6,12 @@ export const SIDEBAR_WIDTH_MIN = 180
 export const SIDEBAR_WIDTH_MAX = 420
 const SIDEBAR_WIDTH_KEY = 'ns-sidebar-width'
 
+/** 右パネル（プロット・用語集・履歴など）幅の既定値・許容範囲（px）。既定 300px は従来の固定幅と揃える。 */
+export const ASIDE_WIDTH_DEFAULT = 300
+export const ASIDE_WIDTH_MIN = 240
+export const ASIDE_WIDTH_MAX = 560
+const ASIDE_WIDTH_KEY = 'ns-aside-width'
+
 /** 本文とプレビューの幅比率（本文が占める割合）。既定は従来の 1.3 : 1（≒ 0.565）。 */
 export const EDITOR_RATIO_DEFAULT = 1.3 / 2.3
 export const EDITOR_RATIO_MIN = 0.25
@@ -18,6 +24,14 @@ export function clampSidebarWidth(px: number, viewportWidth?: number): number {
   const max = Math.max(SIDEBAR_WIDTH_MIN, Math.min(SIDEBAR_WIDTH_MAX, maxByViewport))
   if (!Number.isFinite(px)) return SIDEBAR_WIDTH_DEFAULT
   return Math.round(Math.min(max, Math.max(SIDEBAR_WIDTH_MIN, px)))
+}
+
+export function clampAsideWidth(px: number, viewportWidth?: number): number {
+  const maxByViewport =
+    viewportWidth && viewportWidth > 0 ? Math.floor(viewportWidth * 0.45) : ASIDE_WIDTH_MAX
+  const max = Math.max(ASIDE_WIDTH_MIN, Math.min(ASIDE_WIDTH_MAX, maxByViewport))
+  if (!Number.isFinite(px)) return ASIDE_WIDTH_DEFAULT
+  return Math.round(Math.min(max, Math.max(ASIDE_WIDTH_MIN, px)))
 }
 
 export function clampEditorRatio(ratio: number): number {
@@ -57,14 +71,17 @@ function removeStored(key: string): void {
 
 interface PaneSizeStore {
   sidebarWidth: number
+  asideWidth: number
   editorRatio: number
 }
 
 function loadInitial(): PaneSizeStore {
   const storedSidebar = readStoredNumber(SIDEBAR_WIDTH_KEY)
+  const storedAside = readStoredNumber(ASIDE_WIDTH_KEY)
   const storedRatio = readStoredNumber(EDITOR_RATIO_KEY)
   return {
     sidebarWidth: storedSidebar === null ? SIDEBAR_WIDTH_DEFAULT : clampSidebarWidth(storedSidebar),
+    asideWidth: storedAside === null ? ASIDE_WIDTH_DEFAULT : clampAsideWidth(storedAside),
     editorRatio: storedRatio === null ? EDITOR_RATIO_DEFAULT : clampEditorRatio(storedRatio),
   }
 }
@@ -109,6 +126,24 @@ export function useSidebarWidth() {
     emit()
   }, [])
   return { width: sidebarWidth, setWidth, resetWidth }
+}
+
+export function useAsideWidth() {
+  const { asideWidth } = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const setWidth = useCallback((px: number, viewportWidth?: number) => {
+    const next = clampAsideWidth(px, viewportWidth)
+    if (next === state.asideWidth) return
+    state = { ...state, asideWidth: next }
+    writeStoredNumber(ASIDE_WIDTH_KEY, next)
+    emit()
+  }, [])
+  const resetWidth = useCallback(() => {
+    removeStored(ASIDE_WIDTH_KEY)
+    if (state.asideWidth === ASIDE_WIDTH_DEFAULT) return
+    state = { ...state, asideWidth: ASIDE_WIDTH_DEFAULT }
+    emit()
+  }, [])
+  return { width: asideWidth, setWidth, resetWidth }
 }
 
 export function useEditorRatio() {

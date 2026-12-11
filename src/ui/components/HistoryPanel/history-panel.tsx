@@ -185,7 +185,7 @@ export function HistoryPanel({
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const confirmSnap = confirmId ? (snapshots.find((s) => s.id === confirmId) ?? null) : null
   return (
-    <aside className="flex w-[300px] shrink-0 flex-col border-outline-variant/30 border-l bg-surface-container-lowest font-sans">
+    <aside className="flex w-[min(300px,85vw)] min-w-0 shrink-0 flex-col overflow-hidden border-outline-variant/30 border-l bg-surface-container-lowest font-sans">
       <div className="flex items-center justify-between border-outline-variant/30 border-b px-4 py-3">
         <h3 className="font-medium text-[12px] text-on-surface tracking-widest">
           ローカル・セーフティネット
@@ -214,7 +214,7 @@ export function HistoryPanel({
 
       {/* Radix ScrollArea は子を display:table でラップしコンテンツ幅に伸びるため、
           長い無改行文字列でカードが横へはみ出す。内側ラッパを block に固定して折返しを効かせる。 */}
-      <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:!block">
+      <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
         <div className="space-y-2 p-3">
           {snapshots.length === 0 ? (
             <p className="px-2 py-8 text-center text-[13px] text-on-surface-variant/60">

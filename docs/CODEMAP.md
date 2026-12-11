@@ -267,7 +267,7 @@ Cloudflare Pages Functions
 / `useProofreadRecord`（`use-proofread-record.ts`・1 話ぶんの推敲の判断の読み書き・sync-applied で読み直し） / `useNameDismissals`（`use-name-dismissals.ts`・推敲で外した語の読み書き・sync-applied で読み直し） / `useProofreadRules`（`use-proofread-rules.ts`・推敲の作品の決まりの読み書き・sync-applied で読み直し） / `useMorphAnalyzer`（`use-morph-analyzer.ts`・推敲画面の解析 Worker の起動停止と状態）
 / `usePenName` `useOpenProfile` `useAccountPenNameSync` `useSaveProfile`（+ `PenNameContext` `ProfileEditContext`・`use-pen-name.ts`）
 / `useMcpUpdate`（+ `McpUpdateContext`・`use-mcp-update-context.ts`）
-/ `useSidebarWidth` `useEditorRatio`（`use-pane-sizes.ts`・サイドバー幅 `ns-sidebar-width`・本文比率 `ns-editor-ratio` の永続化）
+/ `useSidebarWidth` `useAsideWidth` `useEditorRatio`（`use-pane-sizes.ts`・左サイドバー幅 `ns-sidebar-width`・右パネル幅 `ns-aside-width`・本文比率 `ns-editor-ratio` の永続化）
 / `useBackupMarks`（+ `markLocalBackup` `markCloudBackup` `readBackupMarks`） / `readNudgeAck` `acknowledgeNudge`
 / `useSerialSave`（`use-serial-save.ts`・最新値へ fn を積み保存を直列化する変更経路。描画時点の値へ当てて保存しない＝プロット画面が使用）
 

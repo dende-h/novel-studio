@@ -68,7 +68,7 @@ export function BeatDetail({
   const status = STATUS_UI[beat.status]
 
   return (
-    <div className="flex flex-col gap-4 px-4 py-3.5">
+    <div className="flex min-w-0 flex-col gap-4 [overflow-wrap:anywhere] px-4 py-3.5">
       <div className="flex flex-col gap-1.5">
         {section || position >= 0 ? (
           <p className="text-[10.5px] text-on-surface-variant/70">
