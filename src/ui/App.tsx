@@ -1348,6 +1348,7 @@ export function App({
                   <div className="min-h-0 flex-1">
                     {diffOpen && (focusMode || (narrow && pane === 'editor')) ? null : diffOpen ? (
                       <LiveDiff
+                        vertical={writingMode.vertical}
                         versions={versions}
                         selected={selected}
                         initial={baseline.text}

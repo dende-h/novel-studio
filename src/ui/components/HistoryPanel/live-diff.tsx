@@ -1,6 +1,7 @@
-import { memo, useMemo } from 'react'
+import { memo, useMemo, useRef } from 'react'
 import { collapseUnchanged, type DiffLine, diffCharacters, diffLines } from '@/core/diff'
 import type { Snapshot } from '@/core/snapshot'
+import { useVerticalWheel } from '@/ui/hooks/use-vertical-wheel'
 
 function compare(before: string, after: string) {
   const lines = collapseUnchanged(diffLines(before, after))
@@ -34,18 +35,22 @@ function compare(before: string, after: string) {
 }
 
 export const LiveDiff = memo(function LiveDiff({
+  vertical,
   versions,
   selected,
   initial,
   text,
   onSelect,
 }: {
+  vertical: boolean
   versions: Snapshot[]
   selected?: Snapshot
   initial: string
   text: string
   onSelect: (id: string) => void
 }) {
+  const ref = useRef<HTMLElement>(null)
+  useVerticalWheel(ref, vertical)
   const before = selected?.text ?? initial
   const { rows, added, removed } = useMemo(() => compare(before, text), [before, text])
   return (
@@ -69,7 +74,12 @@ export const LiveDiff = memo(function LiveDiff({
         <span className="text-primary">追加 {added}字</span>
         <span className="text-error">削除 {removed}字</span>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap bg-surface-container-lowest p-5 font-serif leading-loose [overflow-wrap:anywhere]">
+      <section
+        ref={ref}
+        aria-label="本文の差分"
+        style={{ writingMode: vertical ? 'vertical-rl' : 'horizontal-tb' }}
+        className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap bg-surface-container-lowest p-5 font-serif leading-loose [overflow-wrap:anywhere]"
+      >
         {before === text ? (
           <p className="text-center font-sans text-on-surface-variant text-sm">
             比較元からの変更はありません。
@@ -99,7 +109,7 @@ export const LiveDiff = memo(function LiveDiff({
             </p>
           ))
         )}
-      </div>
+      </section>
     </div>
   )
 })

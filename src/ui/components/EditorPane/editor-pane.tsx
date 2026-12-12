@@ -16,6 +16,7 @@ import { getCaretCoordinates } from '@/ui/_utils/caretCoordinates'
 import { useKeyboardInset } from '@/ui/hooks/use-keyboard-inset'
 import { useIsNarrow } from '@/ui/hooks/use-narrow'
 import { useTypewriterScroll } from '@/ui/hooks/use-typewriter-scroll'
+import { useVerticalWheel } from '@/ui/hooks/use-vertical-wheel'
 import { type NotationKind, notationForKey, notationItems } from './notation'
 import { NotationBar } from './notation-bar'
 import { ProofreadPanel } from './proofread-panel'
@@ -362,24 +363,7 @@ export function EditorPane({
     onScroll: refresh,
   })
 
-  useLayoutEffect(() => {
-    const el = taRef.current
-    if (!el || !vertical) return
-    const wheel = (event: WheelEvent) => {
-      if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return
-      const previous = el.scrollLeft
-      const unit =
-        event.deltaMode === 1
-          ? Number.parseFloat(getComputedStyle(el).lineHeight) || 32
-          : event.deltaMode === 2
-            ? el.clientWidth
-            : 1
-      el.scrollLeft -= event.deltaY * unit
-      if (el.scrollLeft !== previous) event.preventDefault()
-    }
-    el.addEventListener('wheel', wheel, { passive: false })
-    return () => el.removeEventListener('wheel', wheel)
-  }, [vertical])
+  useVerticalWheel(taRef, vertical)
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (readOnly) return
