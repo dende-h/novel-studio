@@ -110,3 +110,26 @@ export function collapseUnchanged(lines: DiffLine[], context = 2): DiffRow[] {
   if (skipped > 0) out.push({ kind: 'skip', count: skipped })
   return out
 }
+
+/** 置き換えた段落の中だけ文字単位で比較。長い行でも共通部分は先に除く。 */
+export function diffCharacters(before: string, after: string): DiffLine[] {
+  const a = Array.from(before),
+    b = Array.from(after)
+  let start = 0,
+    x = a.length,
+    y = b.length
+  while (start < x && a[start] === b[start]) start++
+  while (x > start && y > start && a[x - 1] === b[y - 1]) {
+    x--
+    y--
+  }
+  const parts: DiffLine[] = []
+  if (start) parts.push(same(a.slice(0, start).join('')))
+  for (const part of diffCore(a.slice(start, x), b.slice(start, y))) {
+    const last = parts.at(-1)
+    if (last?.kind === part.kind) last.text += part.text
+    else parts.push(part)
+  }
+  if (x < a.length) parts.push(same(a.slice(x).join('')))
+  return parts
+}

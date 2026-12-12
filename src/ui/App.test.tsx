@@ -201,7 +201,14 @@ describe('App（エディタ結合：本文/プレビュー・自動保存・履
     fireEvent.change(screen.getByLabelText('置換後の語'), { target: { value: '犬' } })
     fireEvent.click(screen.getByRole('button', { name: 'すべて置換' }))
 
-    expect(textarea).toHaveValue('犬が来た。犬が鳴いた。')
+    await waitFor(() => expect(textarea).toHaveValue('犬が来た。犬が鳴いた。'))
+    expect(
+      store
+        .getSnapshot()
+        .snapshots.some(
+          (s) => s.origin === 'safety' && JSON.stringify(s).includes('猫が来た。猫が鳴いた。'),
+        ),
+    ).toBe(true)
     // 適用後はパネルが閉じる
     expect(screen.queryByLabelText('検索する語')).toBeNull()
   })

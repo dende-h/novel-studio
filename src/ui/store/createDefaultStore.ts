@@ -13,8 +13,8 @@ import { StructureRepository } from '../../core/storage/structureRepository'
 import { WorkRepository } from '../../core/storage/workRepository'
 import { createEditorStore, type EditorStore } from './editorStore'
 
-/** 履歴の集約間隔：連続編集中はこの間隔内の保存を最新版へ合体する（90秒）。 */
-const SNAPSHOT_MIN_INTERVAL_MS = 90_000
+/** 変更がある作品の自動復元履歴を15分おきに記録。 */
+export const SNAPSHOT_MIN_INTERVAL_MS = 15 * 60_000
 
 /** ゴミ箱の保持期間：捨ててから30日で自動削除。 */
 export const TRASH_TTL_MS = 30 * 24 * 60 * 60 * 1000

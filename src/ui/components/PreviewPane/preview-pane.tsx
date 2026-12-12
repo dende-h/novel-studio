@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { plainOffsetMap } from '@/core/parser/parseNotation'
 import { cn } from '@/lib/utils'
+import { useVerticalWheel } from '@/ui/hooks/use-vertical-wheel'
 
 export type PreviewOrientation = 'horizontal' | 'vertical'
 
@@ -37,24 +38,7 @@ export function PreviewPane({
   const articleRef = useRef<HTMLElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    const el = articleRef.current
-    if (!vertical || !el) return
-    const wheel = (event: WheelEvent) => {
-      if (event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return
-      const unit =
-        event.deltaMode === 1
-          ? Number.parseFloat(getComputedStyle(el).lineHeight) || 32
-          : event.deltaMode === 2
-            ? el.clientWidth
-            : 1
-      const before = el.scrollLeft
-      el.scrollLeft -= event.deltaY * unit
-      if (el.scrollLeft !== before) event.preventDefault()
-    }
-    el.addEventListener('wheel', wheel, { passive: false })
-    return () => el.removeEventListener('wheel', wheel)
-  }, [vertical])
+  useVerticalWheel(articleRef, vertical)
 
   // パーサの1行＝1段落。記法の記号・ルビの読みを除いてキャレットの表示位置を探す。
   // 手動スクロールは監視せず、本文の操作・組み方向の変更・再表示だけで追従する。

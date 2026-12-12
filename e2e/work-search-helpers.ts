@@ -80,6 +80,7 @@ export async function workSearchFlow(page: Page, mobile: boolean) {
   await expect(page.getByRole('textbox', { name: '本文' })).toHaveValue('犬と犬と未保存の犬')
   await page.getByRole('button', { name: '履歴', exact: true }).click()
   const panel = page.getByRole('complementary')
+  await panel.getByText(/^操作・同期時の退避/).click()
   await panel.getByRole('button', {name: 'この版を復元'}).first().click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', {name: 'この版を復元'}).click()
@@ -88,6 +89,7 @@ export async function workSearchFlow(page: Page, mobile: boolean) {
   await page.getByRole('button', {name: '履歴を閉じる'}).click()
   await switchEpisode(page, '第二話', mobile)
   await page.getByRole('button', {name: '履歴', exact: true}).click()
+  await panel.getByText(/^操作・同期時の退避/).click()
   const restoreButtons = panel.getByRole('button', {name: 'この版を復元'})
   let foundCatVersion = false
   for (let i = 0; i < await restoreButtons.count(); i++) {

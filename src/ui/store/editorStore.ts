@@ -101,6 +101,10 @@ export interface EditorStore {
   openEpisode(id: string): void
   setDraft(text: string): void
   save(): Promise<void>
+  saveVersion(episodeId: string, text: string): Promise<void>
+  renameVersion(id: string, name: string): Promise<void>
+  checkpoint(): Promise<void>
+  restoreWithBackup(id: string): Promise<void>
   /** 履歴の版を現在話の下書きへ復元する（保存はユーザー操作に委ねる＝非破壊） */
   restoreSnapshot(snapshotId: string): void
   /** 作品をゴミ箱へ移す（30日後に自動削除）。履歴は復元のため保持。開いている作品なら状態をリセット。 */
@@ -223,7 +227,7 @@ export interface EditorStoreDeps {
   proofreadRulesRepo?: { removeByWork(workId: string): Promise<void> }
   genId: () => string
   now: () => number
-  /** 履歴の集約間隔(ms)。連続編集中はこの間隔内の保存を最新版へ合体し、版の氾濫を防ぐ。 */
+  /** 自動復元履歴の記録間隔(ms)。 */
   snapshotMinIntervalMs: number
   /** ゴミ箱の保持期間(ms)。init() でこれを過ぎた退避作品を自動 purge する。 */
   trashTtlMs: number
@@ -265,9 +269,7 @@ export function createEditorStore({
   let state: EditorState = INITIAL
   const listeners = new Set<() => void>()
   const persistListeners = new Set<() => void>()
-  // 復元直後の最初の保存は集約（record）せず必ず新しい版として積む（append）。
-  // 集約すると「復元前＝現在の版」の最新スナップショットが復元内容で上書きされ、
-  // 復元の取り消しができなくなるため。
+  // 復元や一括操作の直後は定期版とは別に記録する。
   let appendNextSnapshot = false
 
   const emit = () => {
@@ -564,6 +566,67 @@ export function createEditorStore({
       set({ draft: text, dirty: true, status: 'idle' })
     },
 
+    async saveVersion(episodeId, text) {
+      const ep = currentEpisode(state)
+      const work = state.work
+      if (!work || !ep || ep.id !== episodeId) throw new Error('話が変わりました')
+      const last = state.snapshots.find(
+        (s) => s.origin === 'manual' && s.work.episodes[0]?.id === episodeId,
+      )
+      if (state.dirty && state.draft === text) await internal.save()
+      if (last?.text === text) return
+      const version: Work = {
+        id: work.id,
+        title: work.title,
+        episodes: [{ ...ep, blocks: parseEpisodeBody(text) }],
+      }
+      const snapshots = await snapshotRepo.manual(version, text, now(), genId())
+      set({ snapshots })
+    },
+
+    async renameVersion(id, name) {
+      if (state.work) set({ snapshots: await snapshotRepo.rename(state.work.id, id, name) })
+    },
+
+    async checkpoint() {
+      if (state.dirty) await internal.save()
+      const work = state.work
+      if (!work) return
+      const latest = state.snapshots.find((s) => !s.origin || s.origin === 'edit')
+      if (
+        latest &&
+        (now() - latest.at < snapshotMinIntervalMs ||
+          JSON.stringify(latest.work.episodes) === JSON.stringify(work.episodes))
+      )
+        return
+      set({ snapshots: await snapshotRepo.record(work, now(), genId(), snapshotMinIntervalMs) })
+    },
+
+    async restoreWithBackup(id) {
+      const ep = currentEpisode(state)
+      const work = state.work
+      const snap = state.snapshots.find((s) => s.id === id)
+      if (!work || !ep || !snap?.work.episodes.some((e) => e.id === ep.id))
+        throw new Error('話が変わりました')
+      const before = state.draft
+      const snapshots = await snapshotRepo.append(
+        {
+          ...work,
+          episodes: work.episodes.map((e) =>
+            e === ep ? { ...e, blocks: parseEpisodeBody(before) } : e,
+          ),
+        },
+        now(),
+        genId(),
+      )
+      if (state.currentEpisodeId !== ep.id || state.draft !== before)
+        throw new Error('本文が変わりました')
+      set({ snapshots })
+      const target = snap.work.episodes.find((e) => e.id === ep.id)
+      if (target)
+        set({ draft: snap.text ?? blocksToNotation(target.blocks), dirty: true, status: 'idle' })
+    },
+
     async save() {
       const ep = currentEpisode(state)
       if (!state.work || !ep) return
@@ -591,7 +654,12 @@ export function createEditorStore({
       })
       // 本文の純増減を日別の執筆活動へ記録（草・ストリーク用）。state.work は保存前の旧状態。
       await activityRepo.record(countWorkChars(work) - countWorkChars(previousWork), now())
-      // 連続編集中は最新版へ合体し、間隔を空けた保存だけ新しい版として積む
+      // 間隔内は履歴全体の読み書きを避ける。
+      const latest = state.snapshots.find((s) => !s.origin || s.origin === 'edit')
+      if (!appendNextSnapshot && latest && now() - latest.at < snapshotMinIntervalMs) {
+        await refreshList()
+        return
+      }
       const snapshots = appendNextSnapshot
         ? await snapshotRepo.append(work, now(), genId())
         : await snapshotRepo.record(work, now(), genId(), snapshotMinIntervalMs)
@@ -610,7 +678,7 @@ export function createEditorStore({
       appendNextSnapshot = true
       set({
         currentEpisodeId: ep.id,
-        draft: blocksToNotation(ep.blocks),
+        draft: snap.text ?? blocksToNotation(ep.blocks),
         dirty: true,
         status: 'idle',
       })
@@ -1021,6 +1089,10 @@ export function createEditorStore({
     'refreshOpenWork',
     'createEpisode',
     'save',
+    'saveVersion',
+    'renameVersion',
+    'checkpoint',
+    'restoreWithBackup',
     'trashWork',
     'restoreWork',
     'purgeWork',
@@ -1069,6 +1141,8 @@ export function createEditorStore({
           const run = async () => {
             const writesOpenWork = [
               'save',
+              'checkpoint',
+              'saveVersion',
               'applyImportedBody',
               'createEpisode',
               'deleteEpisode',
