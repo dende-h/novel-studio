@@ -91,7 +91,7 @@ export const LiveDiff = memo(function LiveDiff({
               {parts.map((part, j) =>
                 part.kind === 'del' ? (
                   // biome-ignore lint/suspicious/noArrayIndexKey: 読み取り専用の差分
-                  <del key={j} className="bg-error-container text-on-error-container">
+                  <del key={j} className="bg-error-container text-on-error-container no-underline">
                     {part.text || '↵'}
                   </del>
                 ) : part.kind === 'add' ? (
