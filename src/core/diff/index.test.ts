@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collapseUnchanged, type DiffLine, diffLines } from './index'
+import { collapseUnchanged, type DiffLine, diffCharacters, diffLines } from './index'
 
 const kinds = (lines: DiffLine[]) => lines.map((l) => l.kind).join(',')
 
@@ -66,4 +66,13 @@ describe('collapseUnchanged', () => {
     const rows = collapseUnchanged(diffLines('a\nb\nc', 'a\nb\nc'), 2)
     expect(rows).toEqual([{ kind: 'skip', count: 3 }])
   })
+})
+
+it('段落内の変更は絵文字を分割せず前後の文章を残す', () => {
+  expect(diffCharacters('朝🌞の空', '朝🌙の空')).toEqual([
+    { kind: 'same', text: '朝' },
+    { kind: 'del', text: '🌞' },
+    { kind: 'add', text: '🌙' },
+    { kind: 'same', text: 'の空' },
+  ])
 })

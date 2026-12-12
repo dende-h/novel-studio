@@ -41,6 +41,7 @@ import {
 import { GlossaryPeek } from '@/ui/components/GlossaryPeek/glossary-peek'
 import { GlossaryView } from '@/ui/components/GlossaryView/glossary-view'
 import { HistoryPanel } from '@/ui/components/HistoryPanel/history-panel'
+import { LiveDiff } from '@/ui/components/HistoryPanel/live-diff'
 import { PlotPeek } from '@/ui/components/PlotPeek/plot-peek'
 import { PreviewPane, type PreviewPosition } from '@/ui/components/PreviewPane/preview-pane'
 import { ResizeHandle } from '@/ui/components/ResizeHandle/resize-handle'
@@ -67,6 +68,7 @@ import { useOpenProfile } from '@/ui/hooks/use-pen-name'
 import { type ProofreadRecordRepo, useProofreadRecord } from '@/ui/hooks/use-proofread-record'
 import type { ProofreadRulesRepo } from '@/ui/hooks/use-proofread-rules'
 import { useWritingMode } from '@/ui/hooks/use-writing-mode'
+import { SNAPSHOT_MIN_INTERVAL_MS } from '@/ui/store/createDefaultStore'
 import type { EditorStore } from '@/ui/store/editorStore'
 
 interface AppProps {
@@ -197,7 +199,9 @@ export function App({
   >(initialScreen)
   const [previewPosition, setPreviewPosition] = useState<PreviewPosition | null>(null)
   const onCaretChange = useCallback((value: string, offset: number) => {
-    setPreviewPosition({ value, offset })
+    setPreviewPosition((prev) =>
+      prev?.value === value && prev.offset === offset ? prev : { value, offset },
+    )
   }, [])
   // プレビューの組み方向（日本語小説の標準＝縦書きが既定。ツールバーで切替）。
   const [orientation, setOrientation] = useState<'vertical' | 'horizontal'>('vertical')
@@ -239,8 +243,8 @@ export function App({
   const searchButtonRef = useRef<HTMLButtonElement>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: ストアの検索元は本文・話の更新時に再取得する
   const searchSources = useMemo(
-    () => store.getSearchSources(),
-    [store, state.work, state.draft, state.currentEpisodeId],
+    () => (replaceOpen ? store.getSearchSources() : []),
+    [store, replaceOpen, state.work, state.draft, state.currentEpisodeId],
   )
   const closeSearch = () => {
     setReplaceOpen(false)
@@ -300,23 +304,80 @@ export function App({
   // 辞書 entry の name+aliases から解決済み名の集合を作り、プレビューの ref を
   // 解決（グレーリンク）／未解決（点線）で描き分ける（D-GLOS-PREVIEW-API）。
   const resolvedNames = useMemo(() => resolvedNameSet(work?.glossary ?? []), [work?.glossary])
+  const [diffOpen, setDiffOpen] = useState(false)
+  const [baseline, setBaseline] = useState({
+    episode: state.currentEpisodeId,
+    text: state.draft,
+    id: null as string | null,
+  })
+  if (baseline.episode !== state.currentEpisodeId)
+    setBaseline({ episode: state.currentEpisodeId, text: state.draft, id: null })
+  const versions = useMemo(
+    () =>
+      state.snapshots.filter(
+        (s) => s.origin === 'manual' && s.work.episodes[0]?.id === state.currentEpisodeId,
+      ),
+    [state.snapshots, state.currentEpisodeId],
+  )
+  const selectVersion = useCallback((id: string) => setBaseline((prev) => ({ ...prev, id })), [])
+  const selected =
+    baseline.id === '' ? undefined : (versions.find((v) => v.id === baseline.id) ?? versions[0])
+  // 本文の入力は即時。連続削除中の組版・DOM測定はまとめて行う。
+  const [rendered, setRendered] = useState({ episode: state.currentEpisodeId, text: state.draft })
+  const pendingSince = useRef<number | null>(null)
+  const displayText = rendered.episode === state.currentEpisodeId ? rendered.text : state.draft
+  useEffect(() => {
+    if (rendered.text === state.draft && rendered.episode === state.currentEpisodeId) {
+      pendingSince.current = null
+      return
+    }
+    const update = () => {
+      pendingSince.current = null
+      setRendered({ episode: state.currentEpisodeId, text: state.draft })
+    }
+    if (
+      rendered.episode !== state.currentEpisodeId ||
+      (state.draft.length < 3000 && state.draft.length >= rendered.text.length)
+    ) {
+      update()
+      return
+    }
+    // 長押し中も最大250msごとに編集中の原稿へ追従させる。
+    pendingSince.current ??= performance.now()
+    const timer = setTimeout(
+      update,
+      Math.min(85, Math.max(0, 250 - (performance.now() - pendingSince.current))),
+    )
+    return () => clearTimeout(timer)
+  }, [state.draft, state.currentEpisodeId, rendered])
+  const writingMode = useWritingMode(
+    Boolean(state.currentEpisodeId && activeScreen === 'episodes'),
+    !narrow,
+  )
+  const visiblePreview = !writingMode.focus && !diffOpen && (!narrow || pane === 'preview')
+  const parsed = useMemo(
+    () => (visiblePreview || plotPanelOpen ? parseEpisodeBody(displayText) : []),
+    [displayText, visiblePreview, plotPanelOpen],
+  )
+  const workChars = useMemo(() => (work ? countWorkChars(work) : 0), [work])
   const previewHtml = useMemo(
-    () => blocksToHtml(parseEpisodeBody(state.draft), resolvedNames, true),
-    [state.draft, resolvedNames],
+    () =>
+      visiblePreview && work?.format !== 'script' ? blocksToHtml(parsed, resolvedNames, true) : '',
+    [parsed, resolvedNames, visiblePreview, work?.format],
   )
   // 脚本は HTML ではなく原稿用紙（20字×20行など）に組む。縦横の切替は用紙の型の切替になる。
   const sheetPreset = SHEET_PRESETS[orientation]
   const scriptPages = useMemo(
     () =>
-      work?.format === 'script'
-        ? paginate(layoutScriptBlocks(parseEpisodeBody(state.draft), sheetPreset), sheetPreset)
+      visiblePreview && work?.format === 'script'
+        ? paginate(layoutScriptBlocks(parsed, sheetPreset), sheetPreset)
         : null,
-    [state.draft, work?.format, sheetPreset],
+    [parsed, visiblePreview, work?.format, sheetPreset],
   )
   // 「この話のプロット」の進捗（実字数）。プレビューと同じ正本パーサで数える。
   const draftChars = useMemo(
-    () => countEpisodeChars({ id: '', title: '', blocks: parseEpisodeBody(state.draft) }),
-    [state.draft],
+    () => (plotPanelOpen ? countEpisodeChars({ id: '', title: '', blocks: parsed }) : 0),
+    [parsed, plotPanelOpen],
   )
   useAutosave(
     state.draft,
@@ -331,6 +392,64 @@ export function App({
 
   const episode = work?.episodes.find((e) => e.id === state.currentEpisodeId) ?? null
   const onEpisodes = activeScreen === 'episodes'
+  const lastAuto = state.snapshots.find((s) => !s.origin || s.origin === 'edit')?.at
+  const workId = work?.id
+  useEffect(() => {
+    if (!workId) return
+    const tick = () => {
+      if (store.getSnapshot().work?.id === workId)
+        void store.checkpoint().catch(() => show('自動復元履歴を記録できませんでした'))
+    }
+    let repeat: ReturnType<typeof setInterval> | undefined
+    const start = setTimeout(
+      () => {
+        tick()
+        repeat = setInterval(tick, SNAPSHOT_MIN_INTERVAL_MS)
+      },
+      Math.max(0, (lastAuto ?? Date.now()) + SNAPSHOT_MIN_INTERVAL_MS - Date.now()),
+    )
+    return () => {
+      clearTimeout(start)
+      clearInterval(repeat)
+    }
+  }, [store, workId, lastAuto, show])
+  const saveVersion = useCallback(async () => {
+    const current = store.getSnapshot()
+    if (!current.currentEpisodeId || current.workOperation !== 'idle') return
+    try {
+      await store.saveVersion(current.currentEpisodeId, current.draft)
+      setBaseline((prev) =>
+        prev.episode === current.currentEpisodeId ? { ...prev, id: null } : prev,
+      )
+      show('版を保存しました', {
+        label: '保存版を見る',
+        onSelect: () => {
+          setGlossaryPanelOpen(false)
+          setPlotPanelOpen(false)
+          setHistoryOpen(true)
+        },
+      })
+    } catch {
+      show('版を保存できませんでした。もう一度お試しください')
+    }
+  }, [store, show])
+  useEffect(() => {
+    if (!onEpisodes || !episode) return
+    const shortcut = (e: KeyboardEvent) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === 's' &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !e.isComposing
+      ) {
+        e.preventDefault()
+        if (!document.querySelector('[role="dialog"]')) void saveVersion()
+      }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [episode, onEpisodes, saveVersion])
   const currentDraft =
     work && episode
       ? {
@@ -360,7 +479,6 @@ export function App({
       show('本文を元に戻せませんでした。履歴から確認できます')
     }
   }
-  const writingMode = useWritingMode(Boolean(episode && onEpisodes), !narrow)
   const focusMode = writingMode.focus
   const previousFocusMode = useRef(false)
   useLayoutEffect(() => {
@@ -606,7 +724,7 @@ export function App({
             workFormat={work?.format}
             workMeta={
               work
-                ? `${work.episodes.length}話 ・ ${countWorkChars(work).toLocaleString('ja-JP')}字`
+                ? `${work.episodes.length}話 ・ ${workChars.toLocaleString('ja-JP')}字`
                 : undefined
             }
             active={activeScreen}
@@ -691,7 +809,22 @@ export function App({
               snapshots={state.snapshots}
               currentEpisodeId={state.currentEpisodeId}
               currentText={state.draft}
-              onRestore={(id) => store.restoreSnapshot(id)}
+              onRestore={(id) =>
+                void store
+                  .restoreWithBackup(id)
+                  .catch(() => show('復元できませんでした。本文を確認してください'))
+              }
+              onRename={(id, name) =>
+                void store
+                  .renameVersion(id, name)
+                  .catch(() => show('版の名前を変更できませんでした'))
+              }
+              onCompare={(id) => {
+                setBaseline((prev) => ({ ...prev, id }))
+                setDiffOpen(true)
+                setPane('preview')
+                setHistoryOpen(false)
+              }}
               onClose={() => setHistoryOpen(false)}
             />
           ) : undefined
@@ -850,18 +983,40 @@ export function App({
                     </button>
                     <button
                       type="button"
-                      aria-pressed={pane === 'preview'}
-                      onClick={() => setPane('preview')}
+                      aria-pressed={pane === 'preview' && !diffOpen}
+                      onClick={() => {
+                        setPane('preview')
+                        setDiffOpen(false)
+                      }}
                       className={cn(
                         'flex h-9 items-center rounded-md px-3 font-sans text-xs transition-colors',
-                        pane === 'preview'
+                        pane === 'preview' && !diffOpen
                           ? 'bg-primary text-white'
                           : 'text-on-surface-variant hover:bg-surface-container-high',
                       )}
                     >
                       プレビュー
                     </button>
+                    <button
+                      type="button"
+                      aria-pressed={pane === 'preview' && diffOpen}
+                      onClick={() => {
+                        setPane('preview')
+                        setDiffOpen(true)
+                      }}
+                      className="h-9 rounded-md px-3 text-xs aria-pressed:bg-primary aria-pressed:text-white"
+                    >
+                      差分
+                    </button>
                   </fieldset>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    title="現在の話を履歴に残して比較元にします（Ctrl / ⌘ + S）"
+                    onClick={() => void saveVersion()}
+                  >
+                    版を保存
+                  </Button>
                   {/* 記法の挿入（PC のみ。狭幅はキーボード直上の記法バーが担当する）。
                   選択があれば囲み、無ければ空の型を置く。ショートカットは EditorPane 側。 */}
                   <div className="flex flex-wrap items-center gap-1 max-lg:hidden">
@@ -1060,9 +1215,23 @@ export function App({
                         sources={searchSources}
                         busy={state.workOperation !== 'idle'}
                         value={state.draft}
-                        onApply={(next, count, keepOpen = false) => {
-                          store.setDraft(next)
-                          if (!keepOpen) setReplaceOpen(false)
+                        onApply={async (next, count, keepOpen = false) => {
+                          if (keepOpen) store.setDraft(next)
+                          else if (work) {
+                            // 全置換も本文の取り込みと同じく、退避成功後に書き換える。
+                            try {
+                              await store.applyImportedBody({
+                                workId: work.id,
+                                episodeId: episode.id,
+                                expected: state.draft,
+                                body: next,
+                              })
+                              setReplaceOpen(false)
+                            } catch {
+                              show('一括置換できませんでした。本文を確認してもう一度お試しください')
+                              return
+                            }
+                          }
                           show(`${count}件を置換しました`)
                         }}
                         onClose={closeSearch}
@@ -1123,49 +1292,74 @@ export function App({
                   )}
                 >
                   {/* プレビューペインのヘッダー（組み方向トグルをプレビューの直上に近接配置）。 */}
-                  <div className="flex h-9 shrink-0 items-center justify-between border-outline-variant/30 border-b bg-surface-container-low/70 px-4">
-                    <span className="font-medium font-sans text-on-surface-variant text-xs">
-                      プレビュー
-                    </span>
-                    <fieldset
-                      aria-label="プレビューの組み方向"
-                      className="m-0 flex items-center gap-1 border-0 p-0"
-                    >
-                      <button
-                        type="button"
-                        aria-pressed={orientation === 'horizontal'}
-                        onClick={() => setOrientation('horizontal')}
-                        className={cn(
-                          'flex h-[24px] items-center rounded-md px-2.5 font-sans text-xs transition-colors',
-                          orientation === 'horizontal'
-                            ? 'bg-primary text-white'
-                            : 'text-on-surface-variant hover:bg-surface-container-high',
-                        )}
+                  <div
+                    className={cn(
+                      'flex h-9 shrink-0 items-center justify-between border-outline-variant/30 border-b bg-surface-container-low/70 px-2',
+                      diffOpen && 'max-lg:hidden',
+                    )}
+                  >
+                    <div className="flex gap-1 max-lg:hidden">
+                      {(['プレビュー', '差分'] as const).map((label, i) => (
+                        <button
+                          key={label}
+                          type="button"
+                          aria-pressed={diffOpen === (i === 1)}
+                          onClick={() => setDiffOpen(i === 1)}
+                          className="whitespace-nowrap rounded-md px-2 py-1 text-xs aria-pressed:bg-primary aria-pressed:text-white"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {!diffOpen && (
+                      <fieldset
+                        aria-label="プレビューの組み方向"
+                        className="m-0 flex items-center gap-1 border-0 p-0"
                       >
-                        横書き
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={orientation === 'vertical'}
-                        onClick={() => setOrientation('vertical')}
-                        className={cn(
-                          'flex h-[24px] items-center rounded-md px-2.5 font-sans text-xs transition-colors',
-                          orientation === 'vertical'
-                            ? 'bg-primary text-white'
-                            : 'text-on-surface-variant hover:bg-surface-container-high',
-                        )}
-                      >
-                        縦書き
-                      </button>
-                    </fieldset>
+                        <button
+                          type="button"
+                          aria-pressed={orientation === 'horizontal'}
+                          onClick={() => setOrientation('horizontal')}
+                          className={cn(
+                            'flex h-[24px] items-center rounded-md px-2.5 font-sans text-xs transition-colors',
+                            orientation === 'horizontal'
+                              ? 'bg-primary text-white'
+                              : 'text-on-surface-variant hover:bg-surface-container-high',
+                          )}
+                        >
+                          横書き
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={orientation === 'vertical'}
+                          onClick={() => setOrientation('vertical')}
+                          className={cn(
+                            'flex h-[24px] items-center rounded-md px-2.5 font-sans text-xs transition-colors',
+                            orientation === 'vertical'
+                              ? 'bg-primary text-white'
+                              : 'text-on-surface-variant hover:bg-surface-container-high',
+                          )}
+                        >
+                          縦書き
+                        </button>
+                      </fieldset>
+                    )}
                   </div>
                   <div className="min-h-0 flex-1">
-                    {scriptPages ? (
+                    {diffOpen && (focusMode || (narrow && pane === 'editor')) ? null : diffOpen ? (
+                      <LiveDiff
+                        versions={versions}
+                        selected={selected}
+                        initial={baseline.text}
+                        text={displayText}
+                        onSelect={selectVersion}
+                      />
+                    ) : scriptPages ? (
                       <ScriptSheetView pages={scriptPages} preset={sheetPreset} />
                     ) : (
                       <PreviewPane
                         html={previewHtml}
-                        position={previewPosition?.value === state.draft ? previewPosition : null}
+                        position={previewPosition?.value === displayText ? previewPosition : null}
                         followActive={!focusMode && (!narrow || pane === 'preview')}
                         onRefClick={onRefClick}
                         orientation={orientation}

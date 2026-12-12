@@ -350,7 +350,7 @@ describe('editorStore（自前ストア・useSyncExternalStore 用）', () => {
     expect(s.dirty).toBe(false)
   })
 
-  it('間隔内の連続 save は版を集約し、間隔超過で版が増える', async () => {
+  it('間隔内の連続 save は版を維持し、間隔超過で版が増える', async () => {
     let t = 0
     const s = makeStore({ now: () => t, snapshotMinIntervalMs: 100 })
     await s.createWork('作')
@@ -361,7 +361,7 @@ describe('editorStore（自前ストア・useSyncExternalStore 用）', () => {
     await s.save()
     expect(s.getSnapshot().snapshots).toHaveLength(1)
 
-    // 間隔内（+50）で別内容を保存 → 版は増えず集約（最新版を内容だけ差し替え）
+    // 間隔内（+50）で別内容を保存 → 版は増えず初回の本文を維持
     t = 1050
     s.setDraft('二回目')
     await s.save()
@@ -1306,4 +1306,33 @@ it('subscribePersist は永続化を伴う変更だけで発火し、下書き�
   expect(persisted).not.toHaveBeenCalled()
 
   unsub?.()
+})
+
+it('15分の境界で変更を記録し、手動保存・名前・復元前の退避を独立して保持する', async () => {
+  let t = 1000
+  const store = makeStore({ now: () => t, snapshotMinIntervalMs: 900000 })
+  await store.createWork('原稿')
+  await store.createEpisode('雨')
+  const id = store.getSnapshot().currentEpisodeId as string
+  store.setDraft('最初の朝')
+  await store.saveVersion(id, '最初の朝')
+  const manual = store.getSnapshot().snapshots.find((s) => s.origin === 'manual')
+  if (!manual) throw new Error('保存版なし')
+  await store.renameVersion(manual.id, '初稿')
+  t += 899999
+  store.setDraft('次の朝')
+  await store.save()
+  expect(store.getSnapshot().snapshots).toHaveLength(2)
+  t++
+  await store.checkpoint()
+  expect(store.getSnapshot().snapshots).toHaveLength(3)
+  t += 900000
+  await store.checkpoint()
+  expect(store.getSnapshot().snapshots).toHaveLength(3)
+  store.setDraft('まだ保存していない朝')
+  await store.restoreWithBackup(manual.id)
+  expect(store.getSnapshot().draft).toBe('最初の朝')
+  expect(store.getSnapshot().snapshots.find((s) => s.id === manual.id)?.name).toBe('初稿')
+  const backup = store.getSnapshot().snapshots.find((s) => s.origin === 'safety')
+  expect(JSON.stringify(backup)).toContain('まだ保存していない朝')
 })

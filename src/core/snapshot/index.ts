@@ -8,12 +8,11 @@ export interface Snapshot {
   id: string
   at: number
   work: Work
-  /**
-   * この版が生まれたきっかけ。'edit'（保存＝既定）と 'sync'（同期で置き換わる／消える直前の退避）。
-   * 履歴パネルが後者を「同期で退避」と表示し、**退避先はここ**だと分かるようにする
-   * （旧データには無いので任意。無ければ 'edit' 扱い）。
-   */
-  origin?: 'edit' | 'sync'
+  /** 旧版と edit は定期記録。manual は手動保存、safety は操作時、sync は同期時の退避。 */
+  origin?: 'edit' | 'sync' | 'manual' | 'safety'
+  name?: string
+  /** 手動保存は現在話の記法をそのまま保持する。 */
+  text?: string
 }
 
 export function createSnapshot(

@@ -61,9 +61,9 @@ Work/Episode/Block の Zod 差分なし（`src/core/schema/index.ts:61,219`）�
 3. 新規 `withWorkMutationLock(workId, fn)` は同じ作品のストア処理と同期のローカル変更に共通の排他を与える。Web Locksがあれば `navigator.locks.request('novel-studio:work:'+id, ...)`、ない場合はモジュール共有Promiseキュー。同じロックの二重取得を禁止。ローカル書き込みをする同期のpullContent/ゴミ箱移動/復元/削除も参加し、ロック内でdirty/workOperation・planHash・現行内容を再検証する。ネットワーク取得はロック外でよい。作業中のpushは既存保存版のみで、完了通知で次のpushが起動する。
 4. ロック取得後repo.getWorkの全内容をstate.workと比較（updatedAtのみでは不可、存在なしも競合）。不一致なら書かず下書きを保持して中止する。外部変更は、下書きを保護した既存の競合退避/履歴確認を経て最新作品を読み直すまで再試行しない。
 5. 現在draftをparse/reconcileして置換前Workを構築。`snapshotRepo.append(before, now(), genId())` をawaitする（`src/core/snapshot/snapshotRepository.ts:28`）。append成功直後に返却されたsnapshotsをstateへ反映し、`appendNextSnapshot=true` にする。これは本文保存の成否にかかわらず維持する。履歴の成功後だけ `repo.saveWork(after)` を1回実行（`src/core/storage/workRepository.ts:55`）。IdbStoreはtransaction完了まで成功としない。全Workが単一putなので本文の一部話だけ成功という状態はない。本文保存失敗ならwork/draftを維持し、追加済みsnapshotsと保護フラグは維持する。以後の下書き編集→自動保存でも追加履歴をrecordで上書きしない。
-6. 保存成功が確定したら即座にwork/draft/dirty/status/snapshotsを更新し、現在draftは変更後の生テキストを保持（正規化でカーソルをずらさない）。手順5で設定済みの `appendNextSnapshot=true` を維持して次のsaveが置換前履歴をrecordで上書きしない（現行フラグ:`src/ui/store/editorStore.ts:199`）。以後のrecordは新しい最新履歴だけを集約する。
+6. 保存成功が確定したら即座にwork/draft/dirty/status/snapshotsを更新し、現在draftは変更後の生テキストを保持（正規化でカーソルをずらさない）。手順5で設定済みの `appendNextSnapshot=true` を維持して次のsaveが置換前履歴をrecordで上書きしない（現行フラグ:`src/ui/store/editorStore.ts:199`）。以後のrecordは15分ごとに自動復元履歴を追加する。
 7. work.updatedAtは `max(now(), old.updatedAt+1)`。setがuseAutoSyncのstore.subscribeへ届くため直接touchSyncは不要（`src/ui/hooks/use-auto-sync.ts:32`）。活動記録は純増減を1回だけ、一覧再取得は補助処理。補助処理失敗を保存失敗に分類せずcommit済みを返す。finallyで操作中を解除する。
-8. 履歴は従来最大20版（`src/core/snapshot/snapshotRepository.ts:12`）。連続した1件置換で古い版が通常の上限で押し出されることは許容。無変更でappendしない。
+8. 操作・同期時の退避は手動保存30件、自動復元20件と別枠で最大20件（`src/core/snapshot/snapshotRepository.ts:12`）。連続した1件置換で古い版が通常の上限で押し出されることは許容。無変更でappendしない。
 ### 移動（新規提案）
 App側で元一致を再検証し、キュー内でsave→保存結果再検索→openEpisodeを行う。保存前後の出現順位と前後文脈が一意に対応する場合だけ選択位置を再算出する。save失敗・対応不能なら話を開かない。
 `EditorPaneHandle.selectRange(start,end)` を追加し、setSelectionRange、focus、改行基準のスクロールを行う。折り返し・設定フォントサイズを反映したtextareaミラーで範囲の縦位置を測り、scrollTopを設定する。選択だけで行が見えると仮定しない。保存/再描画完了後に呼ぶ。

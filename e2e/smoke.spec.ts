@@ -211,6 +211,7 @@ test('長い無改行の本文でも履歴カードがパネル幅を超えず�
   await page.getByRole('button', { name: '履歴' }).click()
   const panel = page.getByText('ローカル・セーフティネット').locator('xpath=ancestor::aside')
   await panel.waitFor()
+  await panel.getByText(/^自動復元履歴/).click()
   const card = page
     .getByText('現在の版')
     .locator('xpath=ancestor::div[contains(@class,"rounded-lg")]')
@@ -361,35 +362,6 @@ test('復元の差分ダイアログは変更が多くても本文をスクロ�
   await textarea.fill(base)
   await expect(page.getByText('保存済み')).toBeVisible()
 
-  // 履歴は 90 秒以内の保存を最新版へ合体する。実時間を待つ代わりに記録済みの版の時刻を
-  // 過去へずらし、次の保存が「新しい版」として積まれる（＝復元できる版が生まれる）ようにする。
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open('novel-studio', 1)
-        open.onerror = () => reject(open.error)
-        open.onsuccess = () => {
-          const tx = open.result.transaction('kv', 'readwrite')
-          const store = tx.objectStore('kv')
-          const keys = store.getAllKeys()
-          keys.onsuccess = () => {
-            for (const key of keys.result.map(String).filter((k) => k.startsWith('snap:'))) {
-              const got = store.get(key)
-              got.onsuccess = () => {
-                const snaps = got.result as { at: number }[]
-                store.put(
-                  snaps.map((s) => ({ ...s, at: s.at - 600_000 })),
-                  key
-                )
-              }
-            }
-          }
-          tx.oncomplete = () => resolve()
-          tx.onerror = () => reject(tx.error)
-        }
-      })
-  )
-
   // 離れた多数の行を書き換える（＝差分がダイアログに収まらない）
   await textarea.fill(
     base
@@ -400,7 +372,7 @@ test('復元の差分ダイアログは変更が多くても本文をスクロ�
 
   await page.getByRole('button', { name: '履歴' }).click()
   const panel = page.getByText('ローカル・セーフティネット').locator('xpath=ancestor::aside')
-  // 自動保存で版が積まれるまで待つ（現在の版には復元ボタンが出ない）
+  await panel.getByText(/^自動復元履歴/).click()
   const restore = panel.getByRole('button', { name: 'この版を復元' })
   await expect(restore).toHaveCount(1)
   await restore.click()
@@ -735,4 +707,55 @@ test('UI/UXオンボーディングガイドが初回表示され、スタイル
   await page.getByRole('button', { name: 'ガイドを見る' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await context.close()
+})
+
+test('保存版に名前を付けて差分を切り替え、復元前の本文も残す',async({page})=>{
+  await page.goto('/')
+  await createWork(page,'版の比較')
+  await openWriter(page,'版の比較')
+  await addEpisode(page,'第一話')
+  const editor=page.getByRole('textbox',{name:'本文'})
+  await editor.fill('雨が降る。')
+  await page.getByRole('button',{name:'版を保存',exact:true}).click()
+  await page.getByRole('button',{name:'履歴',exact:true}).click()
+  await page.getByRole('button',{name:'名前を付ける'}).click()
+  await page.getByLabel('版の名前').fill('初稿')
+  await page.getByRole('button',{name:'決定',exact:true}).click()
+  await expect(page.getByText('初稿',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'差分を見る'}).click()
+  await editor.fill('雪が降る。')
+  await expect(page.locator('del')).toHaveText('雨')
+  await expect(page.locator('ins')).toHaveText('雪')
+  await editor.press('Control+s')
+  await expect(page.getByText('比較元からの変更はありません。')).toBeVisible()
+  await page.getByLabel('比較元').selectOption({index:1})
+  await expect(page.locator('del')).toHaveText('雨')
+  await page.setViewportSize({width:390,height:844})
+  await page.getByRole('button',{name:'本文',exact:true}).click()
+  await editor.fill('風が吹く。')
+  await page.getByRole('button',{name:'差分',exact:true}).click()
+  await expect(page.locator('ins').first()).toBeVisible()
+  await page.setViewportSize({width:1280,height:800})
+  await page.getByRole('button',{name:'履歴',exact:true}).click()
+  await page.getByRole('button',{name:'この版を復元'}).last().click()
+  await page.getByRole('dialog').getByRole('button',{name:'この版を復元'}).click()
+  await expect(editor).toHaveValue('雨が降る。')
+  await page.getByText(/操作・同期時の退避/).click()
+  await expect(page.locator('details').getByText('風が吹く。',{exact:true}).last()).toBeVisible()
+})
+
+test('長文の連続Backspaceで本文とプレビューの末尾が一致する',async({page})=>{
+ await page.goto('/')
+ await createWork(page,'削除の確認')
+ await openWriter(page,'削除の確認')
+ await addEpisode(page,'第一話')
+ const editor=page.getByRole('textbox',{name:'本文'})
+ const text='海辺の駅で電車を待った。'.repeat(5)
+ const draft=Array(500).fill(text).join('\n')
+ await editor.fill(draft)
+ await expect(page.locator('.preview').locator('p').last()).toHaveText(text)
+ await editor.press('Control+End')
+ for(let i=0;i<20;i++)await page.keyboard.press('Backspace')
+ await expect(editor).toHaveValue(draft.slice(0,-20))
+ await expect(page.locator('.preview').locator('p').last()).toHaveText(text.slice(0,-20))
 })
