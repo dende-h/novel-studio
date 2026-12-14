@@ -63,7 +63,6 @@ import {
 import { usePendingMcpUpdate } from './hooks/use-pending-mcp-update'
 import { waitForSerialSaves } from './hooks/use-serial-save'
 import { useIsStaff } from './hooks/use-staff'
-import { NarrationBackupIO } from './narration/backup'
 import {
   createDefaultActivityRepository,
   createDefaultGameAssetRepository,
@@ -84,10 +83,6 @@ import { announceSyncApplied, withSyncTouch } from './sync/sync-touch'
  * 構想の道具（App.tsx のマインドマップ等）と同じく遅延ロードして初期バンドルから外す。
  * どちらも名前付き export なので、`default` に畳んでから `lazy` へ渡す。
  */
-const NarrationRoute = lazy(() =>
-  import('./components/NarrationPage/narration-page').then((m) => ({ default: m.NarrationRoute })),
-)
-
 const ExportRoute = lazy(() =>
   import('./components/ExportPage/export-route').then((m) => ({ default: m.ExportRoute })),
 )
@@ -215,17 +210,17 @@ function RootRoutes({ store }: RootProps) {
   const backupService = useMemo(
     () =>
       status === 'member' || canRestore
-        ? createDefaultBackupService(() => getTokenRef.current(), userId ?? 'local')
+        ? createDefaultBackupService(() => getTokenRef.current())
         : null,
-    [status, canRestore, userId],
+    [status, canRestore],
   )
   // 執筆活動（草・ストリーク）は純ローカル・誰でも使える（同じ IndexedDB を読む）。
   const activityRepo = useMemo(() => createDefaultActivityRepository(), [])
   // ローカル（ファイル）バックアップも純ローカル・誰でも使える（全状態の書き出し／全置換復元）。
-  const localBackup = useMemo(() => {
-    const narration = new NarrationBackupIO(userId ?? 'local', () => getTokenRef.current())
-    return createLocalBackupService(createLocalBackupIO(narration), () => Date.now(), narration)
-  }, [userId])
+  const localBackup = useMemo(
+    () => createLocalBackupService(createLocalBackupIO(), () => Date.now()),
+    [],
+  )
   // ネタ帳（アイデアの受け皿）も純ローカル・誰でも使える。
   // 構造・ネタ帳の編集は editorStore を通らないため、変更系メソッドに同期通知（sync-touch）を
   // 差し込む＝編集の ~1.5 秒後に push される（これが無いと構造・ネタ帳の編集が push されない）。
@@ -294,12 +289,11 @@ function RootRoutes({ store }: RootProps) {
   // 端末の全データを平文 JSON でダウンロードする（無料のファイルバックアップと同じ中身）。
   const downloadLocalBackup = useCallback(
     async (prefix: string) => {
-      if (!localBackup.exportFile) throw new Error('バックアップを書き出せませんでした。')
-      const file = await localBackup.exportFile()
+      const data = await localBackup.exportPlaintext()
       triggerDownload({
-        filename: prefix + '-' + new Date().toISOString().slice(0, 10) + '.' + file.extension,
-        mime: file.mime,
-        data: file.data,
+        filename: prefix + '-' + new Date().toISOString().slice(0, 10) + '.json',
+        mime: 'application/json;charset=utf-8',
+        data,
       })
     },
     [localBackup],
@@ -385,10 +379,9 @@ function RootRoutes({ store }: RootProps) {
                 ? { id: snap.work.id, dirty: snap.dirty || snap.workOperation !== 'idle' }
                 : null
             },
-            userId ?? 'local',
           )
         : null,
-    [status, store, userId],
+    [status, store],
   )
   useAutoSync(
     store,
@@ -435,25 +428,6 @@ function RootRoutes({ store }: RootProps) {
           <AdminTemplatesPage getToken={getTokenStable} />
         </Suspense>
       )
-    }
-
-    if (route.startsWith('/narration/')) {
-      const [workId, episodeId] = route
-        .slice('/narration/'.length)
-        .split('/')
-        .map(decodeURIComponent)
-      if (workId)
-        return (
-          <Suspense fallback={<PageLoading />}>
-            <NarrationRoute
-              store={store}
-              workId={workId}
-              episodeId={episodeId ?? ''}
-              stagingRepo={stagingRepo}
-              syncAudioRemoval={syncService?.reconcile}
-            />
-          </Suspense>
-        )
     }
 
     if (route === '/settings' || route === '/settings/notifications')

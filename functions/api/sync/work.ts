@@ -246,28 +246,12 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   // 編集を push している。削除で新しい編集を消さない（D-SYNC-TOMBSTONE の「編集が新しければ勝つ」）。
   if (at < row.updated_at) return json({ error: 'conflict', meta: toMeta(row) }, 409)
 
-  // Only remove the immutable version we checked. A newer write wins the race.
-  if (workId.startsWith('narration:')) {
-    const deleted = await context.env.DB.prepare(
-      `UPDATE works SET deleted = 1, updated_at = ?, synced_at = ?
-     WHERE user_id = ? AND work_id = ? AND doc_key = ? AND updated_at <= ? AND deleted=0`,
-    )
-      .bind(at, Date.now(), userId, workId, row.doc_key, at)
-      .run()
-    if (!deleted.meta.changes) {
-      const current = await readRow(context.env.DB, userId, workId)
-      return current && !current.deleted
-        ? json({ error: 'conflict', meta: toMeta(current) }, 409)
-        : json({ ok: true })
-    }
-  } else {
-    await context.env.DB.prepare(
-      `UPDATE works SET deleted = 1, updated_at = ?, synced_at = ?
-       WHERE user_id = ? AND work_id = ?`,
-    )
-      .bind(at, Date.now(), userId, workId)
-      .run()
-  }
+  await context.env.DB.prepare(
+    `UPDATE works SET deleted = 1, updated_at = ?, synced_at = ?
+     WHERE user_id = ? AND work_id = ?`,
+  )
+    .bind(at, Date.now(), userId, workId)
+    .run()
   await context.env.MEDIA.delete(row.doc_key)
 
   return json({ ok: true })

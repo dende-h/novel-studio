@@ -188,7 +188,7 @@ describe('useAutoBackup', () => {
   })
 })
 
-it('バックアップ送信中に保存された朗読の変更は次の世代で送る', async () => {
+it('バックアップ送信中に保存された構想データの変更は次の世代で送る', async () => {
   const { store } = makeStore()
   const { service, backupNow } = makeService()
   let resolveFirst!: (value: BackupSummary) => void

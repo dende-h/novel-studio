@@ -665,19 +665,6 @@ export function App({
   const paragraphCount = state.draft === '' ? 0 : state.draft.split('\n').length
   const charCount = state.draft.length
 
-  const openNarration =
-    work?.format !== 'script' && work
-      ? () => {
-          void store.save().then(() => {
-            window.location.hash =
-              '/narration/' +
-              encodeURIComponent(work.id) +
-              '/' +
-              encodeURIComponent(episode?.id ?? '')
-          })
-        }
-      : undefined
-
   return (
     <div ref={appInteractionRef} className="h-full" aria-busy={state.workOperation !== 'idle'}>
       <AppShell
@@ -695,7 +682,6 @@ export function App({
         workTitle={work?.title}
         episodeTitle={activeScreen === 'episodes' && episode ? episode.title : undefined}
         saveStatus={{ dirty: state.dirty, status: state.status }}
-        onNarrationMenuItem={openNarration}
         onExport={onNavigateExport ? () => void openExport() : undefined}
         onPullMcpUpdate={onPullMcpUpdate}
         onImportBody={onEpisodes && currentDraft ? () => setImportDraft(currentDraft) : undefined}
@@ -740,7 +726,6 @@ export function App({
             onNavigateOutline={structureAvailable ? () => setActiveScreen('outline') : undefined}
             onNavigatePlot={plotAvailable ? () => setActiveScreen('plot') : undefined}
             onNavigateStaging={stagingAvailable ? () => setActiveScreen('staging') : undefined}
-            onNavigateNarration={openNarration}
             onNavigateProofread={proofreadAvailable ? () => void enterProofread() : undefined}
             cta={{
               label: '新しいエピソード',

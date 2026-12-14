@@ -43,7 +43,6 @@ Cloudflare Pages Functions
 | 書き出し（EPUB/なろう/カクヨム/HTML）の出力を変える | `src/core/exporter/` 配下（形式ごとに1ファイル） |
 | 投稿サイト原稿の取込・Web投稿・公開記法変換 | プロファイルは `src/core/sites/portability.ts`、記号のエスケープは `src/core/sites/literal-notation.ts`、取込は `src/core/importer/manuscript.ts`（TXT/ZIP・入力パスと容量集計）・`src/core/importer/site-formats.ts`（目次・話境界）・`src/core/importer/markup.ts`（EPUB/HTML）・`src/ui/_utils/manuscript-pdf.ts`（PDF）。入口は単独ページ `src/ui/components/ImportPage/`（`#/import`・原稿取込とバックアップ復元を統合）・各話への差し替えは `src/ui/components/TextImportDialog/episode-import-dialog.tsx`、ファイル読取の中断は `src/ui/_utils/manuscript-file.ts`、出力は `src/core/exporter/toPostingSite.ts`・`src/core/exporter/posting-files.ts` と単独ページ `src/ui/components/ExportPage/`（`#/export`）、公開ページは `src/ui/notation-converter.tsx` |
 | テキスト（.txt／貼り付け）の取り込み＝見出し行・罫線区切りで話に分けて新しい作品にする（COT-31） | 分割・文字コード判別・Work 組み立ては `src/core/importer/`（`splitEpisodes` `decodeTextFile` `buildImportedWork`）と `src/ui/components/TextImportDialog/manuscript-episodes.ts`。画面は単独ページ `src/ui/components/ImportPage/`（`#/import`・原稿取り込み／バックアップ復元タブ）、各話への1話差し替えは `src/ui/components/TextImportDialog/episode-import-dialog.tsx` |
-| **朗読制作・MP3書き出し**を変える | 専用ルート `#/narration/<workId>/<episodeId>` は `src/ui/Root.tsx`、画面は `src/ui/components/NarrationPage/narration-page.tsx`（ひとり朗読のみ・一話全体/1ブロック選択・上書き再生成・7日一時保存のみ・1話MP3保存のみ）、共通プレーヤーは `src/ui/components/NarrationPage/narration-player.tsx`、画面から独立した状態・生成・即上書き採用・通信は `src/ui/narration/service.ts`。話別設定・冒頭試聴範囲は `src/core/narration/resolve.ts`、API用テキストは `src/core/narration/provider.ts`、音声結合は `src/ui/narration/audio.ts` と `src/core/narration/mp3.ts`。端末の設定・採用音声キャッシュは `src/core/storage/narrationRepository.ts`（クラウド耐久音声保管 `/api/narration-assets` は廃止・設定JSONのみ同期）。APIは `functions/api/narration.ts`、プランと声の許可リストは `functions/api/_lib/narration.ts`。実行と期限切れ削除は `workers/narration/worker.ts`（同時並列2に抑制） |
 | ビジュアルノベル書き出し（ゲーム化・演出譜）を変える | `src/core/game/`（判別・演出譜・テンプレ背景・持ち込み背景・`continuity.ts`）+ `src/core/exporter/toNovelGame.ts`（プレイヤー本体は `novelGamePlayer.ts`）。**機能フラグ `GAME_FEATURES`（`src/core/game/features.ts`）は `{ se: false, bgm: false, sprite: false }`**＝背景・話者・場面の切れ目に特化（旧データのスキーマ欄は optional で後方互換維持）。演出エディタは `src/ui/components/StagingView/`（話者クイックチップ・未設定セリフジャンプ・キーボード上下移動・引き継ぎ背景プレビュー・持ち込み背景管理）、テンプレ配信は `VITE_GAME_TEMPLATES_ORIGIN` 指定で R2 公開 CDN 直配信（未指定時は `functions/game-templates/[[path]].ts`＋Edge Cache）。永続化は `src/core/storage/stagingRepository.ts`（演出譜）と `gameAssetRepository.ts`（持ち込み背景） |
 | サウンドノベルの効果音（合成SE＋運営テンプレの音声ファイル）を変える／**出す・しまう** | **いまは画面・MCP・書き出しから外している**（D-GAME-SE-HOLD）。出し入れは `src/core/game/features.ts` の `GAME_FEATURES.se` だけ（演出エディタの欄とレーン・`resolveTemplateSes`・exporter の `se` 読み飛ばし・MCP のスキーマと `setStagingCues`・管理ページのタブが揃って切り替わる。フラグを立てた状態の検証は各 `*.test` が `vi.mock('@/core/game/features')` で、落ちた状態は `*.features.test`）。合成レシピは `src/core/game/sePresets.ts`（`PRESET_SES`＝12 種・`presetSe` `sePeriod`＝環境音のループ周期。レシピの語彙は白/ピンク/ブラウンのノイズ・hp/bp/lp・a/s のエンベロープ・mf/md の揺らぎ・rv の残響。鳴らし方は `Cue.seRepeat`＝1回/2回/ループ・止めるのは予約キー `SE_STOP`）。音声ファイル（目録 kind `se`・mp3/m4a）は `templates.ts` の `mergeSeCatalog` で合成に重なり、exporter がシナリオ `ses[key]` を `{steps}`（合成）か `{src}`（ファイル・zip は `assets/se/<slug>.mp3`・投稿は契約 v6 の `asset:<id>`）で載せる。解釈はプレイヤー（`novelGamePlayer.ts` の `playSe` `startLoopSe`＝`src` は fetch→decodeAudioData）とアプリ試聴 `src/ui/_utils/sePlayer.ts`（`playCatalogSe`）の2箇所——**両方を同時に直す** |
 | サウンドノベルの **BGM**（運営のオリジナル曲・D-GAME-BGM）を変える | **組み込みの枠 24 曲**は `src/core/game/bgmPresets.ts`（`PRESET_BGMS`＝slug・曲名・分類 calm/emotion/tense/scene・用途。音の実体は無い・制作プロンプトは `docs/game/bgm-presets.md`）。目録の kind `bgm`（`src/core/game/templates.ts` の `mergeBgmCatalog`＝枠に目録を重ねる・`isBgmReady`＝実体の有無（無ければ「準備中」で選べるが鳴らない・`BGM_PENDING_LABEL` は `template-picker.tsx`）・`catalogBgmKeys`・命名 `bgm-<曲調>-<曲名>.mp3`・ループ区間は `TemplateEntry.loopStart/loopEnd`）。演出は `Cue.bgm`（`preset:bgm/<slug>` か予約キー `BGM_STOP`＝`src/core/game/index.ts`。**次の曲か stop か場面の切れ目（暗転）まで続く**＝`continuity.ts` の bgm レーン・プレイヤーの `bgmAt`・exporter の載せ直し判定の 3 箇所が `sceneBreak` で揃って下ろす）。書き出しは `toNovelGame.ts`（曲が変わるページにだけ `pages[].bgm`・使った曲だけ `bgms[key]`＝zip は `assets/bgm/<slug>.mp3`・投稿は契約 v6 の `asset:tpl-bgm-<slug>`）、プレイヤーは `novelGamePlayer.ts` の `startBgm` `syncBgm`（Web Audio のループ区間・file:// は `<audio loop>` に倒す・メニューの BGM あり/なし）。画面へは `src/ui/game/template-catalog.ts` の `resolveTemplateBgms` `templateBgmKeysOf`（プレビュー・書き出し・投稿の 3 箇所が呼ぶ）、演出エディタの欄は `staging-view.tsx`、試聴は `src/ui/_utils/bgmPlayer.ts`（`toggleCatalogBgm`＝ループ区間ごと・`BgmPreviewButton` は `template-picker.tsx`）。MCP は `set_staging` の `bgm` と `get_staging` の一覧。**プレイヤーとアプリ試聴の 2 箇所を同時に直す** |
@@ -68,7 +67,7 @@ Cloudflare Pages Functions
 | 同期 API の挙動 | `functions/api/sync/` |
 | 課金・会員判定 | `src/core/billing/` + `functions/api/billing/` + `functions/api/_lib/membership.ts` |
 | 無料／有料の線（どの機能をどの状態で出すか） | `src/ui/Root.tsx`（`canUseCreativeTools` ほか）+ `src/ui/auth/derive-status.ts` |
-| AI/MCP 連携（外部から原稿を編集・全画面の更新通知） | `src/core/mcp-edit/index.ts` + `functions/api/_lib/mcp-server.ts`。未取り込み更新の全画面通知は `src/ui/hooks/use-mcp-update-context.ts` + `src/ui/components/McpUpdateButton/`（`TopAppBar`/`PageLayout`/`NarrationPage` に共通表示） |
+| AI/MCP 連携（外部から原稿を編集・全画面の更新通知） | `src/core/mcp-edit/index.ts` + `functions/api/_lib/mcp-server.ts`。未取り込み更新の全画面通知は `src/ui/hooks/use-mcp-update-context.ts` + `src/ui/components/McpUpdateButton/`（`TopAppBar`/`PageLayout` に共通表示） |
 | MCP コネクタの接続（OAuth・**認可サーバーは自前**） | 純ロジックは `functions/api/_lib/oauth-server.ts`、SQL は `oauth-store.ts`（migration 0010）、窓口は `functions/api/oauth/[[path]].ts`、同意画面は `src/ui/components/OAuthConsent/` ＋ `functions/api/oauth/consent.ts`、ディスカバリは `functions/_middleware.ts`。**利用者向けの接続手順**（タブは Claude / ChatGPT・Bearer 直接設定は折りたたみ）は `src/ui/components/McpConnectDialog/mcp-connect-dialog.tsx`、同じ手順のヘルプ掲載は `src/ui/components/HelpPage/help-page.tsx`、公開の案内は `public/lp/ai/index.html` と `public/llms-full.txt`——**文言は 4 か所を揃える**。経緯と決定表は `docs/requirement/10-mcp-oauth.md` |
 | **UI 部品・ヘルパを新規に作りたい** | まず §3「共通部品カタログ」で在庫を確認する（重複作成の防止） |
 | **掲示板**（記名式スレッド・お知らせ・アンケート・通報）の挙動 | 画面は `src/ui/components/BoardPage/`、判断は `src/core/board/`、SQL は `functions/api/_lib/board-store.ts`、窓口は `functions/api/board/` |
@@ -79,7 +78,6 @@ Cloudflare Pages Functions
 | コトノハ-grove- への直接投稿・双方向同期（契約 v9・Pull/Push・409 競合）・表紙デザイン／帯／雰囲気・話ごとの公開状態・2つの約束を変える | 装丁・雰囲気の定義は `src/core/schema/work-presentation.ts`、突合と安全マージは `src/core/grove/index.ts`（`planGroveListSync` `mergePulledWork`）、一覧/Pull API は `src/ui/_api/grove.ts`、Push v9 とバンドルは `src/ui/_api/publish.ts`、自動取り込み・更新バッジは `src/ui/components/Library/library.tsx`、設定・確認・競合解消は `src/ui/components/PublishPage/publish-page.tsx`・`presentation-fields.tsx`・`cover-preview.tsx`・`grove-conflict-dialog.tsx` |
 | **コトノハ-grove- （grove）の作者名** — コトノハ-leaf- のペンネームとは**別物**（D-PENNAME-GROVE）。語も分ける（ペンネーム／作者名） | `src/ui/components/PublishPage/publish-page.tsx` の `AuthorNameCard`（投稿前に名前を見せる）＋ `author-register-card.tsx`（登録）。取得は `src/ui/_api/author.ts`。変更の口は コトノハ-grove- の `/settings` |
 | **各ページの「はじめ方」**を変える | `src/ui/components/FeatureIntro/feature-intro.tsx`（共通表示・文言）、`src/ui/components/HelpPage/help-page.tsx`（読み返す入口） |
-| **朗読制作の初回案内**を変える | `src/ui/components/TopAppBar/top-app-bar.tsx` の `NarrationEntry`（端末内の初回表示フラグ） |
 | **更新のお知らせ（リリースノート）**を足す（リリースのたびに 1 件・本番に出た日 JST・利用者に見える変更だけ） | `public/updates.html`（`/updates`・いちばん上へ足す・書き方は先頭のコメントと toc-copy）。導線は静的ページのフッター・`src/ui/components/PageLayout/`・LP のフッター・ヘルプの FAQ・`public/sitemap.xml`・`public/llms.txt` |
 | 解約後の復元猶予中の案内（ライブラリ上部・復元／書き出し／再開。アプリは塞がない・復元の前に端末のデータを自動で書き出す） | `src/ui/components/RestoreGrace/` + `src/ui/Root.tsx`（`canRestore`・Library の `notice`・`downloadLocalBackup`）+ `src/ui/components/CloudBackupDialog/`（`beforeRestore`）+ `src/ui/auth/clerk-gate.tsx` |
 | 解約して猶予が切れた人のクラウドデータ削除（reaper・ログインと掲示板は残す） | `src/core/billing/reap-policy.ts` + `functions/api/billing/reap.ts` + `functions/api/_lib/purge.ts` |
@@ -197,7 +195,7 @@ Cloudflare Pages Functions
 | `src/ui/hooks/use-editor-store.ts` | `useSyncExternalStore` の薄いラッパ |
 
 ### ルート（`src/ui/hooks/use-hash-route.ts`・`location.hash` が唯一の真実）
-`/` ライブラリ ・ `/write` 執筆 ・ `/import` 取り込み（原稿・バックアップ復元） ・ `/export` 書き出し ・ `/publish` 公開 ・ `/narration/<workId>/<episodeId>` 朗読制作 ・ `/activity` 執筆の記録 ・ `/ideas` ネタ帳
+`/` ライブラリ ・ `/write` 執筆 ・ `/import` 取り込み（原稿・バックアップ復元） ・ `/export` 書き出し ・ `/publish` 公開 ・ `/activity` 執筆の記録 ・ `/ideas` ネタ帳
 ・ `/settings` ・ `/settings/notifications` 通知設定 ・ `/help` ・ `/sites` 小説投稿サイトの紹介 ・ `/plan` 同期の案内 ・ `/board` 掲示板 ・ `/board/<threadId>` スレ詳細（`?post=` で返信を指定、`?activity=` で通知からイベントを開く、`?action=join` / `?action=reply` でイベントの操作を開く）
 ・ `/admin/templates` 運営テンプレの管理（**staff だけ描く**・それ以外は通常の入口に倒す・`use-staff.ts`）
 
@@ -332,10 +330,8 @@ Clerk へ登録済みのクライアントの互換。消すとトークン更�
 | `/api/game-assets` | 持ち込みゲーム素材のクラウド保管（会員のみ・枚数/サイズ上限・暗号化）。GET=一覧/1件 / PUT / DELETE |
 | `/game-templates/*` | **運営テンプレの公開読み口**（認証なし・`/api/` の外＝SW がキャッシュする）。`manifest.json`（目録・max-age=300）／`<kind>/<slug>[.thumb].<ext>`（ext は MIME から＝webp/png/jpg/mp3/m4a・`?v=<hash>`・immutable）。実装は `functions/game-templates/[[path]].ts` |
 | `/api/admin/templates` | 運営テンプレの管理（**staff だけ・それ以外は 404**）。GET=目録 / PUT=`?kind=&slug=` 投入・置き換え（kind bg/sprite は画像 1.5MB＋サムネ、se は mp3/m4a 2MB＋長さ、bgm は mp3/m4a 8MB＋長さ＋ループ区間） / PATCH=表示名・分類・時間帯・並び・非表示・BGM のループ区間・分類の表示名 / DELETE=非表示 |
-| `/api/narration` | GET=プラン・ジョブ状態／本人の音声取得、POST=冪等な生成予約、PATCH=未着手分のキャンセル。開発中はstaff限定。通常はS2.1 Pro Free、NARRATION_STAFF_TEST_PLANで有料プラン検証。日本語の声目録は `scripts/refresh-narration-voices.mjs` で更新し、NARRATION_JAPANESE_CATALOGで有効化。非公開スナップショットは暗号化R2、実行はDurable Object |
-| `/api/narration-assets` | 会員本人の耐久音声：GET=容量/復号取得、HEAD=保管済み確認、PUT=内容ハッシュで重複を避ける暗号化保存。5GiB/人、8MiB/音声、解約猶予は取得のみ |
 | `POST /api/hit` | 訪問者集計（Cookie なし） |
-| `/api/billing/{checkout,portal,status,reap}` | Stripe Checkout（GETで追加朗読プランの公開状態、POSTで決済） / Portal / 会員状態 / 猶予切れのクラウドデータ削除ジョブ |
+| `/api/billing/{checkout,portal,status,reap}` | Stripe Checkout（月額 ¥500 / 年額 ¥4,800） / Portal / 会員状態 / 猶予切れのクラウドデータ削除ジョブ |
 | `POST /api/webhooks/stripe` | Stripe webhook → D1 `subscriptions` にミラー |
 | `GET /api/board/threads` | 掲示板の一覧（`?kind=` `?cursor=`）。**未ログインでも読める** |
 | `POST /api/board/threads` | スレ立て（本文＋任意でアンケート）。リンクカードの取得もここ |
@@ -381,20 +377,18 @@ Clerk へ登録済みのクライアントの互換。消すとトークン更�
 **マイグレーション**（`migrations/`）: `0001_init` → `0002_sync_works` → `0003_trash_sync` →
 `0004_mcp_tokens` → `0005_subscriptions` → `0006_activity_sync` → `0007_visitor_days` → `0008_board`（掲示板9テーブル）
 → `0009_board_post_likes`（👍 を投稿単位へ。`board_post_likes` ＋ `board_posts.like_count`・旧 `board_likes` は残す）
-→ `0010_oauth`（自前の認可サーバー）→ 0011〜0015（朗読）
+→ `0010_oauth`（自前の認可サーバー）→ 0011〜0015（旧・朗読機能テーブル・互換維持）
 → `migrations/0016_board_notifications_events.sql`（新着・通知設定・既読・イベント・参加・通報対象）
 → `migrations/0017_board_event_link_moderation.sql`（参加者・作品URLごとの非表示）。マイグレーションを適用してから Pages をデプロイする。
 
 ---
-
-モデル選択・共通枠は `src/core/narration/types.ts`、`functions/api/_lib/narration.ts`（運営個別枠は `NARRATION_OPERATOR_USER_ID` と掲示板の運営権限）、月間単位の予約・確定は `migrations/0013_narration_shared_quota.sql`。朗読音声の容量台帳は `0012_narration_assets.sql`（Pages配備前に適用）。朗読の生成台帳は `0011_narration.sql`（jobs/takes/budgets/daily/lock、予約・確定のトリガー）。stgの実行担当は `workers/narration/wrangler.toml` で独立デプロイする。Pagesの `NARRATION_DISPATCH_URL` から接続する。
 
 ## 5. 開発コマンド・規約
 
 ```bash
 pnpm dev            # Vite 開発サーバ (localhost:5173)。predev で推敲の辞書を取得（取れなくても続行）
 pnpm test           # Vitest（ユニット・約200ファイル）。pretest で推敲の辞書を取得（取れなくても続行）
-pnpm typecheck      # ブラウザ＋朗読API/Worker（tsconfig.narration-edge.json）の型検査
+pnpm typecheck      # tsc -b --noEmit
 pnpm lint           # biome check .
 pnpm format         # biome format --write .
 pnpm build          # tsc -b && vite build。prebuild で推敲の辞書を取得（取れなければ失敗）、postbuild で scripts/check-precache.mjs（.wasm と dict/ がプリキャッシュに無いか）
@@ -408,7 +402,6 @@ uv run .claude/skills/natural-japanese/scripts/lint.py <file>   # 仕事の文�
 ```
 
 - CI（`.github/workflows/ci.yml`）は main / stg への push・PR で lint → typecheck → test → build → e2e。E2EのランナーはPlaywright 1.60が対応する `ubuntu-24.04` に固定。推敲の辞書（`public/dict/`）は `actions/cache` に載せる（キーは `scripts/fetch-dict.mjs` のハッシュ）。
-- 朗読Workerの配備は `pnpm exec wrangler deploy --config workers/narration/wrangler.toml`（stg・Pagesより先に手動実行。GitHubのPages用トークンには権限なし）。本番の実行設定は `workers/narration/wrangler.production.toml`。手順は `docs/narration-implementation.md`。
 - Node 22 / pnpm 10.29.3（`mise.toml` で固定）。環境別は `mise.staging.toml` / `mise.production.toml`。
 - インポートエイリアス `@/` → `src/`。
 - Biome: シングルクォート・セミコロンなし・幅100・スペース2。

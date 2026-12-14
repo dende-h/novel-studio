@@ -1,7 +1,6 @@
 import type { DailyActivity } from '@/core/activity'
 import { StagingSchema } from '@/core/game'
 import { IdeaNoteSchema } from '@/core/idea'
-import { NarrationBackupSchema } from '@/core/narration/backup'
 import { PlotSchema } from '@/core/plot'
 import { ProfileRepository, ProfileSchema } from '@/core/profile'
 import { ProofreadRecordSchema } from '@/core/proofread/decisions'
@@ -42,9 +41,6 @@ import {
   putSyncWork as apiPut,
   type PutSyncResult,
 } from '@/ui/_api/sync'
-import { NarrationBackupIO } from '@/ui/narration/backup'
-import { narrationBusy, reloadNarration } from '@/ui/narration/service'
-import { setNarrationTransfer } from '@/ui/narration/transfer-status'
 import { isSyncSuspended, syncEpoch } from '@/ui/sync/sync-gate'
 
 /**
@@ -112,35 +108,32 @@ type ItemKind =
   | 'proofread'
   | 'proofreadNames'
   | 'proofreadRules'
-  | 'narration'
 
 /** プロフィールは端末に 1 件だけの singleton（決定的 id）。 */
 const PROFILE_SYNC_ID = 'profile:me'
 
 const kindOf = (syncId: string): ItemKind =>
-  syncId.startsWith('narration:')
-    ? 'narration'
-    : syncId.startsWith('structure:')
-      ? 'structure'
-      : syncId.startsWith('idea:')
-        ? 'idea'
-        : syncId.startsWith('profile:')
-          ? 'profile'
-          : syncId.startsWith('plot:')
-            ? 'plot'
-            : syncId.startsWith('staging:')
-              ? 'staging'
-              : syncId.startsWith('proofread:')
-                ? 'proofread'
-                : syncId.startsWith('proofread-names:')
-                  ? 'proofreadNames'
-                  : syncId.startsWith('proofread-rules:')
-                    ? 'proofreadRules'
-                    : 'work'
+  syncId.startsWith('structure:')
+    ? 'structure'
+    : syncId.startsWith('idea:')
+      ? 'idea'
+      : syncId.startsWith('profile:')
+        ? 'profile'
+        : syncId.startsWith('plot:')
+          ? 'plot'
+          : syncId.startsWith('staging:')
+            ? 'staging'
+            : syncId.startsWith('proofread:')
+              ? 'proofread'
+              : syncId.startsWith('proofread-names:')
+                ? 'proofreadNames'
+                : syncId.startsWith('proofread-rules:')
+                  ? 'proofreadRules'
+                  : 'work'
 
 const rawIdOf = (syncId: string): string =>
   syncId.replace(
-    /^(?:structure|idea|profile|plot|staging|proofread|proofread-names|proofread-rules|narration):/,
+    /^(?:structure|idea|profile|plot|staging|proofread|proofread-names|proofread-rules):/,
     '',
   )
 
@@ -158,7 +151,6 @@ const dedupeConflicts = (conflicts: ConflictInfo[]): ConflictInfo[] => [
 
 /** テストで差し替える I/O。既定実装は createDefaultSyncService が結線する。 */
 export interface SyncDeps {
-  narration?: NarrationBackupIO
   repo: WorkRepository
   snapshotRepo: SnapshotRepository
   structures: StructureRepository
@@ -271,7 +263,6 @@ export function createSyncService(deps: SyncDeps): SyncService {
       proofreadRows,
       nameRows,
       ruleRows,
-      narrationRecords,
       profileRecord,
     ] = await Promise.all([
       typeof deps.repo.listWorksRaw === 'function'
@@ -288,7 +279,6 @@ export function createSyncService(deps: SyncDeps): SyncService {
       deps.proofreads.listRaw(),
       deps.proofreadNames.listRaw(),
       deps.proofreadRules.listRaw(),
-      deps.narration ? deps.narration.repository.list() : Promise.resolve(null),
       deps.profile.get(),
     ])
 
@@ -466,27 +456,10 @@ export function createSyncService(deps: SyncDeps): SyncService {
         maskedIds.add(syncId)
       }
     }
-    if (deps.narration && narrationRecords) {
-      for (const record of narrationRecords) {
-        const syncId = `narration:${record.settings.workId}`
-        try {
-          const entry = await deps.narration.gather(record)
-          const resolved = await resolveCached(syncId, syncId, entry, () => ({
-            str: canonicalJson(NarrationBackupSchema, entry),
-            updatedAt: record.updatedAt ?? 0,
-          }))
-          localItems.push({
-            workId: syncId,
-            updatedAt: resolved.updatedAt,
-            hash: resolved.hash,
-          })
-        } catch {
-          maskedIds.add(syncId)
-        }
-      }
-    } else {
-      for (const row of [...remote, ...bases])
-        if (row.workId.startsWith('narration:')) maskedIds.add(row.workId)
+    // 廃止済みの朗読同期レコード（narration:*）がクラウドや旧 base に残っていても、
+    // 作品として pull したり、ローカル欠落扱いでリモート削除したりしない。
+    for (const row of [...remote, ...bases]) {
+      if (row.workId.startsWith('narration:')) maskedIds.add(row.workId)
     }
     // プロフィール（ペンネーム・アバター）も 1 レコードとして相乗りする。
     // updatedAt が無い＝一度も設定していない端末は push しない（新端末では remote から
@@ -637,21 +610,6 @@ export function createSyncService(deps: SyncDeps): SyncService {
           if (rateLimited) break
           const body = canon.get(op.workId) ?? lazyCanon.get(op.workId)?.()
           if (body === undefined) break
-          if (kindOf(op.workId) === 'narration') {
-            if (!deps.narration) break
-            await deps.narration.upload([NarrationBackupSchema.parse(JSON.parse(body))])
-            if (conflictIds.has(op.workId)) {
-              const remoteEntry = await deps.getWork(op.workId)
-              if (!remoteEntry || remoteEntry.docHash !== op.baseHash) {
-                replanNeeded = true
-                break
-              }
-              await deps.narration.prepare([
-                NarrationBackupSchema.parse(JSON.parse(remoteEntry.json)),
-              ])
-              await recordLost(op.workId, 'conflict', '朗読制作', remoteEntry.json)
-            }
-          }
           const res = await deps.putWork(op.workId, body, {
             baseHash: op.baseHash,
             updatedAt: op.updatedAt,
@@ -662,20 +620,9 @@ export function createSyncService(deps: SyncDeps): SyncService {
             rateLimited = true
             break
           }
-          if (!res.ok && 'narrationStorageFull' in res) {
-            if (deps.narration)
-              setNarrationTransfer(deps.narration.owner, {
-                error:
-                  '現在の朗読音声がクラウドの5GBに達しています。不要な話の音声を削除すると容量が空きます。',
-              })
-            break
-          }
           if (!res.ok) {
             replanNeeded = true // サーバが進んでいた。再 reconcile で三方向差分に回す
             break
-          }
-          if (kindOf(op.workId) === 'narration' && deps.narration) {
-            await deps.narration.usage().catch(() => {})
           }
           summary.pushed++
           // 競合でこちら（ローカル）が勝った＝サーバ側の版が置き換わった。決着として記録する。
@@ -733,36 +680,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
             const rawId = rawIdOf(op.workId)
             let currentJson: string | undefined
             try {
-              if (kind === 'narration') {
-                const io = deps.narration
-                if (!io || narrationBusy(io.owner, rawId)) break
-                const pulled = NarrationBackupSchema.parse(JSON.parse(got.json))
-                if (pulled.record.settings.workId !== rawId) throw new Error('id mismatch')
-                await io.prepare([pulled])
-                const applied = await withWorkMutationLock(
-                  'narration:' + io.owner + ':' + rawId,
-                  async () => {
-                    if (stale() || narrationBusy(io.owner, rawId)) return false
-                    const rows = await io.repository.list()
-                    const cur = rows.find((row) => row.settings.workId === rawId)
-                    const current = cur
-                      ? canonicalJson(NarrationBackupSchema, await io.gather(cur))
-                      : undefined
-                    if (
-                      (current ? await sha256Hex(current) : undefined) !== planHash.get(op.workId)
-                    ) {
-                      replanNeeded = true
-                      return false
-                    }
-                    if (current && conflictIds.has(op.workId))
-                      await recordLost(op.workId, 'conflict', '朗読制作', current)
-                    await io.apply([pulled])
-                    reloadNarration(io.owner, rawId, pulled.record)
-                    return true
-                  },
-                )
-                if (!applied) break
-              } else if (kind === 'structure') {
+              if (kind === 'structure') {
                 // 開いている作品の構造でも pull は適用する：構造ビューは自前 state で表示して
                 // おり IDB 上書きと衝突しない。見送ると /write 内の構造画面で待つ端末が
                 // 永遠に受信できない（stg で実発生）。
@@ -1061,7 +979,6 @@ export function createSyncService(deps: SyncDeps): SyncService {
           break
         }
         case 'purgeRemote': {
-          if (kindOf(op.workId) === 'narration') break // No implicit deletion of durable audio/editing state.
           if (rateLimited) {
             failedPurges.add(op.workId)
             break
@@ -1240,12 +1157,10 @@ export function createSyncService(deps: SyncDeps): SyncService {
 export function createDefaultSyncService(
   getToken: () => Promise<string | null>,
   getOpenWork?: () => { id: string; dirty: boolean } | null,
-  owner = 'local',
 ): SyncService {
   const store = new IdbStore('novel-studio')
   const activityRepo = new ActivityRepository(store)
   return createSyncService({
-    narration: new NarrationBackupIO(owner, getToken, store),
     repo: new WorkRepository(store),
     snapshotRepo: new SnapshotRepository(store),
     structures: new StructureRepository(store),

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Work } from '../schema'
+import { zipStore } from '../zip'
+import { readBackupArchive } from './archive'
 import { type BackupState, deserializeBackup, serializeBackup } from './index'
 
 const work = (id: string, title = 'T'): Work => ({ id, title, episodes: [], updatedAt: 100 })
@@ -328,5 +330,28 @@ describe('世界観設定の保全', () => {
     expect(round.plots[0]?.world).toEqual([
       { id: 'n1', slot: 'rules', body: '死者は生き返らない', updatedAt: 25 },
     ])
+  })
+})
+
+describe('廃止機能（朗読バックアップ）の後方互換', () => {
+  it('narrations フィールドを含む旧 JSON バックアップを取り込んでも壊れずに復元できる', () => {
+    const legacy = JSON.stringify({
+      ...JSON.parse(serializeBackup(state, 1234)),
+      narrations: [{ record: { settings: { workId: 'w1' } }, audio: { s1: '0'.repeat(64) } }],
+    })
+    const back = deserializeBackup(legacy)
+    expect(back.works.map((w) => w.id)).toEqual(['w1', 'w2'])
+    expect('narrations' in back).toBe(false)
+  })
+
+  it('旧 ZIP バックアップ（backup.json + mp3）から backup.json を取り出せる', () => {
+    const json = serializeBackup(state, 1234)
+    const fakeHash = 'a'.repeat(64)
+    const zip = zipStore([
+      { path: 'backup.json', data: json },
+      { path: `${fakeHash}.mp3`, data: new Uint8Array([1, 2, 3]) },
+    ])
+    const extracted = readBackupArchive(zip)
+    expect(deserializeBackup(extracted.json).works.map((w) => w.id)).toEqual(['w1', 'w2'])
   })
 })

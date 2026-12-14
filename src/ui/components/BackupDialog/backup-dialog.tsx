@@ -60,7 +60,7 @@ export function BackupDialog({ open, onOpenChange, workCount, onExport }: Backup
           </DialogTitle>
           <DialogDescription>
             作品・用語集・ネタ帳・執筆記録・ゴミ箱・プロフィールを
-            朗読の設定・生成音声とともに、1つのバックアップ（ZIP）に保存します。
+            1つのバックアップ（JSON）に保存します。
           </DialogDescription>
         </DialogHeader>
 
@@ -78,7 +78,7 @@ export function BackupDialog({ open, onOpenChange, workCount, onExport }: Backup
             <p className="flex items-start gap-2 rounded-md bg-surface-container-low p-3 text-on-surface-variant text-xs">
               <Info className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
               <span>
-                作品・用語集・プロット・アウトライン等の構造データ・ネタ帳・執筆記録・ゴミ箱・プロフィールを含みます。朗読の比較待ちの音声も含みます。生成途中の音声は、生成が終わってからもう一度バックアップしてください。執筆履歴（版）は含まれません。取り込み時に全置換で復元できます。
+                作品・用語集・プロット・アウトライン等の構造データ・ネタ帳・執筆記録・ゴミ箱・プロフィールを含みます。執筆履歴（版）は含まれません。取り込み時に全置換で復元できます。
               </span>
             </p>
           </div>

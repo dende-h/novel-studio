@@ -8,7 +8,6 @@ import {
   ExternalLink,
   FileText,
   Gamepad2,
-  Headphones,
   Library,
   ListTree,
   MessagesSquare,
@@ -109,8 +108,6 @@ interface SideNavProps {
   onNavigatePlot?: () => void
   /** 演出（サウンドノベル）へ切替（作品オープン＋アカウント登録時のみ） */
   onNavigateStaging?: () => void
-  /** 朗読制作ページへ遷移（小説の作品オープン時のみ） */
-  onNavigateNarration?: () => void
   /** 推敲へ切替（COT-40。小説＋アカウント登録＋PC のときのみ） */
   onNavigateProofread?: () => void
   /** アウトラインへ切替（作品オープン＋アカウント登録時のみ） */
@@ -360,7 +357,6 @@ export function SideNav({
   onNavigateGlossary,
   onNavigatePlot,
   onNavigateStaging,
-  onNavigateNarration,
   onNavigateProofread,
   onNavigateOutline,
   onNavigateMindmap,
@@ -482,9 +478,6 @@ export function SideNav({
             onClick: onNavigateStaging,
           },
         ]
-      : []),
-    ...(onNavigateNarration
-      ? [{ key: 'narration', icon: Headphones, label: '朗読制作', onClick: onNavigateNarration }]
       : []),
   ]
   const allWorkTools: WorkToolItem[] = [...writeTools, ...planningTools, ...expandTools]

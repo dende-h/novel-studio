@@ -26,6 +26,7 @@ export type SyncLostKind =
   | 'plot'
   | 'staging'
   | 'profile'
+  /** 廃止済みの朗読機能で退避された既存ローカル記録との後方互換用。 */
   | 'narration'
 
 /** 退避された理由。競合の敗者か、他端末の削除の伝播か。 */

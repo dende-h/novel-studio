@@ -101,7 +101,6 @@ export async function getSyncWork(
 export type PutSyncResult =
   | { ok: true; docHash: string; syncedAt: number }
   | { ok: false; conflict: RemoteWorkMeta }
-  | { ok: false; narrationStorageFull: true }
   | { ok: false; rateLimited: true }
 
 /**
@@ -136,10 +135,6 @@ export async function putSyncWork(
     }
     if (res.status === 429) {
       return { ok: false, rateLimited: true }
-    }
-    if (res.status === 507 && workId.startsWith('narration:')) {
-      const body = (await res.json()) as { error?: string }
-      if (body.error === 'narration_storage_full') return { ok: false, narrationStorageFull: true }
     }
     if (!res.ok) return null
     const body = (await res.json()) as { docHash: string; syncedAt: number }
