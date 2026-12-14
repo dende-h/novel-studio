@@ -1,10 +1,12 @@
-import { crc32, type ZipInput, zipStore } from '../zip'
+import { crc32 } from '../zip'
 import { deserializeBackup } from './index'
 
-/** Only our uncompressed, bounded archive format is accepted. No path extraction or inflation. */
+/**
+ * Only our uncompressed, bounded archive format is accepted (for restoring legacy `.zip` backups).
+ * No path extraction or inflation. Legacy `<sha256>.mp3` entries are tolerated and ignored.
+ */
 export function readBackupArchive(bytes: Uint8Array): {
   json: string
-  audio: Map<string, Uint8Array>
 } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const files = new Map<string, Uint8Array>()
@@ -45,17 +47,6 @@ export function readBackupArchive(bytes: Uint8Array): {
   )
     throw new Error('バックアップの終端が破損しています。')
   const json = new TextDecoder().decode(files.get('backup.json'))
-  const backup = deserializeBackup(json)
-  for (const entry of backup.narrations ?? [])
-    for (const hash of Object.values(entry.audio))
-      if (!files.has(hash + '.mp3')) throw new Error('バックアップに必要な音声が含まれていません。')
-  files.delete('backup.json')
-  return { json, audio: files }
-}
-export function createBackupArchive(json: string, audio: Map<string, Uint8Array>): Uint8Array {
-  const inputs: ZipInput[] = [{ path: 'backup.json', data: json }]
-  for (const [hash, bytes] of audio) inputs.push({ path: hash + '.mp3', data: bytes })
-  if (inputs.length > 65535 || inputs.reduce((n, f) => n + f.data.length + 512, 0) >= 0xffff_ffff)
-    throw new Error('バックアップがZIPの上限を超えています。クラウドバックアップをご利用ください。')
-  return zipStore(inputs)
+  deserializeBackup(json)
+  return { json }
 }

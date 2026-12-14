@@ -2,7 +2,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Staging } from '@/core/game'
 import type { IdeaNote } from '@/core/idea'
-import { emptyNarration } from '@/core/narration/types'
 import type { Plot } from '@/core/plot'
 import { ProfileRepository } from '@/core/profile'
 import type { ProofreadRecord } from '@/core/proofread/decisions'
@@ -27,7 +26,6 @@ import { canonicalWorkJson, sha256Hex } from '@/core/sync/hash'
 import { SyncBaseRepository } from '@/core/sync/syncBaseRepository'
 import type { SyncLostEntry } from '@/core/sync/syncLostRepository'
 import type { RemoteWorkMeta } from '@/core/sync/types'
-import { NarrationBackupIO } from '@/ui/narration/backup'
 import { createSyncService, type SyncDeps } from './sync-service'
 
 /**
@@ -173,7 +171,6 @@ function makeFakeRemote(hooks: { onManifest?: () => void | Promise<void> } = {})
 function makeEnv(
   remote = makeFakeRemote(),
   opts: {
-    narration?: boolean
     getOpenWork?: () => { id: string; dirty: boolean } | null
     /** 既定 null（オフライン相当）＝activity 同期はスキップされ、既存テストに影響しない。 */
     postActivity?: (days: ActivityDay[]) => Promise<ActivityDay[] | null>
@@ -185,8 +182,6 @@ function makeEnv(
   } = {},
 ) {
   const store = new MemoryStore()
-  const narration = opts.narration ? new NarrationBackupIO('alice', undefined, store) : undefined
-  if (narration) vi.spyOn(narration, 'upload').mockResolvedValue()
   const repo = new WorkRepository(store)
   const snapshotRepo = new SnapshotRepository(store)
   const structures = new StructureRepository(store)
@@ -203,7 +198,6 @@ function makeEnv(
   let id = 0
   // remote.api は委譲で包む（テストが後から remote.api.* を差し替えられるように）。
   const service = createSyncService({
-    narration,
     repo,
     snapshotRepo,
     structures,
@@ -237,7 +231,6 @@ function makeEnv(
     getOpenWork: opts.getOpenWork,
   })
   return {
-    narration,
     store,
     repo,
     snapshotRepo,
@@ -1458,67 +1451,30 @@ describe('他端末の削除が届いたときの退避（端末に見えない�
   })
 })
 
-describe('朗読の別端末同期', () => {
-  it('設定・採用と比較待ち・同じ送信待ちIDを別端末へ渡す', async () => {
+describe('廃止済み朗読レコード（narration:*）の後方互換', () => {
+  it('リモートの narration:* レコードや旧 base が残っていても pull・getWork・purgeRemote しない', async () => {
     const remote = makeFakeRemote()
-    const a = makeEnv(remote, { narration: true })
-    const b = makeEnv(remote, { narration: true })
-    const record = {
-      ...emptyNarration('w'),
-      updatedAt: 10,
-      accepted: { s: 'old' },
-      candidates: { s: 'candidate' },
-    }
-    await a.narration!.repository.save(record)
-    await a.narration!.repository.restorePending(
-      'w',
-      JSON.stringify({ id: 'same-id', workId: 'w', segments: [] }),
+    await remote.seedItem(
+      'narration:w',
+      JSON.stringify({ record: { settings: { workId: 'w' } } }),
+      100,
     )
-    expect((await a.service.reconcile())?.pushed).toBe(1)
-    expect((await b.service.reconcile())?.pulled).toBe(1)
-    expect(await b.narration!.repository.get('w')).toEqual(record)
-    expect(await b.narration!.repository.pending('w')).toContain('same-id')
-    expect((await b.service.reconcile())?.pushed).toBe(0)
-  })
-  it('音声アップロードの失敗時は編集状態も同期済み扱いにしない', async () => {
-    const a = makeEnv(makeFakeRemote(), { narration: true })
-    await a.narration!.repository.save(emptyNarration('w'))
-    vi.mocked(a.narration!.upload).mockRejectedValue(new Error('storage_full'))
-    expect(await a.service.reconcile()).toBeNull()
-    expect(a.remote.rows.has('narration:w')).toBe(false)
-    expect(await a.bases.list()).toEqual([])
-  })
-  it('競合で別端末が新しいとき、こちらの読み方を退避してから取り込む', async () => {
-    const remote = makeFakeRemote()
-    const a = makeEnv(remote, { narration: true })
-    const b = makeEnv(remote, { narration: true })
-    await a.narration!.repository.save({ ...emptyNarration('w'), updatedAt: 1 })
-    await a.service.reconcile()
-    await b.service.reconcile()
-    const left = await a.narration!.repository.get('w')
-    const right = await b.narration!.repository.get('w')
-    await a.narration!.repository.save({
-      ...left,
-      settings: { ...left.settings, style: 'quiet' },
-      updatedAt: 10,
+    const env = makeEnv(remote)
+    await env.bases.set({
+      workId: 'narration:w',
+      baseHash: 'old-hash',
+      remoteUpdatedAt: 100,
+      syncedAt: 100,
     })
-    await b.narration!.repository.save({
-      ...right,
-      settings: { ...right.settings, style: 'bright' },
-      updatedAt: 20,
-    })
-    await b.service.reconcile()
-    await a.service.reconcile()
-    expect((await a.narration!.repository.get('w')).settings.style).toBe('bright')
-    expect(a.lost.get('narration:w')?.json).toContain('quiet')
-  })
-  it('朗読に対応しない同期では新しい朗読データを消さない', async () => {
-    const remote = makeFakeRemote()
-    const a = makeEnv(remote, { narration: true })
-    await a.narration!.repository.save(emptyNarration('w'))
-    await a.service.reconcile()
-    const older = makeEnv(remote)
-    expect((await older.service.reconcile())?.pulled).toBe(0)
+    const getSpy = vi.spyOn(remote.api, 'getWork')
+    const delSpy = vi.spyOn(remote.api, 'deleteWork')
+
+    const res = await env.service.reconcile()
+    expect(res?.pulled).toBe(0)
+    expect(res?.pushed).toBe(0)
+    expect(await env.repo.listWorksFull()).toEqual([])
+    expect(getSpy).not.toHaveBeenCalled()
+    expect(delSpy).not.toHaveBeenCalled()
     expect(remote.rows.get('narration:w')?.deleted).toBe(0)
   })
 })

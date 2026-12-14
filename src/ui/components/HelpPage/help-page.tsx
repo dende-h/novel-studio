@@ -70,9 +70,6 @@ export function HelpPage({ onOpenUiGuide }: { onOpenUiGuide?: () => void }) {
               {summary} {firstStep}
             </HowTo>
           ))}
-          <HowTo term="朗読制作">
-            書いた話を声にして、MP3で保存できます。執筆画面の「朗読制作」を開き、語り手の声を一つ選びます。
-          </HowTo>
         </div>
       </Section>
       <Section title="基本の使い方">

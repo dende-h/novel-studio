@@ -65,7 +65,6 @@ const BOARD_MIGRATIONS = [
   new URL('../../../migrations/0002_sync_works.sql', import.meta.url),
   new URL('../../../migrations/0008_board.sql', import.meta.url),
   new URL('../../../migrations/0009_board_post_likes.sql', import.meta.url),
-  new URL('../../../migrations/0012_narration_assets.sql', import.meta.url),
   new URL('../../../migrations/0016_board_notifications_events.sql', import.meta.url),
   new URL('../../../migrations/0017_board_event_link_moderation.sql', import.meta.url),
   new URL('../../../migrations/0018_board_author_mode.sql', import.meta.url),
