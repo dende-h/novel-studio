@@ -24,6 +24,24 @@ describe('PreviewPane（Presentational）', () => {
       '[writing-mode:vertical-rl]',
     )
   })
+
+  it('一部の段落だけが変わったとき、未変更の段落 DOM ノードを破棄せず再利用する', () => {
+    const { container, rerender } = render(
+      <PreviewPane html="<p>一段落目</p><p>二段落目</p><p>三段落目</p>" onRefClick={() => {}} />,
+    )
+    const firstBefore = container.querySelectorAll('p')[0]
+    const thirdBefore = container.querySelectorAll('p')[2]
+    rerender(
+      <PreviewPane
+        html="<p>一段落目</p><p>二段落目（編集後）</p><p>三段落目</p>"
+        onRefClick={() => {}}
+      />,
+    )
+    const paragraphs = container.querySelectorAll('p')
+    expect(paragraphs[0]).toBe(firstBefore)
+    expect(paragraphs[1]?.textContent).toBe('二段落目（編集後）')
+    expect(paragraphs[2]).toBe(thirdBefore)
+  })
 })
 
 const refHtml =

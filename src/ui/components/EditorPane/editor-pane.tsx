@@ -459,7 +459,7 @@ export function EditorPane({
         aria-controls={open ? listId : undefined}
         // 狭幅のバーはハイライトの概念を持たない（確定はタップのみ）ので付けない。
         aria-activedescendant={open && !narrow ? optionId(activeIndex) : undefined}
-        className="editor min-h-0 min-w-0 w-full flex-1 resize-none border-none bg-transparent px-9 py-7 text-on-surface leading-[2.1] outline-none placeholder:text-on-surface-variant/40"
+        className="editor min-h-0 min-w-0 w-full flex-1 resize-none border-none bg-surface-container-lowest px-9 py-7 text-on-surface leading-[2.1] outline-none placeholder:text-on-surface-variant/40"
         value={value}
         readOnly={readOnly}
         onChange={(e) => {
