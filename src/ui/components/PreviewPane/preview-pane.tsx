@@ -21,6 +21,47 @@ interface PreviewPaneProps {
 }
 
 /**
+ * ライブプレビューの DOM を段落単位で差分更新する。
+ *
+ * `dangerouslySetInnerHTML` は 1 文字打つたびに `<article>` 内の全 `<p>` を破棄・再構築するため、
+ * 縦書きスクロールコンテナ（`writing-mode: vertical-rl`）で再レイアウトと GPU タイル再描画を
+ * 毎回引き起こしていた。変更のあった段落ノードだけを差し替えることで、未変更の段落を保つ。
+ */
+function patchArticleHtml(article: HTMLElement, html: string, interactiveRefs: boolean) {
+  const tpl = article.ownerDocument.createElement('template')
+  tpl.innerHTML = html
+  if (interactiveRefs) {
+    for (const ref of tpl.content.querySelectorAll<HTMLElement>('.ref[data-ref-name]')) {
+      ref.setAttribute('role', 'link')
+      ref.tabIndex = 0
+    }
+  }
+  const nextNodes = Array.from(tpl.content.childNodes)
+  for (let i = 0; i < nextNodes.length; i++) {
+    const next = nextNodes[i]
+    if (!next) continue
+    const current = article.childNodes[i]
+    if (!current) {
+      article.appendChild(next)
+      continue
+    }
+    if (
+      current.nodeType === next.nodeType &&
+      ((current instanceof Element &&
+        next instanceof Element &&
+        current.outerHTML === next.outerHTML) ||
+        (current.nodeType === Node.TEXT_NODE && current.nodeValue === next.nodeValue))
+    ) {
+      continue
+    }
+    article.replaceChild(next, current)
+  }
+  while (article.childNodes.length > nextNodes.length) {
+    article.lastChild?.remove()
+  }
+}
+
+/**
  * ライブプレビュー。core/exporter/toHtml が生成した安全な HTML を紙色（paper）面に描画する。
  * （HTML は core 側で全エスケープ済み。ユーザー入力は属性ではなくテキストとして閉じている）
  *
@@ -35,10 +76,18 @@ export function PreviewPane({
   followActive = true,
 }: PreviewPaneProps) {
   const vertical = orientation === 'vertical'
+  const interactiveRefs = Boolean(onRefClick)
   const articleRef = useRef<HTMLElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
 
   useVerticalWheel(articleRef, vertical)
+
+  // HTML の反映は段落単位の差分更新で行い、スクロール追従の計測より先に完了させる。
+  useLayoutEffect(() => {
+    const article = articleRef.current
+    if (!article) return
+    patchArticleHtml(article, html, interactiveRefs)
+  }, [html, interactiveRefs])
 
   // パーサの1行＝1段落。記法の記号・ルビの読みを除いてキャレットの表示位置を探す。
   // 手動スクロールは監視せず、本文の操作・組み方向の変更・再表示だけで追従する。
@@ -77,23 +126,20 @@ export function PreviewPane({
       remaining -= length
       node = walker.nextNode()
     }
+    if (rect.width === 0 && rect.height === 0) return
     const viewport = scroller.getBoundingClientRect()
-    if (vertical)
-      scroller.scrollLeft += (rect.left + rect.right - viewport.left - viewport.right) / 2
-    else scroller.scrollTop += (rect.top + rect.bottom - viewport.top - viewport.bottom) / 2
+    const delta = vertical
+      ? (rect.left + rect.right - viewport.left - viewport.right) / 2
+      : (rect.top + rect.bottom - viewport.top - viewport.bottom) / 2
+    if (Math.abs(delta) < 1) return
+    if (vertical) scroller.scrollLeft += delta
+    else scroller.scrollTop += delta
   }, [html, position, vertical, followActive])
 
-  // dangerouslySetInnerHTML で描く .ref を、UI 層でフォーカス可能なリンクにし、
-  // クリック／Enter・Space を name 付きで onRefClick へ委譲する（再描画ごとに貼り直す）。
-  // html は本体で未参照だが、本文書換で増減する innerHTML 内の .ref を貼り直す再描画シグナルとして必須。
-  // biome-ignore lint/correctness/useExhaustiveDependencies: html は innerHTML 再描画の検知に依存が必要
+  // .ref のクリック／Enter・Space を name 付きで onRefClick へ委譲する（委譲先は article 固定）。
   useEffect(() => {
     const el = articleRef.current
     if (!el || !onRefClick) return
-    for (const ref of el.querySelectorAll<HTMLElement>('.ref[data-ref-name]')) {
-      ref.setAttribute('role', 'link')
-      ref.tabIndex = 0
-    }
     const handle = (e: Event) => {
       const target = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-ref-name]')
       if (!target) return
@@ -110,7 +156,7 @@ export function PreviewPane({
       el.removeEventListener('click', handle)
       el.removeEventListener('keydown', handle)
     }
-  }, [html, onRefClick])
+  }, [onRefClick])
 
   return (
     <div
@@ -127,11 +173,9 @@ export function PreviewPane({
         className={cn(
           'preview font-serif text-on-surface',
           vertical
-            ? 'h-full w-full overflow-auto leading-[2.3] tracking-[0.05em] [writing-mode:vertical-rl]'
+            ? 'isolate h-full w-full overflow-auto bg-surface-variant leading-[2.3] tracking-[0.05em] [contain:layout_paint] [will-change:scroll-position] [writing-mode:vertical-rl]'
             : 'mx-auto w-full max-w-[640px] leading-[2.2] tracking-[0.03em]',
         )}
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: HTML は core/toHtml で全エスケープ済み
-        dangerouslySetInnerHTML={{ __html: html }}
       />
     </div>
   )

@@ -652,7 +652,7 @@ export function SideNav({
                     label="エピソード"
                     count={episodeCount}
                     cta={cta}
-                    className="sticky top-0 z-10 bg-surface-container-low/95 backdrop-blur-xs"
+                    className="sticky top-0 z-10 bg-surface-container-low"
                   />
                   {episodeListNode}
                 </>
@@ -757,7 +757,7 @@ export function SideNav({
                 <ManuscriptHeader
                   count={episodeCount}
                   cta={cta}
-                  className="sticky top-0 z-10 bg-surface-container-low/95 backdrop-blur-xs"
+                  className="sticky top-0 z-10 bg-surface-container-low"
                 />
                 {episodeListNode}
               </div>
