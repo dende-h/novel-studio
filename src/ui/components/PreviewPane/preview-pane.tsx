@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef } from 'react'
 import { plainOffsetMap } from '@/core/parser/parseNotation'
 import { cn } from '@/lib/utils'
 import { useVerticalWheel } from '@/ui/hooks/use-vertical-wheel'
@@ -13,53 +13,26 @@ export interface PreviewPosition {
 interface PreviewPaneProps {
   position?: PreviewPosition | null
   followActive?: boolean
-  html: string
+  /** 単一 HTML 文字列（既存呼び出し・テスト互換）。`htmlParts` 指定時はそちらを優先する。 */
+  html?: string
+  /** 段落ごとの HTML 文字列配列。前後一致の差分更新で未変更段落の DOM を保持する。 */
+  htmlParts?: readonly string[]
   /** @参照（.ref[data-ref-name]）のクリック／Enter・Space 押下で名前を通知する。 */
   onRefClick?: (name: string) => void
   /** 組み方向（切替 UI はエディタ画面のツールバーが持つ）。既定は日本語小説の標準＝縦書き。 */
   orientation?: PreviewOrientation
 }
 
-/**
- * ライブプレビューの DOM を段落単位で差分更新する。
- *
- * `dangerouslySetInnerHTML` は 1 文字打つたびに `<article>` 内の全 `<p>` を破棄・再構築するため、
- * 縦書きスクロールコンテナ（`writing-mode: vertical-rl`）で再レイアウトと GPU タイル再描画を
- * 毎回引き起こしていた。変更のあった段落ノードだけを差し替えることで、未変更の段落を保つ。
- */
-function patchArticleHtml(article: HTMLElement, html: string, interactiveRefs: boolean) {
-  const tpl = article.ownerDocument.createElement('template')
-  tpl.innerHTML = html
-  if (interactiveRefs) {
-    for (const ref of tpl.content.querySelectorAll<HTMLElement>('.ref[data-ref-name]')) {
-      ref.setAttribute('role', 'link')
-      ref.tabIndex = 0
-    }
-  }
-  const nextNodes = Array.from(tpl.content.childNodes)
-  for (let i = 0; i < nextNodes.length; i++) {
-    const next = nextNodes[i]
-    if (!next) continue
-    const current = article.childNodes[i]
-    if (!current) {
-      article.appendChild(next)
-      continue
-    }
-    if (
-      current.nodeType === next.nodeType &&
-      ((current instanceof Element &&
-        next instanceof Element &&
-        current.outerHTML === next.outerHTML) ||
-        (current.nodeType === Node.TEXT_NODE && current.nodeValue === next.nodeValue))
-    ) {
-      continue
-    }
-    article.replaceChild(next, current)
-  }
-  while (article.childNodes.length > nextNodes.length) {
-    article.lastChild?.remove()
+function decorateRefs(root: ParentNode) {
+  for (const ref of root.querySelectorAll<HTMLElement>('.ref[data-ref-name]')) {
+    ref.setAttribute('role', 'link')
+    ref.tabIndex = 0
   }
 }
+
+type AppliedPreview =
+  | { mode: 'parts'; parts: readonly string[]; interactive: boolean }
+  | { mode: 'html'; html: string; interactive: boolean }
 
 /**
  * ライブプレビュー。core/exporter/toHtml が生成した安全な HTML を紙色（paper）面に描画する。
@@ -68,8 +41,9 @@ function patchArticleHtml(article: HTMLElement, html: string, interactiveRefs: b
  * @参照リンクの相互作用（クリック/キーボード/フォーカス）は本コンポーネントが担う：
  * core が吐くのは class＋data-ref-name までで、role/tabindex 付与と委譲は UI 層の責務とする。
  */
-export function PreviewPane({
+export const PreviewPane = memo(function PreviewPane({
   html,
+  htmlParts,
   onRefClick,
   orientation = 'vertical',
   position,
@@ -79,28 +53,102 @@ export function PreviewPane({
   const interactiveRefs = Boolean(onRefClick)
   const articleRef = useRef<HTMLElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const appliedRef = useRef<AppliedPreview | null>(null)
 
   useVerticalWheel(articleRef, vertical)
 
-  // HTML の反映は段落単位の差分更新で行い、スクロール追従の計測より先に完了させる。
+  // 段落配列が渡されたときは前後一致の差分だけを差し替え、未変更の段落 DOM を保つ
+  // （outerHTML シリアライズを使わない純 JS 文字列比較なので、改行挿入・削除でも 1〜2 段落のみ更新）。
   useLayoutEffect(() => {
     const article = articleRef.current
     if (!article) return
-    patchArticleHtml(article, html, interactiveRefs)
-  }, [html, interactiveRefs])
+    const applied = appliedRef.current
+
+    if (htmlParts !== undefined) {
+      if (
+        applied?.mode === 'parts' &&
+        applied.interactive === interactiveRefs &&
+        article.childNodes.length === applied.parts.length
+      ) {
+        const prev = applied.parts
+        let start = 0
+        while (
+          start < prev.length &&
+          start < htmlParts.length &&
+          prev[start] === htmlParts[start]
+        ) {
+          start++
+        }
+        let prevEnd = prev.length - 1
+        let nextEnd = htmlParts.length - 1
+        while (prevEnd >= start && nextEnd >= start && prev[prevEnd] === htmlParts[nextEnd]) {
+          prevEnd--
+          nextEnd--
+        }
+        if (start <= prevEnd || start <= nextEnd) {
+          for (let i = prevEnd; i >= start; i--) {
+            article.childNodes[i]?.remove()
+          }
+          if (start <= nextEnd) {
+            const sliceHtml = htmlParts.slice(start, nextEnd + 1).join('')
+            const tpl = article.ownerDocument.createElement('template')
+            tpl.innerHTML = sliceHtml
+            if (interactiveRefs && sliceHtml.includes('data-ref-name')) {
+              decorateRefs(tpl.content)
+            }
+            article.insertBefore(tpl.content, article.childNodes[start] ?? null)
+          }
+        }
+      } else {
+        const fullHtml = htmlParts.join('')
+        article.innerHTML = fullHtml
+        if (interactiveRefs && fullHtml.includes('data-ref-name')) {
+          decorateRefs(article)
+        }
+      }
+      appliedRef.current = { mode: 'parts', parts: htmlParts, interactive: interactiveRefs }
+      return
+    }
+
+    const fullHtml = html ?? ''
+    if (
+      applied?.mode === 'html' &&
+      applied.html === fullHtml &&
+      applied.interactive === interactiveRefs
+    ) {
+      return
+    }
+    article.innerHTML = fullHtml
+    if (interactiveRefs && fullHtml.includes('data-ref-name')) {
+      decorateRefs(article)
+    }
+    appliedRef.current = { mode: 'html', html: fullHtml, interactive: interactiveRefs }
+  }, [html, htmlParts, interactiveRefs])
 
   // パーサの1行＝1段落。記法の記号・ルビの読みを除いてキャレットの表示位置を探す。
   // 手動スクロールは監視せず、本文の操作・組み方向の変更・再表示だけで追従する。
-  // biome-ignore lint/correctness/useExhaustiveDependencies: html の更新後に DOM の位置を測る
+  // biome-ignore lint/correctness/useExhaustiveDependencies: html/htmlParts の更新後に DOM の位置を測る
   useLayoutEffect(() => {
     if (!position || !followActive) return
     const article = articleRef.current
     const scroller = vertical ? article : containerRef.current
     if (!article || !scroller) return
-    const prefix = position.value.slice(0, position.offset)
-    const blockIndex = prefix.split('\n').length - 1
-    const line = position.value.split('\n')[blockIndex] ?? ''
-    const rawOffset = prefix.length - prefix.lastIndexOf('\n') - 1
+    let blockIndex = 0
+    let lineStart = 0
+    for (
+      let idx = position.value.indexOf('\n');
+      idx !== -1 && idx < position.offset;
+      idx = position.value.indexOf('\n', idx + 1)
+    ) {
+      blockIndex++
+      lineStart = idx + 1
+    }
+    const nextNewline = position.value.indexOf('\n', lineStart)
+    const line =
+      nextNewline === -1
+        ? position.value.slice(lineStart)
+        : position.value.slice(lineStart, nextNewline)
+    const rawOffset = position.offset - lineStart
     const { sourceOf } = plainOffsetMap(line)
     const next = sourceOf.findIndex((offset) => offset !== null && offset >= rawOffset)
     let remaining = next < 0 ? sourceOf.length : next
@@ -134,7 +182,7 @@ export function PreviewPane({
     if (Math.abs(delta) < 1) return
     if (vertical) scroller.scrollLeft += delta
     else scroller.scrollTop += delta
-  }, [html, position, vertical, followActive])
+  }, [html, htmlParts, position, vertical, followActive])
 
   // .ref のクリック／Enter・Space を name 付きで onRefClick へ委譲する（委譲先は article 固定）。
   useEffect(() => {
@@ -173,10 +221,10 @@ export function PreviewPane({
         className={cn(
           'preview font-serif text-on-surface',
           vertical
-            ? 'isolate h-full w-full overflow-auto bg-surface-variant leading-[2.3] tracking-[0.05em] [contain:layout_paint] [will-change:scroll-position] [writing-mode:vertical-rl]'
+            ? 'h-full w-full overflow-auto bg-surface-variant leading-[2.3] tracking-[0.05em] [writing-mode:vertical-rl]'
             : 'mx-auto w-full max-w-[640px] leading-[2.2] tracking-[0.03em]',
         )}
       />
     </div>
   )
-}
+})

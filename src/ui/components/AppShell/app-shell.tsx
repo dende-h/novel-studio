@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useCallback, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { ResizeHandle } from '@/ui/components/ResizeHandle/resize-handle'
 import { type SaveState, TopAppBar } from '@/ui/components/TopAppBar/top-app-bar'
@@ -63,6 +63,7 @@ export function AppShell({
   // 狭幅（lg 未満）でサイドバーをドロワーにするための開閉。ルート遷移では Root が
   // 別コンポーネントを返して AppShell ごと unmount されるため、閉じ直しは state 初期化で足りる。
   const [navOpen, setNavOpen] = useState(false)
+  const toggleNav = useCallback(() => setNavOpen((v) => !v), [])
   const bodyRowRef = useRef<HTMLDivElement>(null)
   const {
     width: sidebarWidth,
@@ -95,7 +96,7 @@ export function AppShell({
           onPublish={onPublish}
           onToggleHistory={onToggleHistory}
           historyOpen={historyOpen}
-          onToggleNav={() => setNavOpen((v) => !v)}
+          onToggleNav={toggleNav}
           navOpen={navOpen}
           hideNotifications={focusMode}
         />

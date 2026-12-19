@@ -78,7 +78,7 @@ export const LiveDiff = memo(function LiveDiff({
         ref={ref}
         aria-label="本文の差分"
         style={{ writingMode: vertical ? 'vertical-rl' : 'horizontal-tb' }}
-        className="isolate min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap bg-surface-container-lowest p-5 font-serif leading-loose [contain:layout_paint] [overflow-wrap:anywhere] [will-change:scroll-position]"
+        className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain whitespace-pre-wrap bg-surface-container-lowest p-5 font-serif leading-loose [overflow-wrap:anywhere]"
       >
         {before === text ? (
           <p className="text-center font-sans text-on-surface-variant text-sm">

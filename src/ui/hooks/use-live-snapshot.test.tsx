@@ -100,4 +100,38 @@ describe('useLiveSnapshot：AI が読む内容を古いままにしない', () =
     act(() => window.dispatchEvent(new Event('pagehide')))
     expect(pushLive).toHaveBeenCalledTimes(2)
   })
+
+  it('執筆再開中（dirty=true）は全量バックアップ送信を先送りし、離脱時は即時 flush する', () => {
+    const uiListeners = new Set<() => void>()
+    const persistListeners = new Set<() => void>()
+    let dirtyDraft = false
+    const store = {
+      getSnapshot: () => ({ dirty: dirtyDraft }),
+      subscribe: (l: () => void) => {
+        uiListeners.add(l)
+        return () => uiListeners.delete(l)
+      },
+      subscribePersist: (l: () => void) => {
+        persistListeners.add(l)
+        return () => persistListeners.delete(l)
+      },
+    } as unknown as EditorStore
+    const { service, pushLive } = makeService()
+    renderHook(() => useLiveSnapshot(store, service, true))
+
+    act(() => {
+      for (const l of persistListeners) l()
+    })
+    dirtyDraft = true
+    act(() => {
+      for (const l of uiListeners) l()
+    })
+    act(() => vi.advanceTimersByTime(6_000))
+    expect(pushLive).not.toHaveBeenCalled()
+
+    // タブ離脱時は執筆中でも取りこぼさず即座に送る
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    act(() => document.dispatchEvent(new Event('visibilitychange')))
+    expect(pushLive).toHaveBeenCalledTimes(1)
+  })
 })

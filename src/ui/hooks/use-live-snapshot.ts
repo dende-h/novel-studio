@@ -5,6 +5,8 @@ import { subscribeSyncTouch } from '@/ui/sync/sync-touch'
 
 /** 編集が止まってからライブスナップショットへ送るまでの猶予（過剰アップロードを抑える）。 */
 const DEBOUNCE_MS = 4000
+/** 打鍵継続中に全量バックアップ送信を先送りする上限。 */
+const MAX_TYPING_DEFER_MS = 30_000
 
 /**
  * MCP を接続済みの会員に限り、編集をデバウンスしてライブスナップショットへ片方向 push する。
@@ -30,6 +32,8 @@ export function useLiveSnapshot(
 ): void {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirty = useRef(false)
+  const dirtySince = useRef<number | null>(null)
+  const sending = useRef(false)
   // 通知コールバックは毎レンダーで新しくなり得るので ref 経由（effect を貼り直さない）。
   const onAiEditPendingRef = useRef(onAiEditPending)
   onAiEditPendingRef.current = onAiEditPending
@@ -37,46 +41,91 @@ export function useLiveSnapshot(
   useEffect(() => {
     if (!service || !enabled) return
 
+    let active = true
+    let rerunNeeded = false
+    const isActivelyTyping = () =>
+      typeof store.getSnapshot === 'function' && Boolean(store.getSnapshot().dirty)
+    const remainingDeferMs = () =>
+      dirtySince.current === null
+        ? MAX_TYPING_DEFER_MS
+        : MAX_TYPING_DEFER_MS - (Date.now() - dirtySince.current)
+
     const clear = () => {
       if (timer.current) {
         clearTimeout(timer.current)
         timer.current = null
       }
     }
-    const flush = () => {
+    const flush = (force = false) => {
       if (!dirty.current) return
-      dirty.current = false
       clear()
-      void service.pushLive().then((res) => {
-        if (res === 'ai_edit_pending') onAiEditPendingRef.current?.()
-        // オフライン等の失敗は dirty へ戻す（次の編集・離脱時に送り直す）。
-        // 落としたままだと AI がいつまでも古い内容を読み、取り込みで押し戻される。
-        if (res === 'failed') dirty.current = true
-      })
+      if (!force && isActivelyTyping()) {
+        const cap = remainingDeferMs()
+        if (cap > 0) {
+          timer.current = setTimeout(() => flush(false), Math.min(DEBOUNCE_MS, cap))
+          return
+        }
+      }
+      if (sending.current) {
+        rerunNeeded = true
+        return
+      }
+      dirty.current = false
+      dirtySince.current = null
+      rerunNeeded = false
+      sending.current = true
+      void service
+        .pushLive()
+        .then((res) => {
+          if (res === 'ai_edit_pending') onAiEditPendingRef.current?.()
+          // オフライン等の失敗は dirty へ戻す（次の編集・離脱時に送り直す）。
+          // 落としたままだと AI がいつまでも古い内容を読み、取り込みで押し戻される。
+          if (res === 'failed') dirty.current = true
+        })
+        .finally(() => {
+          sending.current = false
+          if (active && rerunNeeded && dirty.current && !timer.current) {
+            rerunNeeded = false
+            timer.current = setTimeout(() => flush(false), DEBOUNCE_MS)
+          }
+        })
     }
     const schedule = () => {
       dirty.current = true
+      dirtySince.current ??= Date.now()
       clear()
-      timer.current = setTimeout(flush, DEBOUNCE_MS)
+      timer.current = setTimeout(() => flush(false), DEBOUNCE_MS)
+    }
+    // 全作品の収集・JSON 化は重いため、執筆再開中は送信タイマーを後ろへ逃がす。
+    const deferIfTyping = () => {
+      if (!dirty.current || !isActivelyTyping()) return
+      const cap = remainingDeferMs()
+      if (cap <= 0) return
+      clear()
+      timer.current = setTimeout(() => flush(false), Math.min(DEBOUNCE_MS, cap))
     }
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') flush()
+      if (document.visibilityState === 'hidden') flush(true)
     }
+    const onPageHide = () => flush(true)
 
     const unsub = store.subscribePersist
       ? store.subscribePersist(schedule)
       : store.subscribe(schedule)
+    const unsubTyping = store.subscribePersist ? store.subscribe(deferIfTyping) : () => {}
     // 構造・プロット・ネタ帳の編集は store を通らないので専用シグナルでも拾う。
     const unsubTouch = subscribeSyncTouch(schedule)
     document.addEventListener('visibilitychange', onVisibility)
-    window.addEventListener('pagehide', flush)
+    window.addEventListener('pagehide', onPageHide)
 
     return () => {
+      active = false
       unsub()
+      unsubTyping()
       unsubTouch()
       document.removeEventListener('visibilitychange', onVisibility)
-      window.removeEventListener('pagehide', flush)
-      flush() // 無効化/アンマウント時にも未送信分を送る
+      window.removeEventListener('pagehide', onPageHide)
+      flush(true) // 無効化/アンマウント時にも未送信分を送る
       clear()
     }
   }, [store, service, enabled])

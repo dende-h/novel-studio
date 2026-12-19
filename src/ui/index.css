@@ -576,11 +576,6 @@
   text-orientation: mixed;
   overflow-x: auto;
   overflow-y: hidden;
-  /* Windows Chromium で縦書き textarea の打鍵・カーソル移動時に起きる GPU タイル再描画ノイズを抑えるため、
-     不透明背景のままペイント境界とスクロール層を分離する。 */
-  contain: layout paint;
-  isolation: isolate;
-  will-change: scroll-position;
 }
 .writing-focus-editor .editor {
   scrollbar-width: thin;

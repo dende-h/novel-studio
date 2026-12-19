@@ -12,10 +12,13 @@ import { parseEpisodeBody } from '../../core/parser/parseNotation'
 import { reconcileBlockIds } from '../../core/parser/reconcileBlockIds'
 import type { Profile, ProfileRepository } from '../../core/profile'
 import {
+  type Block,
   clampEpisodeTitle,
   type DialogAnswer,
   type Episode,
   type GlossaryEntry,
+  type Inline,
+  type RefChild,
   type Work,
   type WorkPlatform,
   WorkSchema,
@@ -28,10 +31,15 @@ import {
 } from '../../core/search/workSearch'
 import type { Snapshot } from '../../core/snapshot'
 import type { SnapshotRepository } from '../../core/snapshot/snapshotRepository'
-import { countWorkChars } from '../../core/stats'
+import { countEpisodeChars, countWorkChars } from '../../core/stats'
 import type { ActivityRepository } from '../../core/storage/activityRepository'
 import { withWorkMutationLock } from '../../core/storage/workMutationLock'
-import type { TrashSummary, WorkRepository, WorkSummary } from '../../core/storage/workRepository'
+import {
+  type TrashSummary,
+  type WorkRepository,
+  type WorkSummary,
+  workSummaryOf,
+} from '../../core/storage/workRepository'
 
 /**
  * 執筆エディタの自前最小ストア（useSyncExternalStore 用）。
@@ -250,6 +258,55 @@ const INITIAL: EditorState = {
 const currentEpisode = (s: EditorState): Episode | undefined =>
   s.work?.episodes.find((e) => e.id === s.currentEpisodeId)
 
+function refChildEqual(a: RefChild, b: RefChild): boolean {
+  if (a.type !== b.type) return false
+  if (a.type === 'ruby' && b.type === 'ruby') {
+    return a.base === b.base && a.reading === b.reading
+  }
+  return a.type !== 'ruby' && b.type !== 'ruby' && a.text === b.text
+}
+
+function inlineEqual(a: Inline, b: Inline): boolean {
+  if (a.type !== b.type) return false
+  if (a.type === 'text' && b.type === 'text') return a.text === b.text
+  if (a.type === 'emphasisDots' && b.type === 'emphasisDots') return a.text === b.text
+  if (a.type === 'ruby' && b.type === 'ruby') {
+    return a.base === b.base && a.reading === b.reading
+  }
+  if (a.type === 'ref' && b.type === 'ref') {
+    if (a.name !== b.name) return false
+    const ac = a.children
+    const bc = b.children
+    if (!ac && !bc) return true
+    if (!ac || !bc || ac.length !== bc.length) return false
+    for (let i = 0; i < ac.length; i++) {
+      const ca = ac[i]
+      const cb = bc[i]
+      if (!ca || !cb || !refChildEqual(ca, cb)) return false
+    }
+    return true
+  }
+  return false
+}
+
+function blocksEqual(a: Block[], b: Block[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const ba = a[i]
+    const bb = b[i]
+    if (!ba || !bb) return false
+    if (ba.id !== bb.id || ba.type !== bb.type || ba.inlines.length !== bb.inlines.length) {
+      return false
+    }
+    for (let j = 0; j < ba.inlines.length; j++) {
+      const ia = ba.inlines[j]
+      const ib = bb.inlines[j]
+      if (!ia || !ib || !inlineEqual(ia, ib)) return false
+    }
+  }
+  return true
+}
+
 export function createEditorStore({
   repo,
   snapshotRepo,
@@ -304,6 +361,16 @@ export function createEditorStore({
 
   const refreshList = async () => {
     set({ workList: sortByUpdatedDesc(await repo.listWorks()) })
+  }
+
+  // 保存直後の workList を全作品再読込（IndexedDB + Zod）なしで O(1) 更新する。
+  const upsertWorkSummary = (work: Work): WorkSummary[] => {
+    const summary = workSummaryOf(work)
+    const exists = state.workList.some((item) => item.id === work.id)
+    const next = exists
+      ? state.workList.map((item) => (item.id === work.id ? summary : item))
+      : [summary, ...state.workList]
+    return sortByUpdatedDesc(next)
   }
 
   const refreshTrash = async () => {
@@ -633,31 +700,32 @@ export function createEditorStore({
       // 再パースで振り直された id を旧 blocks から引き継ぐ（演出譜 Staging のアンカー安定化）
       const blocks = reconcileBlockIds(ep.blocks, parseEpisodeBody(state.draft))
       // 本文に変化が無ければ永続化もスナップショットも行わない（保存の氾濫を防ぐ）
-      if (JSON.stringify(ep.blocks) === JSON.stringify(blocks)) {
+      if (blocksEqual(ep.blocks, blocks)) {
         set({ dirty: false, status: 'saved' })
         return
       }
       const savedDraft = state.draft
-      const previousWork = state.work
+      const updatedEpisode: Episode = { ...ep, blocks }
+      const deltaChars = countEpisodeChars(updatedEpisode) - countEpisodeChars(ep)
       set({ status: 'saving' })
       const work: Work = {
         ...state.work,
-        episodes: state.work.episodes.map((e) => (e.id === ep.id ? { ...e, blocks } : e)),
+        episodes: state.work.episodes.map((e) => (e.id === ep.id ? updatedEpisode : e)),
         updatedAt: now(),
       }
       await repo.saveWork(work)
       emitPersist()
       set({
         work,
+        workList: upsertWorkSummary(work),
         dirty: state.draft !== savedDraft,
         status: state.draft === savedDraft ? 'saved' : 'idle',
       })
-      // 本文の純増減を日別の執筆活動へ記録（草・ストリーク用）。state.work は保存前の旧状態。
-      await activityRepo.record(countWorkChars(work) - countWorkChars(previousWork), now())
+      // 本文の純増減を日別の執筆活動へ記録（草・ストリーク用）。
+      await activityRepo.record(deltaChars, now())
       // 間隔内は履歴全体の読み書きを避ける。
       const latest = state.snapshots.find((s) => !s.origin || s.origin === 'edit')
       if (!appendNextSnapshot && latest && now() - latest.at < snapshotMinIntervalMs) {
-        await refreshList()
         return
       }
       const snapshots = appendNextSnapshot
@@ -665,7 +733,6 @@ export function createEditorStore({
         : await snapshotRepo.record(work, now(), genId(), snapshotMinIntervalMs)
       appendNextSnapshot = false
       set({ snapshots })
-      await refreshList()
     },
 
     restoreSnapshot(snapshotId) {

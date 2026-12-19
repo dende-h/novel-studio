@@ -1,5 +1,5 @@
 import { type ProofreadRecord, ProofreadRecordSchema } from '../proofread/decisions'
-import type { KeyValueStore } from './types'
+import { type KeyValueStore, listEntriesByPrefix } from './types'
 
 /**
  * 推敲の判断（COT-40・直す／このまま）の永続化。演出譜（stagingRepository.ts）の写し。
@@ -63,9 +63,8 @@ export class ProofreadRepository {
 
   /** 全件（同期の収集・バックアップ用）。 */
   async list(): Promise<ProofreadRecord[]> {
-    const keys = await this.store.keys(PREFIX)
-    const rows = await Promise.all(keys.map(async (k) => parse(await this.store.get<unknown>(k))))
-    return rows.filter((r): r is ProofreadRecord => r != null)
+    const entries = await listEntriesByPrefix<unknown>(this.store, PREFIX)
+    return entries.map(({ value }) => parse(value)).filter((r): r is ProofreadRecord => r != null)
   }
 
   /**
@@ -74,13 +73,11 @@ export class ProofreadRepository {
    * 「端末で消した」と受け取り、ほかの端末の判断まで消してしまう。
    */
   async listRaw(): Promise<{ id: string; raw: unknown }[]> {
-    const keys = await this.store.keys(PREFIX)
-    return Promise.all(
-      keys.map(async (k) => ({
-        id: k.slice(PREFIX.length),
-        raw: await this.store.get<unknown>(k),
-      })),
-    )
+    const entries = await listEntriesByPrefix<unknown>(this.store, PREFIX)
+    return entries.map(({ key, value }) => ({
+      id: key.slice(PREFIX.length),
+      raw: value,
+    }))
   }
 
   /** 全置換する（クラウド／ローカル両バックアップの復元用・既存を消してから書き込む）。 */

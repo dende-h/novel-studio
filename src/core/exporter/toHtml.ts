@@ -36,6 +36,17 @@ export function wrapTcy(escaped: string): string {
 }
 
 /**
+ * 段落ごとの HTML 文字列配列を返す（ライブプレビューの前後一致差分更新用）。
+ */
+export function blocksToHtmlList(
+  blocks: Block[],
+  resolvedNames?: Set<string>,
+  showIllustrations = false,
+): string[] {
+  return blocks.map((b) => blockToHtml(b, resolvedNames, showIllustrations))
+}
+
+/**
  * @param resolvedNames 解決済み @参照名の集合。
  *   - 指定あり（プレビュー）: ref を `<span class="ref">`（解決）/ `ref ref--unresolved`（未解決）で描画。
  *   - 未指定（EPUB 等）: ref は名前のプレーンテキストへ degrade（リンク化しない）。辞書非依存を保つ。
@@ -45,7 +56,7 @@ export function blocksToHtml(
   resolvedNames?: Set<string>,
   showIllustrations = false,
 ): string {
-  return blocks.map((b) => blockToHtml(b, resolvedNames, showIllustrations)).join('')
+  return blocksToHtmlList(blocks, resolvedNames, showIllustrations).join('')
 }
 
 /** inline 列だけを HTML 化する（マークダウンプレビュー等、段落を自前で組む呼び出し側用）。 */

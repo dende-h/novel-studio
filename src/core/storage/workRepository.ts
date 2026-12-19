@@ -1,6 +1,6 @@
 import { type Work, type WorkPlatform, WorkSchema } from '../schema'
 import { countWorkChars } from '../stats'
-import type { KeyValueStore } from './types'
+import { type KeyValueStore, listEntriesByPrefix } from './types'
 
 /**
  * Work の永続化リポジトリ。KeyValueStore 上に `work:<id>` で保存し、
@@ -53,6 +53,25 @@ export interface TrashSummary {
   coverImage?: string
 }
 
+/** Work から一覧表示用の要約（WorkSummary）を作る。 */
+export function workSummaryOf(parsed: Work): WorkSummary {
+  return {
+    id: parsed.id,
+    title: parsed.title,
+    episodeCount: parsed.episodes.length,
+    charCount: countWorkChars(parsed),
+    author: parsed.author,
+    description: parsed.description,
+    synopsis: parsed.synopsis,
+    updatedAt: parsed.updatedAt,
+    coverImage: parsed.coverImage,
+    format: parsed.format,
+    platform: parsed.platform,
+    groveWorkId: parsed.groveWorkId,
+    groveSyncedAt: parsed.groveSyncedAt,
+  }
+}
+
 export class WorkRepository {
   constructor(private store: KeyValueStore) {}
 
@@ -66,26 +85,8 @@ export class WorkRepository {
   }
 
   async listWorks(): Promise<WorkSummary[]> {
-    const keys = await this.store.keys('work:')
-    const works = await Promise.all(keys.map((k) => this.store.get(k)))
-    return works.map((w) => {
-      const parsed = WorkSchema.parse(w)
-      return {
-        id: parsed.id,
-        title: parsed.title,
-        episodeCount: parsed.episodes.length,
-        charCount: countWorkChars(parsed),
-        author: parsed.author,
-        description: parsed.description,
-        synopsis: parsed.synopsis,
-        updatedAt: parsed.updatedAt,
-        coverImage: parsed.coverImage,
-        format: parsed.format,
-        platform: parsed.platform,
-        groveWorkId: parsed.groveWorkId,
-        groveSyncedAt: parsed.groveSyncedAt,
-      }
-    })
+    const entries = await listEntriesByPrefix<unknown>(this.store, 'work:')
+    return entries.map(({ value }) => workSummaryOf(WorkSchema.parse(value)))
   }
 
   async deleteWork(id: string): Promise<void> {
@@ -94,36 +95,29 @@ export class WorkRepository {
 
   /** 全作品を本体つきで取得（全体バックアップ用）。 */
   async listWorksFull(): Promise<Work[]> {
-    const keys = await this.store.keys('work:')
-    const works = await Promise.all(keys.map((k) => this.store.get(k)))
-    return works.map((w) => WorkSchema.parse(w))
+    const entries = await listEntriesByPrefix<unknown>(this.store, 'work:')
+    return entries.map(({ value }) => WorkSchema.parse(value))
   }
 
   /** 全作品を生のまま取得（同期のハッシュキャッシュ用。スキーマ検証と破損除外は呼び出し側で行う）。 */
   async listWorksRaw(): Promise<Array<{ id: string; raw: unknown }>> {
-    const keys = await this.store.keys('work:')
-    const works = await Promise.all(keys.map((k) => this.store.get(k)))
-    return keys
-      .map((k, i) => ({ id: k.slice('work:'.length), raw: works[i] }))
-      .filter((entry) => entry.raw !== undefined)
+    const entries = await listEntriesByPrefix<unknown>(this.store, 'work:')
+    return entries.map(({ key, value }) => ({ id: key.slice('work:'.length), raw: value }))
   }
 
   /** ゴミ箱を本体つきで取得（全体バックアップ用）。 */
   async listTrashFull(): Promise<Array<{ work: Work; trashedAt: number }>> {
-    const keys = await this.store.keys('trash:')
-    const records = await Promise.all(keys.map((k) => this.store.get<TrashedRecord>(k)))
-    return records
-      .filter((r): r is TrashedRecord => r !== undefined)
-      .map((r) => ({ work: WorkSchema.parse(r.work), trashedAt: r.trashedAt }))
+    const entries = await listEntriesByPrefix<TrashedRecord>(this.store, 'trash:')
+    return entries.map(({ value: r }) => ({
+      work: WorkSchema.parse(r.work),
+      trashedAt: r.trashedAt,
+    }))
   }
 
   /** ゴミ箱を生のまま取得（同期のハッシュキャッシュ用）。 */
   async listTrashRaw(): Promise<Array<{ id: string; raw: unknown }>> {
-    const keys = await this.store.keys('trash:')
-    const records = await Promise.all(keys.map((k) => this.store.get(k)))
-    return keys
-      .map((k, i) => ({ id: k.slice('trash:'.length), raw: records[i] }))
-      .filter((entry) => entry.raw !== undefined)
+    const entries = await listEntriesByPrefix<unknown>(this.store, 'trash:')
+    return entries.map(({ key, value }) => ({ id: key.slice('trash:'.length), raw: value }))
   }
 
   /**
@@ -158,21 +152,18 @@ export class WorkRepository {
 
   /** ゴミ箱の一覧（要約）。listWorks とは独立。 */
   async listTrash(): Promise<TrashSummary[]> {
-    const keys = await this.store.keys('trash:')
-    const records = await Promise.all(keys.map((k) => this.store.get<TrashedRecord>(k)))
-    return records
-      .filter((r): r is TrashedRecord => r !== undefined)
-      .map((r) => {
-        const parsed = WorkSchema.parse(r.work)
-        return {
-          id: parsed.id,
-          title: parsed.title,
-          episodeCount: parsed.episodes.length,
-          charCount: countWorkChars(parsed),
-          trashedAt: r.trashedAt,
-          coverImage: parsed.coverImage,
-        }
-      })
+    const entries = await listEntriesByPrefix<TrashedRecord>(this.store, 'trash:')
+    return entries.map(({ value: r }) => {
+      const parsed = WorkSchema.parse(r.work)
+      return {
+        id: parsed.id,
+        title: parsed.title,
+        episodeCount: parsed.episodes.length,
+        charCount: countWorkChars(parsed),
+        trashedAt: r.trashedAt,
+        coverImage: parsed.coverImage,
+      }
+    })
   }
 
   /** ゴミ箱から復元（trashed → active）。復元した Work を返す。無ければ undefined。 */

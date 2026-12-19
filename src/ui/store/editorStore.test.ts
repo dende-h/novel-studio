@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseEpisodeBody } from '../../core/parser/parseNotation'
 import { ProfileRepository } from '../../core/profile'
 import { illustrationFileTag } from '../../core/sites/illustrations'
@@ -1335,4 +1335,37 @@ it('15分の境界で変更を記録し、手動保存・名前・復元前の�
   expect(store.getSnapshot().snapshots.find((s) => s.id === manual.id)?.name).toBe('初稿')
   const backup = store.getSnapshot().snapshots.find((s) => s.origin === 'safety')
   expect(JSON.stringify(backup)).toContain('まだ保存していない朝')
+})
+
+it('save は他作品を全件再読込せず、開いている作品の workList 要約だけをインメモリ更新する', async () => {
+  let n = 0
+  let clock = 100
+  const kv = new MemoryStore()
+  const repo = new WorkRepository(kv)
+  const store = createEditorStore({
+    repo,
+    snapshotRepo: new SnapshotRepository(kv),
+    profileRepo: new ProfileRepository(kv),
+    activityRepo: new ActivityRepository(kv),
+    genId: () => `id${++n}`,
+    now: () => ++clock,
+    snapshotMinIntervalMs: 900_000,
+    trashTtlMs: Number.MAX_SAFE_INTEGER,
+  })
+  await store.createWork('古い作')
+  await store.createWork('新しい作')
+  const olderWork = store.getSnapshot().workList[1]
+  if (!olderWork) throw new Error('workList に古い作がありません')
+  await store.openWork(olderWork.id)
+  await store.createEpisode('第一話')
+
+  const listSpy = vi.spyOn(repo, 'listWorks')
+  store.setDraft('あいうえお')
+  await store.save()
+
+  expect(listSpy).not.toHaveBeenCalled()
+  const list = store.getSnapshot().workList
+  expect(list[0]?.title).toBe('古い作')
+  expect(list[0]?.charCount).toBe(5)
+  expect(list[1]?.title).toBe('新しい作')
 })

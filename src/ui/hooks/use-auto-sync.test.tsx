@@ -184,4 +184,44 @@ describe('useAutoSync のトリガ', () => {
     act(() => vi.advanceTimersByTime(1_500))
     expect(reconcile).toHaveBeenCalledTimes(1)
   })
+
+  it('自動保存後に打鍵を再開している間は同期を先送りし、手が止まってから reconcile する', () => {
+    const uiListeners = new Set<() => void>()
+    const persistListeners = new Set<() => void>()
+    let dirtyDraft = false
+    const store = {
+      getSnapshot: () => ({ dirty: dirtyDraft }),
+      subscribe: (l: () => void) => {
+        uiListeners.add(l)
+        return () => uiListeners.delete(l)
+      },
+      subscribePersist: (l: () => void) => {
+        persistListeners.add(l)
+        return () => persistListeners.delete(l)
+      },
+    } as unknown as EditorStore
+    const { service, reconcile } = makeService()
+    renderHook(() => useAutoSync(store, service, true))
+    reconcile.mockClear()
+
+    // 自動保存の直後に次の文を打ち始めた状態（dirty=true）
+    act(() => {
+      for (const l of persistListeners) l()
+    })
+    act(() => vi.advanceTimersByTime(500))
+    dirtyDraft = true
+    act(() => {
+      for (const l of uiListeners) l()
+    })
+    act(() => vi.advanceTimersByTime(3_000))
+    expect(reconcile).not.toHaveBeenCalled()
+
+    // 打鍵が止まって保存され（dirty=false）、1.5 秒後にまとめて reconcile する
+    dirtyDraft = false
+    act(() => {
+      for (const l of persistListeners) l()
+    })
+    act(() => vi.advanceTimersByTime(1_500))
+    expect(reconcile).toHaveBeenCalledTimes(1)
+  })
 })

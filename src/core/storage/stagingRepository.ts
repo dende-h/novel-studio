@@ -1,5 +1,5 @@
 import type { Staging } from '../game'
-import type { KeyValueStore } from './types'
+import { type KeyValueStore, listEntriesByPrefix } from './types'
 
 /**
  * 演出譜（サウンドノベルの Staging・07-novel-game.md §2.4）の永続化。
@@ -64,9 +64,8 @@ export class StagingRepository {
 
   /** 全件（同期の収集・バックアップ用）。 */
   async list(): Promise<Staging[]> {
-    const keys = await this.store.keys(PREFIX)
-    const rows = await Promise.all(keys.map((k) => this.store.get<Staging>(k)))
-    return rows.filter((r): r is Staging => r != null)
+    const entries = await listEntriesByPrefix<Staging>(this.store, PREFIX)
+    return entries.map(({ value }) => value)
   }
 
   /** 全置換する（クラウド復元用・既存を消してから書き込む）。 */

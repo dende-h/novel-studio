@@ -1,5 +1,5 @@
 import { type IdeaNote, normalizeIdeaText, sortIdeasByNewest } from '../idea'
-import type { KeyValueStore } from './types'
+import { type KeyValueStore, listEntriesByPrefix } from './types'
 
 /**
  * ネタ帳（アイデアの受け皿）の永続化。KeyValueStore に `idea:<id>` で 1 メモ 1 レコードを持つ。
@@ -56,9 +56,8 @@ export class IdeaRepository {
 
   /** 全メモ（新しい順）。 */
   async list(): Promise<IdeaNote[]> {
-    const keys = await this.store.keys(PREFIX)
-    const rows = await Promise.all(keys.map((k) => this.store.get<IdeaNote>(k)))
-    return sortIdeasByNewest(rows.filter((r): r is IdeaNote => r != null))
+    const entries = await listEntriesByPrefix<IdeaNote>(this.store, PREFIX)
+    return sortIdeasByNewest(entries.map(({ value }) => value))
   }
 
   /** ネタ帳を全置換する（クラウド復元用・既存を消してから書き込む）。 */

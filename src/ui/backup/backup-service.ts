@@ -115,7 +115,13 @@ export function createBackupService(deps: BackupDeps): BackupService {
       // 未取り込みの AI 編集があるときはサーバが拒否する（'ai_edit_pending'）。
       // 呼び出し側はそれを見て「AI の変更が待っています」と知らせる。
       try {
-        return await deps.putLiveRemote(serializeBackup(await deps.gather(), deps.now()))
+        const snapshot = await deps.gather()
+        // 全作品の収集直後に一度イベントループへ譲り、続けて走る JSON.stringify と合わせて
+        // 長時間メインスレッドを塞がないようにする。
+        if (typeof window !== 'undefined') {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        }
+        return await deps.putLiveRemote(serializeBackup(snapshot, deps.now()))
       } catch {
         return 'failed'
       }
@@ -171,20 +177,49 @@ export function createLocalBackupIO(): Pick<BackupDeps, 'gather' | 'replaceAll'>
   const gameAssetRepo = new GameAssetRepository(store)
   const syncBases = new SyncBaseRepository(store)
   return {
-    gather: async () => ({
-      works: await repo.listWorksFull(),
-      trash: await repo.listTrashFull(),
-      profile: await profileRepo.get(),
-      activity: await activityRepo.list(),
-      ideas: await ideaRepo.list(),
-      structures: await structureRepo.list(),
-      plots: await plotRepo.list(),
-      stagings: await stagingRepo.list(),
-      proofreads: await proofreadRepo.list(),
-      nameDismissals: await nameDismissalRepo.list(),
-      proofreadRules: await proofreadRulesRepo.list(),
-      gameAssets: await gameAssetRepo.list(),
-    }),
+    gather: async () => {
+      const [
+        works,
+        trash,
+        profile,
+        activity,
+        ideas,
+        structures,
+        plots,
+        stagings,
+        proofreads,
+        nameDismissals,
+        proofreadRules,
+        gameAssets,
+      ] = await Promise.all([
+        repo.listWorksFull(),
+        repo.listTrashFull(),
+        profileRepo.get(),
+        activityRepo.list(),
+        ideaRepo.list(),
+        structureRepo.list(),
+        plotRepo.list(),
+        stagingRepo.list(),
+        proofreadRepo.list(),
+        nameDismissalRepo.list(),
+        proofreadRulesRepo.list(),
+        gameAssetRepo.list(),
+      ])
+      return {
+        works,
+        trash,
+        profile,
+        activity,
+        ideas,
+        structures,
+        plots,
+        stagings,
+        proofreads,
+        nameDismissals,
+        proofreadRules,
+        gameAssets,
+      }
+    },
     // 全置換は自動同期と**排他**で行う（sync-gate）。同期は 5〜10 秒おきに走るので、
     // 置換の最中に走っている reconcile が base を書き戻すと、base 全消しの意味が消えて
     // 次の同期が「base はあるのにローカルに無い」＝削除済みと誤認し、サーバから purge

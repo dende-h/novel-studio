@@ -1,5 +1,5 @@
 import { type ProofreadRules, ProofreadRulesSchema } from '../proofread/work-rules'
-import type { KeyValueStore } from './types'
+import { type KeyValueStore, listEntriesByPrefix } from './types'
 
 /**
  * 推敲の作品の決まり（COT-62・例外・表記の好み・提案しない言葉）の永続化。外した語（nameDismissalRepository.ts）の写し。
@@ -50,9 +50,8 @@ export class ProofreadRulesRepository {
 
   /** 全件（同期の収集・バックアップ用）。 */
   async list(): Promise<ProofreadRules[]> {
-    const keys = await this.store.keys(PREFIX)
-    const rows = await Promise.all(keys.map(async (k) => parse(await this.store.get<unknown>(k))))
-    return rows.filter((r): r is ProofreadRules => r != null)
+    const entries = await listEntriesByPrefix<unknown>(this.store, PREFIX)
+    return entries.map(({ value }) => parse(value)).filter((r): r is ProofreadRules => r != null)
   }
 
   /**
@@ -60,13 +59,11 @@ export class ProofreadRulesRepository {
    * 同期側は「判断保留（masked）」に回せる（ProofreadRepository.listRaw と同じ理由）。
    */
   async listRaw(): Promise<{ id: string; raw: unknown }[]> {
-    const keys = await this.store.keys(PREFIX)
-    return Promise.all(
-      keys.map(async (k) => ({
-        id: k.slice(PREFIX.length),
-        raw: await this.store.get<unknown>(k),
-      })),
-    )
+    const entries = await listEntriesByPrefix<unknown>(this.store, PREFIX)
+    return entries.map(({ key, value }) => ({
+      id: key.slice(PREFIX.length),
+      raw: value,
+    }))
   }
 
   /** 全置換する（クラウド／ローカル両バックアップの復元用・既存を消してから書き込む）。 */
