@@ -1,4 +1,4 @@
-import type { KeyValueStore } from '../storage/types'
+import { type KeyValueStore, listEntriesByPrefix } from '../storage/types'
 import type { SyncBase } from './types'
 
 /**
@@ -17,9 +17,8 @@ export class SyncBaseRepository {
   }
 
   async list(): Promise<SyncBase[]> {
-    const keys = await this.store.keys('syncbase:')
-    const records = await Promise.all(keys.map((k) => this.store.get<SyncBase>(k)))
-    return records.filter((r): r is SyncBase => r !== undefined)
+    const entries = await listEntriesByPrefix<SyncBase>(this.store, 'syncbase:')
+    return entries.map(({ value }) => value)
   }
 
   async set(base: SyncBase): Promise<void> {

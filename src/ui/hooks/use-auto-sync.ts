@@ -8,6 +8,8 @@ import { subscribeSyncTouch } from '@/ui/sync/sync-touch'
 /** 編集が止まってから push（reconcile）するまでの猶予。素早くタブを閉じても取り残さない
  * よう短く取る（閉じる直前の flush＋keepalive 送信も別途ある）。 */
 const COALESCE_MS = 1_500
+/** 執筆中（未保存の打鍵継続中）に同期の先送りを許す上限。長時間の連続執筆でも取り残さない。 */
+const MAX_TYPING_DEFER_MS = 20_000
 /**
  * 軽量ポーリング（service.poll()）の間隔。バースト中＝アプリを開いた・画面遷移した・
  * フォアグラウンドへ戻った直後だけ 5 秒に上げ、それ以外は 10 秒に落とす。
@@ -51,6 +53,7 @@ export function useAutoSync(
 ): void {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dirty = useRef(false)
+  const dirtySince = useRef<number | null>(null)
   const lastRunAt = useRef(0)
   const lastFullAt = useRef(0)
   const burstUntil = useRef(0)
@@ -60,6 +63,9 @@ export function useAutoSync(
 
   useEffect(() => {
     if (!service || !enabled) return
+
+    const isActivelyTyping = () =>
+      typeof store.getSnapshot === 'function' && Boolean(store.getSnapshot().dirty)
 
     publishSyncStatus({ enabled: true })
     // 追走・再試行を含む全実行の結果をここで拾う（reconcile() の戻り値だけだと取りこぼす）。
@@ -74,6 +80,7 @@ export function useAutoSync(
     )
     const run = () => {
       dirty.current = false
+      dirtySince.current = null
       lastRunAt.current = Date.now()
       lastFullAt.current = Date.now()
       void service.reconcile()
@@ -81,6 +88,8 @@ export function useAutoSync(
     // 軽量チェック：世代が動いたときだけ本同期。5 分に 1 回は完全同期で取り残しを回収する。
     const runPoll = () => {
       if (Date.now() - lastFullAt.current >= FULL_SYNC_MS) {
+        // 打鍵の最中（未保存下書きあり）に 5 分同期を割り込ませず、次の静止へ譲る。
+        if (isActivelyTyping()) return
         run()
         return
       }
@@ -94,15 +103,35 @@ export function useAutoSync(
         timer.current = null
       }
     }
-    const flush = () => {
+    const remainingDeferMs = () =>
+      dirtySince.current === null
+        ? MAX_TYPING_DEFER_MS
+        : MAX_TYPING_DEFER_MS - (Date.now() - dirtySince.current)
+    const flush = (force = false) => {
       if (!dirty.current) return
       clear()
+      if (!force && isActivelyTyping()) {
+        const cap = remainingDeferMs()
+        if (cap > 0) {
+          timer.current = setTimeout(() => flush(false), Math.min(COALESCE_MS, cap))
+          return
+        }
+      }
       run()
     }
     const schedule = () => {
       dirty.current = true
+      dirtySince.current ??= Date.now()
       clear()
-      timer.current = setTimeout(flush, COALESCE_MS)
+      timer.current = setTimeout(() => flush(false), COALESCE_MS)
+    }
+    // 自動保存の直後にすぐ次の文を書き始めた場合は、打鍵の途中に同期を割り込ませず少し先送りする。
+    const deferIfTyping = () => {
+      if (!dirty.current || !isActivelyTyping()) return
+      const cap = remainingDeferMs()
+      if (cap <= 0) return
+      clear()
+      timer.current = setTimeout(() => flush(false), Math.min(COALESCE_MS, cap))
     }
     // フォアグラウンド復帰・focus・画面遷移＝「端末を切り替えた直後」の代表例。
     // バーストを張り直し、前回から間が空いていれば即 poll する（連打は 5 秒で間引く）。
@@ -112,11 +141,12 @@ export function useAutoSync(
     }
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
-        flush()
+        flush(true)
         return
       }
       attention()
     }
+    const onPageHide = () => flush(true)
     // デスクトップで 2 窓を並べて切り替えたとき等は visibility が変わらず focus だけ来る。
     const onFocus = () => attention()
     // 定期 poll：非表示のタブでは走らせない（hidden 中の変更は復帰時の onVisibility が拾う）。
@@ -133,15 +163,18 @@ export function useAutoSync(
     const unsub = store.subscribePersist
       ? store.subscribePersist(schedule)
       : store.subscribe(schedule)
+    // 永続化後の未送信分がある間に打鍵が再開されたときだけタイマーを後ろへ逃がす。
+    const unsubTyping = store.subscribePersist ? store.subscribe(deferIfTyping) : () => {}
     // 構造・ネタ帳の編集は store を通らないため、専用シグナル（sync-touch）でも coalesce を張る。
     const unsubTouch = subscribeSyncTouch(schedule)
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('focus', onFocus)
-    window.addEventListener('pagehide', flush)
+    window.addEventListener('pagehide', onPageHide)
     const poll = setInterval(onPoll, POLL_FAST_MS)
 
     return () => {
       unsub()
+      unsubTyping()
       unsubTouch()
       unsubSummary()
       unsubRunning()
@@ -149,9 +182,9 @@ export function useAutoSync(
       runPollRef.current = null
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('focus', onFocus)
-      window.removeEventListener('pagehide', flush)
+      window.removeEventListener('pagehide', onPageHide)
       clearInterval(poll)
-      flush() // 無効化/アンマウント時にも未送信分を送る
+      flush(true) // 無効化/アンマウント時にも未送信分を送る
       clear()
     }
   }, [store, service, enabled])

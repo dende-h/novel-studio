@@ -293,12 +293,23 @@ export function createSyncService(deps: SyncDeps): SyncService {
     const seenCacheKeys = new Set<string>()
     const maskedIds = new Set<string>()
 
+    // 作品・設定件数が多いときに JSON.stringify / Zod 検証がメインスレッドを占有しないよう、
+    // ブラウザ実行時は 8ms を超えたらイベントループへ制御を戻して打鍵や描画を優先させる。
+    let sliceStart = typeof performance !== 'undefined' ? performance.now() : 0
+    const yieldIfNeeded = async () => {
+      if (typeof window === 'undefined' || typeof performance === 'undefined') return
+      if (performance.now() - sliceStart < 8) return
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      sliceStart = performance.now()
+    }
+
     const resolveCached = async (
       cacheKey: string,
       syncId: string,
       raw: unknown,
       serialize: () => { str: string; updatedAt: number; trashedAt?: number },
     ): Promise<{ hash: string; updatedAt: number; trashedAt?: number }> => {
+      await yieldIfNeeded()
       seenCacheKeys.add(cacheKey)
       const rawDigest = await sha256Hex(JSON.stringify(raw))
       const cached = hashCache.get(cacheKey)
@@ -310,6 +321,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
           trashedAt: cached.trashedAt,
         }
       }
+      await yieldIfNeeded()
       const { str, updatedAt, trashedAt } = serialize()
       const canonicalHash = await sha256Hex(str)
       canon.set(syncId, str)
@@ -1129,11 +1141,12 @@ export function createSyncService(deps: SyncDeps): SyncService {
         .catch(() => null) // 想定外の失敗も飲み込み、次のトリガで再試行（オフライン耐性と同線）
         .finally(() => {
           inFlight = null
-          setRunning(false)
           if (rerunRequested) {
             rerunRequested = false
             void service.reconcile()
+            return
           }
+          setRunning(false)
         })
       return inFlight
     },

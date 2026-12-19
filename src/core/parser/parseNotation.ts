@@ -16,8 +16,10 @@ import type { Block, Inline, RefChild } from '../schema'
 
 // 自動ルビ（パイプ省略）の親文字に許す漢字レンジ
 const KANJI = '\\p{Script=Han}々〆ヵヶ'
-const AUTO_RUBY_RE = new RegExp(`^([${KANJI}]+)《([^《》]+)》`, 'u')
+const AUTO_RUBY_STICKY_RE = new RegExp(`([${KANJI}]+)《([^《》]+)》`, 'uy')
 const ALL_KANJI_RE = new RegExp(`^[${KANJI}]+$`, 'u')
+// 記法の開始文字が 1 文字も無い平文行を O(1) で判定する高速パス。
+const HAS_NOTATION_RE = /[《｜|[\\]/
 
 /**
  * ルビを書くときに親文字の前へ `｜` が必要か。
@@ -81,40 +83,50 @@ export function parseInlines(line: string): Inline[] {
 type ScanTrace = (inline: Inline, sourceStart: number | null) => void
 
 function scanInlines(line: string, allowRef: boolean, trace?: ScanTrace): Inline[] {
+  if (line === '') return []
+  // 記法の記号が 1 文字も無い平文行（小説の大半）は文字走査を丸ごと省く。
+  if (!HAS_NOTATION_RE.test(line)) {
+    const plain: Inline = { type: 'text', text: line }
+    trace?.(plain, 0)
+    return [plain]
+  }
+  const hasOpenRuby = line.includes('《')
   const inlines: Inline[] = []
-  let buf = ''
-  let bufStart = 0
+  let bufStart = -1
   const emit = (inline: Inline, sourceStart: number | null) => {
     const previous = inlines.at(-1)
     if (!trace && previous?.type === 'text' && inline.type === 'text') previous.text += inline.text
     else inlines.push(inline)
     trace?.(inline, sourceStart)
   }
-  const flush = () => {
-    if (buf) {
-      emit({ type: 'text', text: buf }, bufStart)
-      buf = ''
+  const flush = (end: number) => {
+    if (bufStart !== -1 && end > bufStart) {
+      emit({ type: 'text', text: line.slice(bufStart, end) }, bufStart)
+      bufStart = -1
     }
   }
 
   let i = 0
   while (i < line.length) {
     // 正本へ取り込んだ地の文の記号を記法として読み替えず、そのまま復元する。
-    const escaped = line[i + 2]
-    if (line.startsWith('\\!', i) && escaped && '\\《｜|['.includes(escaped)) {
-      flush()
-      emit({ type: 'text', text: escaped }, i + 2)
-      i += 3
-      continue
+    const ch = line[i]
+    if (ch === '\\' && line[i + 1] === '!') {
+      const escaped = line[i + 2]
+      if (escaped && '\\《｜|['.includes(escaped)) {
+        flush(i)
+        emit({ type: 'text', text: escaped }, i + 2)
+        i += 3
+        continue
+      }
     }
 
     // @参照: [[名前]]（P1）。区切りは ]] または行末。前後 trim（半角/全角空白）。
     // 中身の存在に関わらず常に ref（未終端・空も ref 化）。中身はルビ・傍点だけ解釈する。
-    if (allowRef && line.startsWith('[[', i)) {
+    if (allowRef && ch === '[' && line[i + 1] === '[') {
       const end = line.indexOf(']]', i + 2)
       const inner = (end === -1 ? line.slice(i + 2) : line.slice(i + 2, end)).trim()
       const children = parseRefChildren(inner)
-      flush()
+      flush(i)
       // 装飾が無い ref は children を持たせない（従来データと同形＝差分を作らない）。
       emit(
         children.every((c) => c.type === 'text') ? { type: 'ref', name: inner } : refOf(children),
@@ -125,13 +137,13 @@ function scanInlines(line: string, allowRef: boolean, trace?: ScanTrace): Inline
     }
 
     // 傍点: 《《 ... 》》
-    if (line.startsWith('《《', i)) {
+    if (ch === '《' && line[i + 1] === '《') {
       const end = line.indexOf('》》', i + 2)
       if (end !== -1) {
         const inner = line.slice(i + 2, end)
         // 傍点で ref を囲んだ形（《《[[言葉]]》》）は ref を外側へ持ち上げて正規化する。
         const refInner = allowRef ? soleRefInner(inner) : null
-        flush()
+        flush(i)
         emit(
           refInner === null
             ? { type: 'emphasisDots', text: inner }
@@ -146,16 +158,16 @@ function scanInlines(line: string, allowRef: boolean, trace?: ScanTrace): Inline
     }
 
     // 明示ルビ: ｜base《reading》 / |base《reading》
-    if (line[i] === '｜' || line[i] === '|') {
+    if (ch === '｜' || ch === '|') {
       const open = line.indexOf('《', i + 1)
       const close = open === -1 ? -1 : line.indexOf('》', open + 1)
-      const intervening = line.slice(i + 1, open)
+      const intervening = open > i + 1 ? line.slice(i + 1, open) : ''
       if (open > i + 1 && close > open + 1 && !/\\!|[｜|]/.test(intervening)) {
-        const base = line.slice(i + 1, open)
+        const base = intervening
         const reading = line.slice(open + 1, close)
         // ルビで ref を囲んだ形（｜[[言葉]]《ことば》）も ref を外側へ持ち上げる。
         const refInner = allowRef ? soleRefInner(base) : null
-        flush()
+        flush(i)
         emit(
           refInner === null
             ? { type: 'ruby', base, reading }
@@ -169,20 +181,22 @@ function scanInlines(line: string, allowRef: boolean, trace?: ScanTrace): Inline
       }
     }
 
-    // 自動ルビ: <漢字列>《reading》
-    const auto = AUTO_RUBY_RE.exec(line.slice(i))
-    if (auto) {
-      flush()
-      emit({ type: 'ruby', base: auto[1] as string, reading: auto[2] as string }, i)
-      i += auto[0].length
-      continue
+    // 自動ルビ: <漢字列>《reading》（sticky 正規表現で slice せずに先頭一致を調べる）
+    if (hasOpenRuby) {
+      AUTO_RUBY_STICKY_RE.lastIndex = i
+      const auto = AUTO_RUBY_STICKY_RE.exec(line)
+      if (auto) {
+        flush(i)
+        emit({ type: 'ruby', base: auto[1] as string, reading: auto[2] as string }, i)
+        i += auto[0].length
+        continue
+      }
     }
 
-    if (!buf) bufStart = i
-    buf += line[i]
+    if (bufStart === -1) bufStart = i
     i++
   }
-  flush()
+  flush(line.length)
   return inlines
 }
 

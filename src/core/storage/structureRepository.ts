@@ -1,5 +1,5 @@
 import { emptyStructure, type Structure, type StructureKind } from '../structure'
-import type { KeyValueStore } from './types'
+import { type KeyValueStore, listEntriesByPrefix } from './types'
 
 /**
  * 構造レイヤー（アウトライン／相関図／マインドマップ）の永続化。
@@ -71,9 +71,8 @@ export class StructureRepository {
 
   /** 全構造（バックアップ用）。 */
   async list(): Promise<Structure[]> {
-    const keys = await this.store.keys(PREFIX)
-    const rows = await Promise.all(keys.map((k) => this.store.get<Structure>(k)))
-    return rows.filter((r): r is Structure => r != null)
+    const entries = await listEntriesByPrefix<Structure>(this.store, PREFIX)
+    return entries.map(({ value }) => value)
   }
 
   /** 全置換する（クラウド復元用・既存を消してから書き込む）。 */

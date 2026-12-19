@@ -1,5 +1,5 @@
 import { createPlotFromTemplate, normalizePlot, type Plot, type PlotTemplate } from '../plot'
-import type { KeyValueStore } from './types'
+import { type KeyValueStore, listEntriesByPrefix } from './types'
 
 /**
  * プロットの永続化。KeyValueStore に `plot:<id>` で 1 プロット 1 レコードを持つ。純ローカル。
@@ -76,9 +76,8 @@ export class PlotRepository {
 
   /** 全プロット（バックアップ用）。 */
   async list(): Promise<Plot[]> {
-    const keys = await this.store.keys(PREFIX)
-    const rows = await Promise.all(keys.map((k) => this.store.get<Plot>(k)))
-    return rows.filter((r): r is Plot => r != null).map(normalizePlot)
+    const entries = await listEntriesByPrefix<Plot>(this.store, PREFIX)
+    return entries.map(({ value }) => normalizePlot(value))
   }
 
   /** 全置換する（クラウド復元用・既存を消してから書き込む）。 */

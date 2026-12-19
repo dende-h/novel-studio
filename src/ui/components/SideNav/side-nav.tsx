@@ -27,7 +27,7 @@ import {
   UserRound,
   Waypoints,
 } from 'lucide-react'
-import { type ComponentType, useEffect, useState } from 'react'
+import { type ComponentType, memo, useEffect, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { PLATFORM_ORIGIN } from '@/ui/_api/publish'
 import { coverTone } from '@/ui/_utils/cover-tone'
@@ -341,7 +341,7 @@ function ManuscriptHeader({
 }
 
 /** 作品/話のナビゲーション（ライブラリ・エディタ共通の 248px サイドバー）。 */
-export function SideNav({
+export const SideNav = memo(function SideNav({
   active,
   onNavigateCollection,
   onNavigateImport,
@@ -1002,4 +1002,4 @@ export function SideNav({
       </div>
     </nav>
   )
-}
+})

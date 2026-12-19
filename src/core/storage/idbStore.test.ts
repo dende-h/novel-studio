@@ -27,8 +27,22 @@ describe('IdbStore（KeyValueStore contract / IndexedDB）', () => {
     const s = fresh()
     await s.set('work:1', 1)
     await s.set('work:2', 2)
+    await s.set('work;other', 9)
     await s.set('ep:1', 3)
     expect((await s.keys('work:')).sort()).toEqual(['work:1', 'work:2'])
+  })
+
+  it('getByPrefix(prefix) で前方一致のキーと値を一括取得する', async () => {
+    const s = fresh()
+    await s.set('work:1', { title: '第一作' })
+    await s.set('work:2', { title: '第二作' })
+    await s.set('work;other', { title: '別範囲' })
+    await s.set('trash:1', { title: 'ゴミ箱' })
+    const entries = await s.getByPrefix<{ title: string }>('work:')
+    expect(entries).toEqual([
+      { key: 'work:1', value: { title: '第一作' } },
+      { key: 'work:2', value: { title: '第二作' } },
+    ])
   })
 
   it('keys() は全件', async () => {

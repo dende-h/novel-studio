@@ -60,8 +60,47 @@ export class IdbStore implements KeyValueStore {
   }
 
   async keys(prefix?: string): Promise<string[]> {
-    const keys = await this.tx<IDBValidKey[]>('readonly', (s) => s.getAllKeys())
+    const range = prefix ? prefixKeyRange(prefix) : undefined
+    const keys = await this.tx<IDBValidKey[]>('readonly', (s) =>
+      range ? s.getAllKeys(range) : s.getAllKeys(),
+    )
     const strs = keys.map(String)
-    return prefix ? strs.filter((k) => k.startsWith(prefix)) : strs
+    return prefix && !range ? strs.filter((k) => k.startsWith(prefix)) : strs
   }
+
+  async getByPrefix<T>(prefix: string): Promise<Array<{ key: string; value: T }>> {
+    const db = await this.open()
+    const range = prefixKeyRange(prefix)
+    return new Promise<Array<{ key: string; value: T }>>((resolve, reject) => {
+      const tx = db.transaction(this.storeName, 'readonly')
+      const store = tx.objectStore(this.storeName)
+      const keysReq = range ? store.getAllKeys(range) : store.getAllKeys()
+      const valsReq = range ? store.getAll(range) : store.getAll()
+      tx.oncomplete = () => {
+        const keys = keysReq.result
+        const vals = valsReq.result
+        const out: Array<{ key: string; value: T }> = []
+        for (let i = 0; i < keys.length; i++) {
+          const key = String(keys[i])
+          if (!range && !key.startsWith(prefix)) continue
+          const value = vals[i] as T | undefined
+          if (value !== undefined) out.push({ key, value })
+        }
+        resolve(out)
+      }
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'))
+      tx.onerror = () => reject(tx.error ?? keysReq.error ?? valsReq.error)
+      keysReq.onerror = () => reject(keysReq.error)
+      valsReq.onerror = () => reject(valsReq.error)
+    })
+  }
+}
+
+/** プレフィックス一致を厳密に表す IndexedDB キー範囲（`[prefix, nextPrefix)`）。 */
+function prefixKeyRange(prefix: string): IDBKeyRange | undefined {
+  if (prefix.length === 0 || typeof IDBKeyRange === 'undefined') return undefined
+  const last = prefix.charCodeAt(prefix.length - 1)
+  if (last >= 0xffff) return undefined
+  const upper = `${prefix.slice(0, -1)}${String.fromCharCode(last + 1)}`
+  return IDBKeyRange.bound(prefix, upper, false, true)
 }

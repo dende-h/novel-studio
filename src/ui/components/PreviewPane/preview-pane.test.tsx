@@ -25,22 +25,34 @@ describe('PreviewPane（Presentational）', () => {
     )
   })
 
-  it('一部の段落だけが変わったとき、未変更の段落 DOM ノードを破棄せず再利用する', () => {
+  it('縦書きプレビューは不透明背景を保ち、重い GPU 固定ヒント（will-change / contain）を付けない', () => {
+    const { container } = render(<PreviewPane html="<p>一段落目</p><p>二段落目</p>" />)
+    const className = container.querySelector('.preview')?.className ?? ''
+    expect(className).toContain('bg-surface-variant')
+    expect(className).not.toContain('will-change')
+    expect(className).not.toContain('contain:')
+  })
+
+  it('htmlParts は前後一致で未変更の段落 DOM ノードを再利用し、改行削除でも後続段落を壊さない', () => {
     const { container, rerender } = render(
-      <PreviewPane html="<p>一段落目</p><p>二段落目</p><p>三段落目</p>" onRefClick={() => {}} />,
-    )
-    const firstBefore = container.querySelectorAll('p')[0]
-    const thirdBefore = container.querySelectorAll('p')[2]
-    rerender(
       <PreviewPane
-        html="<p>一段落目</p><p>二段落目（編集後）</p><p>三段落目</p>"
+        htmlParts={['<p>一段落目</p>', '<p>二段落目</p>', '<p>三段落目</p>', '<p>四段落目</p>']}
         onRefClick={() => {}}
       />,
     )
-    const paragraphs = container.querySelectorAll('p')
-    expect(paragraphs[0]).toBe(firstBefore)
-    expect(paragraphs[1]?.textContent).toBe('二段落目（編集後）')
-    expect(paragraphs[2]).toBe(thirdBefore)
+    const [p0, , , p3] = Array.from(container.querySelectorAll('p'))
+    // 2・3 段落目が 1 段落に結合（改行削除）されても、1 段落目と 4 段落目の DOM ノードは再利用される。
+    rerender(
+      <PreviewPane
+        htmlParts={['<p>一段落目</p>', '<p>二段落目三段落目</p>', '<p>四段落目</p>']}
+        onRefClick={() => {}}
+      />,
+    )
+    const after = Array.from(container.querySelectorAll('p'))
+    expect(after).toHaveLength(3)
+    expect(after[0]).toBe(p0)
+    expect(after[1]?.textContent).toBe('二段落目三段落目')
+    expect(after[2]).toBe(p3)
   })
 })
 

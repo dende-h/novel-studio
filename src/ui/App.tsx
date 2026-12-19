@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react'
 import { localDateKey } from '@/core/activity'
-import { blocksToHtml } from '@/core/exporter/toHtml'
+import { blocksToHtmlList } from '@/core/exporter/toHtml'
 import { findAppearances, resolvedNameSet, resolveRef } from '@/core/glossary'
 import { parseEpisodeBody } from '@/core/parser/parseNotation'
 import { reconcileBlockIds } from '@/core/parser/reconcileBlockIds'
@@ -126,6 +126,18 @@ const ProofreadView = lazy(() => import('@/ui/components/ProofreadView/proofread
  * 短くても安い。同期の push 猶予（保存後 1.5 秒）と直列に効くため、ここも短く保つ。 */
 const AUTOSAVE_DELAY_MS = 1000
 
+const EMPTY_GLOSSARY: GlossaryEntry[] = []
+const EMPTY_HTML_PARTS: readonly string[] = []
+
+function countParagraphs(text: string): number {
+  if (text === '') return 0
+  let count = 1
+  for (let idx = text.indexOf('\n'); idx !== -1; idx = text.indexOf('\n', idx + 1)) {
+    count++
+  }
+  return count
+}
+
 /**
  * 遅延ロードした画面を待つあいだの表示。
  *
@@ -198,11 +210,21 @@ export function App({
     'episodes' | 'glossary' | 'outline' | 'mindmap' | 'chart' | 'plot' | 'staging' | 'proofread'
   >(initialScreen)
   const [previewPosition, setPreviewPosition] = useState<PreviewPosition | null>(null)
+  const latestCaretRef = useRef<PreviewPosition | null>(null)
+  const displayTextRef = useRef(state.draft)
   const onCaretChange = useCallback((value: string, offset: number) => {
-    setPreviewPosition((prev) =>
-      prev?.value === value && prev.offset === offset ? prev : { value, offset },
-    )
+    const next = { value, offset }
+    latestCaretRef.current = next
+    // 連続削除・長文入力で displayText が間引かれている間は state 更新を省き、
+    // displayText が追いついたタイミングでまとめて追従させる（不要な App 再描画を削減）。
+    if (value !== displayTextRef.current) return
+    setPreviewPosition((prev) => (prev?.value === value && prev.offset === offset ? prev : next))
   }, [])
+  const onDraftChange = useCallback((v: string) => store.setDraft(v), [store])
+  const onCreateGlossaryEntry = useCallback(
+    (name: string) => store.addGlossaryEntry({ name }),
+    [store],
+  )
   // プレビューの組み方向（日本語小説の標準＝縦書きが既定。ツールバーで切替）。
   const [orientation, setOrientation] = useState<'vertical' | 'horizontal'>('vertical')
   // 狭幅（lg 未満）で本文とプレビューのどちらを見せるか。縦書きは画面高＝行長のため
@@ -322,25 +344,30 @@ export function App({
   const selectVersion = useCallback((id: string) => setBaseline((prev) => ({ ...prev, id })), [])
   const selected =
     baseline.id === '' ? undefined : (versions.find((v) => v.id === baseline.id) ?? versions[0])
-  // 本文の入力は即時。連続削除中の組版・DOM測定はまとめて行う。
-  const [rendered, setRendered] = useState({ episode: state.currentEpisodeId, text: state.draft })
+  // 本文の入力は即時。連続削除中・長文編集中の組版・DOM測定はまとめて行う。
+  // 短文の通常入力では state 更新の二度描画を避けるため、直前コミット値を基準に即座に反映する。
+  const [, setRenderTick] = useState(0)
+  const committedRef = useRef({ episode: state.currentEpisodeId, text: state.draft })
   const pendingSince = useRef<number | null>(null)
-  const displayText = rendered.episode === state.currentEpisodeId ? rendered.text : state.draft
+  const committed = committedRef.current
+  const immediateDisplay =
+    committed.episode !== state.currentEpisodeId ||
+    committed.text === state.draft ||
+    (state.draft.length < 3000 && state.draft.length >= committed.text.length)
+  const displayText = immediateDisplay ? state.draft : committed.text
+  displayTextRef.current = displayText
+  useLayoutEffect(() => {
+    committedRef.current = { episode: state.currentEpisodeId, text: displayText }
+  }, [state.currentEpisodeId, displayText])
   useEffect(() => {
-    if (rendered.text === state.draft && rendered.episode === state.currentEpisodeId) {
+    if (displayText === state.draft) {
       pendingSince.current = null
       return
     }
     const update = () => {
       pendingSince.current = null
-      setRendered({ episode: state.currentEpisodeId, text: state.draft })
-    }
-    if (
-      rendered.episode !== state.currentEpisodeId ||
-      (state.draft.length < 3000 && state.draft.length >= rendered.text.length)
-    ) {
-      update()
-      return
+      committedRef.current = { episode: state.currentEpisodeId, text: state.draft }
+      setRenderTick((t) => t + 1)
     }
     // 長押し中も最大250msごとに編集中の原稿へ追従させる。
     pendingSince.current ??= performance.now()
@@ -349,20 +376,30 @@ export function App({
       Math.min(85, Math.max(0, 250 - (performance.now() - pendingSince.current))),
     )
     return () => clearTimeout(timer)
-  }, [state.draft, state.currentEpisodeId, rendered])
+  }, [state.draft, state.currentEpisodeId, displayText])
   const writingMode = useWritingMode(
     Boolean(state.currentEpisodeId && activeScreen === 'episodes'),
     !narrow,
   )
   const visiblePreview = !writingMode.focus && !diffOpen && (!narrow || pane === 'preview')
+  const episode = work?.episodes.find((e) => e.id === state.currentEpisodeId) ?? null
+  const isNovel = Boolean(work && work.format !== 'script')
+  const { record: proofreadRecord, save: saveProofread } = useProofreadRecord(
+    isNovel ? proofreadRepo : undefined,
+    work?.id,
+    episode?.id,
+  )
+  const hasFixDecision = Boolean(proofreadRecord?.decisions.some((d) => d.verdict === 'fix'))
   const parsed = useMemo(
-    () => (visiblePreview || plotPanelOpen ? parseEpisodeBody(displayText) : []),
-    [displayText, visiblePreview, plotPanelOpen],
+    () => (visiblePreview || plotPanelOpen || hasFixDecision ? parseEpisodeBody(displayText) : []),
+    [displayText, visiblePreview, plotPanelOpen, hasFixDecision],
   )
   const workChars = useMemo(() => (work ? countWorkChars(work) : 0), [work])
-  const previewHtml = useMemo(
+  const previewHtmlParts = useMemo(
     () =>
-      visiblePreview && work?.format !== 'script' ? blocksToHtml(parsed, resolvedNames, true) : '',
+      visiblePreview && work?.format !== 'script'
+        ? blocksToHtmlList(parsed, resolvedNames, true)
+        : EMPTY_HTML_PARTS,
     [parsed, resolvedNames, visiblePreview, work?.format],
   )
   // 脚本は HTML ではなく原稿用紙（20字×20行など）に組む。縦横の切替は用紙の型の切替になる。
@@ -390,7 +427,6 @@ export function App({
     AUTOSAVE_DELAY_MS,
   )
 
-  const episode = work?.episodes.find((e) => e.id === state.currentEpisodeId) ?? null
   const onEpisodes = activeScreen === 'episodes'
   const lastAuto = state.snapshots.find((s) => !s.origin || s.origin === 'edit')?.at
   const workId = work?.id
@@ -509,30 +545,20 @@ export function App({
   }
 
   // 推敲画面（COT-40）は保存済みの本文を読むので、書き出し・公開と同じく先に保存してから移る。
-  const enterProofread = async () => {
+  const enterProofread = useCallback(async () => {
     try {
-      if (episode) await store.save()
+      if (store.getSnapshot().currentEpisodeId) await store.save()
       setActiveScreen('proofread')
     } catch {
       show('保存できませんでした。下書きは残っています。もう一度お試しください')
     }
-  }
+  }, [store, show])
 
   // 執筆画面の「直す箇所」（COT-40）：推敲画面で「直す」と決めた判断のうち、まだ直っていないもの。
   // 下書きを id 付きの段落に読み直して（保存の reconcile と同じ）照合するので、保存を待たずに件数が減る。
-  const isNovel = Boolean(work && work.format !== 'script')
-  const { record: proofreadRecord, save: saveProofread } = useProofreadRecord(
-    isNovel ? proofreadRepo : undefined,
-    work?.id,
-    episode?.id,
-  )
-  const hasFixDecision = Boolean(proofreadRecord?.decisions.some((d) => d.verdict === 'fix'))
   const draftBlocks = useMemo(
-    () =>
-      hasFixDecision && episode
-        ? reconcileBlockIds(episode.blocks, parseEpisodeBody(state.draft))
-        : [],
-    [hasFixDecision, episode, state.draft],
+    () => (hasFixDecision && episode ? reconcileBlockIds(episode.blocks, parsed) : []),
+    [hasFixDecision, episode, parsed],
   )
   const fixes = useMemo(
     () => (hasFixDecision ? openFixes(proofreadRecord, draftBlocks) : []),
@@ -646,24 +672,114 @@ export function App({
     [store],
   )
 
-  // ステータスバーの「今日 +N字」：保存が確定するたびに当日の執筆活動を読み直す。
+  // ステータスバーの「今日 +N字」：保存が確定するたびに当日分 1 キーだけを読み直す。
   const [todayNet, setTodayNet] = useState<number | null>(null)
   useEffect(() => {
     if (!activityRepo || state.status !== 'saved') return
     let alive = true
-    void activityRepo.list().then((days) => {
-      if (!alive) return
-      const key = localDateKey(Date.now())
-      setTodayNet(days.find((d) => d.date === key)?.net ?? 0)
+    const key = localDateKey(Date.now())
+    const loadToday =
+      typeof activityRepo.get === 'function'
+        ? activityRepo.get(key).then((day) => day?.net ?? 0)
+        : activityRepo.list().then((days) => days.find((d) => d.date === key)?.net ?? 0)
+    void loadToday.then((net) => {
+      if (alive) setTodayNet(net)
     })
     return () => {
       alive = false
     }
   }, [activityRepo, state.status])
 
+  const saveStatusProp = useMemo(
+    () => ({ dirty: state.dirty, status: state.status }),
+    [state.dirty, state.status],
+  )
+  const openExportRef = useRef(openExport)
+  openExportRef.current = openExport
+  const handleExport = useCallback(() => {
+    void openExportRef.current()
+  }, [])
+  const openPublishRef = useRef(openPublish)
+  openPublishRef.current = openPublish
+  const handlePublish = useCallback(() => {
+    void openPublishRef.current()
+  }, [])
+  const currentDraftRef = useRef(currentDraft)
+  currentDraftRef.current = currentDraft
+  const handleImportBody = useCallback(() => {
+    if (currentDraftRef.current) setImportDraft(currentDraftRef.current)
+  }, [])
+  const undoBodyImportRef = useRef(undoBodyImport)
+  undoBodyImportRef.current = undoBodyImport
+  const handleUndoBodyImport = useCallback(() => {
+    void undoBodyImportRef.current()
+  }, [])
+  const handleToggleHistory = useCallback(() => {
+    setGlossaryPanelOpen(false)
+    setPlotPanelOpen(false)
+    setHistoryOpen((v) => !v)
+  }, [])
+  const handleCloseAside = useCallback(() => {
+    setHistoryOpen(false)
+    setGlossaryPanelOpen(false)
+    setPlotPanelOpen(false)
+  }, [])
+  const effectivePreviewPosition =
+    latestCaretRef.current?.value === displayText
+      ? latestCaretRef.current
+      : previewPosition?.value === displayText
+        ? previewPosition
+        : null
+
   // ステータスバー用の段落数・文字数（旧 EditorPane のチップから移設）。
-  const paragraphCount = state.draft === '' ? 0 : state.draft.split('\n').length
+  const paragraphCount = countParagraphs(state.draft)
   const charCount = state.draft.length
+
+  const sideNavEpisodes = useMemo(
+    () => work?.episodes.map((e) => ({ id: e.id, title: e.title })) ?? [],
+    [work?.episodes],
+  )
+  const sideNavCta = useMemo(
+    () => ({
+      label: '新しいエピソード',
+      onClick: () => setNewEpisodeOpen(true),
+      disabled: !work,
+    }),
+    [work],
+  )
+  const navCollection = useCallback(() => onExit?.(), [onExit])
+  const navEpisodes = useCallback(() => setActiveScreen('episodes'), [])
+  const navGlossary = useCallback(() => setActiveScreen('glossary'), [])
+  const navMindmap = useCallback(() => setActiveScreen('mindmap'), [])
+  const navChart = useCallback(() => setActiveScreen('chart'), [])
+  const navOutline = useCallback(() => setActiveScreen('outline'), [])
+  const navPlot = useCallback(() => setActiveScreen('plot'), [])
+  const navStaging = useCallback(() => setActiveScreen('staging'), [])
+  const navProofread = useCallback(() => {
+    void enterProofread()
+  }, [enterProofread])
+  const openWorkMeta = useCallback(() => setMetaOpen(true), [])
+  const selectEpisode = useCallback(
+    (id: string) => {
+      store.openEpisode(id)
+      setActiveScreen('episodes')
+    },
+    [store],
+  )
+  const requestRenameEpisode = useCallback(
+    (id: string) => {
+      const ep = store.getSnapshot().work?.episodes.find((e) => e.id === id)
+      if (ep) setRenameEpisodeTarget({ id, title: ep.title })
+    },
+    [store],
+  )
+  const requestDeleteEpisode = useCallback(
+    (id: string) => {
+      const ep = store.getSnapshot().work?.episodes.find((e) => e.id === id)
+      if (ep) setDeleteEpisodeTarget({ id, title: ep.title })
+    },
+    [store],
+  )
 
   return (
     <div ref={appInteractionRef} className="h-full" aria-busy={state.workOperation !== 'idle'}>
@@ -681,29 +797,15 @@ export function App({
         onBrandClick={onExit}
         workTitle={work?.title}
         episodeTitle={activeScreen === 'episodes' && episode ? episode.title : undefined}
-        saveStatus={{ dirty: state.dirty, status: state.status }}
-        onExport={onNavigateExport ? () => void openExport() : undefined}
+        saveStatus={saveStatusProp}
+        onExport={onNavigateExport ? handleExport : undefined}
         onPullMcpUpdate={onPullMcpUpdate}
-        onImportBody={onEpisodes && currentDraft ? () => setImportDraft(currentDraft) : undefined}
-        onUndoBodyImport={onEpisodes && canUndoImport ? () => void undoBodyImport() : undefined}
-        onPublish={
-          isPublishAvailable && work && onNavigatePublish ? () => void openPublish() : undefined
-        }
-        onToggleHistory={
-          episode && onEpisodes
-            ? () => {
-                setGlossaryPanelOpen(false)
-                setPlotPanelOpen(false)
-                setHistoryOpen((v) => !v)
-              }
-            : undefined
-        }
+        onImportBody={onEpisodes && currentDraft ? handleImportBody : undefined}
+        onUndoBodyImport={onEpisodes && canUndoImport ? handleUndoBodyImport : undefined}
+        onPublish={isPublishAvailable && work && onNavigatePublish ? handlePublish : undefined}
+        onToggleHistory={episode && onEpisodes ? handleToggleHistory : undefined}
         historyOpen={historyOpen}
-        onCloseAside={() => {
-          setHistoryOpen(false)
-          setGlossaryPanelOpen(false)
-          setPlotPanelOpen(false)
-        }}
+        onCloseAside={handleCloseAside}
         sidebar={
           <SideNav
             workTitle={work?.title}
@@ -714,42 +816,29 @@ export function App({
                 : undefined
             }
             active={activeScreen}
-            onNavigateCollection={() => onExit?.()}
+            onNavigateCollection={navCollection}
             onNavigateActivity={onNavigateActivity}
             onNavigateBoard={onNavigateBoard}
             onNavigateSettings={onNavigateSettings}
             onNavigateHelp={onNavigateHelp}
-            onNavigateEpisodes={work ? () => setActiveScreen('episodes') : undefined}
-            onNavigateGlossary={work ? () => setActiveScreen('glossary') : undefined}
-            onNavigateMindmap={structureAvailable ? () => setActiveScreen('mindmap') : undefined}
-            onNavigateChart={structureAvailable ? () => setActiveScreen('chart') : undefined}
-            onNavigateOutline={structureAvailable ? () => setActiveScreen('outline') : undefined}
-            onNavigatePlot={plotAvailable ? () => setActiveScreen('plot') : undefined}
-            onNavigateStaging={stagingAvailable ? () => setActiveScreen('staging') : undefined}
-            onNavigateProofread={proofreadAvailable ? () => void enterProofread() : undefined}
-            cta={{
-              label: '新しいエピソード',
-              onClick: () => setNewEpisodeOpen(true),
-              disabled: !work,
-            }}
+            onNavigateEpisodes={work ? navEpisodes : undefined}
+            onNavigateGlossary={work ? navGlossary : undefined}
+            onNavigateMindmap={structureAvailable ? navMindmap : undefined}
+            onNavigateChart={structureAvailable ? navChart : undefined}
+            onNavigateOutline={structureAvailable ? navOutline : undefined}
+            onNavigatePlot={plotAvailable ? navPlot : undefined}
+            onNavigateStaging={stagingAvailable ? navStaging : undefined}
+            onNavigateProofread={proofreadAvailable ? navProofread : undefined}
+            cta={sideNavCta}
             profile={state.profile}
             onEditProfile={openProfile}
             // 執筆中に作品情報（あらすじ・表紙）を直せるようにする。ダイアログは既存のものをそのまま開く。
-            onEditWorkMeta={work ? () => setMetaOpen(true) : undefined}
-            episodes={work?.episodes.map((e) => ({ id: e.id, title: e.title })) ?? []}
+            onEditWorkMeta={work ? openWorkMeta : undefined}
+            episodes={sideNavEpisodes}
             currentEpisodeId={state.currentEpisodeId}
-            onSelectEpisode={(id) => {
-              store.openEpisode(id)
-              setActiveScreen('episodes')
-            }}
-            onRenameEpisode={(id) => {
-              const ep = work?.episodes.find((e) => e.id === id)
-              if (ep) setRenameEpisodeTarget({ id, title: ep.title })
-            }}
-            onDeleteEpisode={(id) => {
-              const ep = work?.episodes.find((e) => e.id === id)
-              if (ep) setDeleteEpisodeTarget({ id, title: ep.title })
-            }}
+            onSelectEpisode={selectEpisode}
+            onRenameEpisode={requestRenameEpisode}
+            onDeleteEpisode={requestDeleteEpisode}
           />
         }
         aside={
@@ -776,7 +865,7 @@ export function App({
               entries={work.glossary ?? []}
               // プロット画面では「この話に登場」チップの母集団になる本文が無いので空を渡す
               // （選んだ用語の中身＝用語集の見え方は本文編集とまったく同じ）。
-              draft={onEpisodes ? state.draft : ''}
+              draft={onEpisodes ? displayText : ''}
               entry={peekEntry}
               appearances={peekEntry ? getAppearances(peekEntry) : null}
               onSelect={(id) => setPeekId(id)}
@@ -793,7 +882,7 @@ export function App({
             <HistoryPanel
               snapshots={state.snapshots}
               currentEpisodeId={state.currentEpisodeId}
-              currentText={state.draft}
+              currentText={displayText}
               onRestore={(id) =>
                 void store
                   .restoreWithBackup(id)
@@ -1189,10 +1278,10 @@ export function App({
                     readOnly={state.workOperation !== 'idle'}
                     scriptMode={work?.format === 'script'}
                     value={state.draft}
-                    onChange={(v) => store.setDraft(v)}
+                    onChange={onDraftChange}
                     onCaretChange={onCaretChange}
-                    glossary={work?.glossary ?? []}
-                    onCreateEntry={(name) => store.addGlossaryEntry({ name })}
+                    glossary={work?.glossary ?? EMPTY_GLOSSARY}
+                    onCreateEntry={onCreateGlossaryEntry}
                   />
                   {replaceOpen ? (
                     <div hidden={focusMode} className={focusMode ? 'hidden' : 'contents'}>
@@ -1344,8 +1433,8 @@ export function App({
                       <ScriptSheetView pages={scriptPages} preset={sheetPreset} />
                     ) : (
                       <PreviewPane
-                        html={previewHtml}
-                        position={previewPosition?.value === displayText ? previewPosition : null}
+                        htmlParts={previewHtmlParts}
+                        position={effectivePreviewPosition}
                         followActive={!focusMode && (!narrow || pane === 'preview')}
                         onRefClick={onRefClick}
                         orientation={orientation}

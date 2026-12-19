@@ -1,5 +1,5 @@
 import { applyDelta, type DailyActivity, localDateKey } from '../activity'
-import type { KeyValueStore } from './types'
+import { type KeyValueStore, listEntriesByPrefix } from './types'
 
 /**
  * 執筆活動（日別）の永続化。KeyValueStore に `activity:YYYY-MM-DD` で 1 日 1 レコードを持つ。
@@ -21,13 +21,15 @@ export class ActivityRepository {
     return next
   }
 
+  /** 指定暦日（YYYY-MM-DD）の執筆活動 1 件だけを読む（全期間スキャンを避ける）。 */
+  async get(date: string): Promise<DailyActivity | undefined> {
+    return this.store.get<DailyActivity>(keyOf(date))
+  }
+
   /** 全期間の日別レコード（日付昇順）。 */
   async list(): Promise<DailyActivity[]> {
-    const keys = await this.store.keys(PREFIX)
-    const rows = await Promise.all(keys.map((k) => this.store.get<DailyActivity>(k)))
-    return rows
-      .filter((r): r is DailyActivity => r != null)
-      .sort((a, b) => a.date.localeCompare(b.date))
+    const entries = await listEntriesByPrefix<DailyActivity>(this.store, PREFIX)
+    return entries.map(({ value }) => value).sort((a, b) => a.date.localeCompare(b.date))
   }
 
   /** 執筆活動を全置換する（クラウド復元用・既存を消してから書き込む）。 */

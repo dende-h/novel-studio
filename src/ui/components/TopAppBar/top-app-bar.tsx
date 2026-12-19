@@ -9,7 +9,7 @@ import {
   Menu,
 } from 'lucide-react'
 import type React from 'react'
-import { lazy, Suspense } from 'react'
+import { lazy, memo, Suspense } from 'react'
 import { cn } from '@/lib/utils'
 import { openBillingPortal } from '@/ui/_api/billing'
 import { useAuth } from '@/ui/auth/auth-context'
@@ -178,7 +178,7 @@ function SyncIndicator() {
 }
 
 /** 全画面共通のトップバー（ブランド・作品パンくず・保存状態・同期・履歴・書き出し・投稿）。 */
-export function TopAppBar({
+export const TopAppBar = memo(function TopAppBar({
   brand,
   onBrandClick,
   workTitle,
@@ -332,4 +332,4 @@ export function TopAppBar({
       </div>
     </header>
   )
-}
+})

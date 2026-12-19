@@ -102,6 +102,8 @@ export function EditorPane({
   )
   // IME 変換中はサジェストを抑止する（純関数は判定できないので UI 層で握る）。
   const composingRef = useRef(false)
+  // 同一打鍵で onChange / onSelect / ネイティブ select が連続発火したときの重複通知を抑える。
+  const lastCaretRef = useRef<{ value: string; offset: number } | null>(null)
   // 挿入後に復元したいキャレット位置（useLayoutEffect で適用）。
   const pendingCaretRef = useRef<number | null>(null)
   // 脚本では Tab を字下げに使うため、Esc の直後の Tab だけ標準のフォーカス移動に返す。
@@ -330,13 +332,31 @@ export function EditorPane({
     [applyNotation, vertical],
   )
 
+  const notifyCaret = useCallback(
+    (el: HTMLTextAreaElement, force = false) => {
+      if (composingRef.current) return
+      const offset = el.selectionStart
+      const prev = lastCaretRef.current
+      if (!force && prev?.value === el.value && prev.offset === offset) return
+      lastCaretRef.current = { value: el.value, offset }
+      refresh(el)
+      onCaretChange?.(el.value, offset)
+    },
+    [refresh, onCaretChange],
+  )
+
   // setSelectionRange（記法挿入・検索からの移動）も拾う。React の onSelect は
   // ネイティブ select イベントだけでは発火しないため、同じ textarea で購読する。
   useLayoutEffect(() => {
     const el = taRef.current
     if (!el || !onCaretChange) return
     const notify = () => {
-      if (!composingRef.current) onCaretChange(el.value, el.selectionStart)
+      if (composingRef.current) return
+      const offset = el.selectionStart
+      const prev = lastCaretRef.current
+      if (prev?.value === el.value && prev.offset === offset) return
+      lastCaretRef.current = { value: el.value, offset }
+      onCaretChange(el.value, offset)
     }
     el.addEventListener('select', notify)
     return () => el.removeEventListener('select', notify)
@@ -464,16 +484,10 @@ export function EditorPane({
         readOnly={readOnly}
         onChange={(e) => {
           onChange(e.target.value)
-          if (!composingRef.current) {
-            refresh(e.currentTarget)
-            onCaretChange?.(e.currentTarget.value, e.currentTarget.selectionStart)
-          }
+          notifyCaret(e.currentTarget)
         }}
         onSelect={(e) => {
-          if (!composingRef.current) {
-            refresh(e.currentTarget)
-            onCaretChange?.(e.currentTarget.value, e.currentTarget.selectionStart)
-          }
+          notifyCaret(e.currentTarget)
         }}
         onKeyDown={handleKeyDown}
         onFocus={() => setFocused(true)}
@@ -483,8 +497,7 @@ export function EditorPane({
         }}
         onCompositionEnd={(e) => {
           composingRef.current = false
-          refresh(e.currentTarget)
-          onCaretChange?.(e.currentTarget.value, e.currentTarget.selectionStart)
+          notifyCaret(e.currentTarget, true)
         }}
         placeholder={
           scriptMode
