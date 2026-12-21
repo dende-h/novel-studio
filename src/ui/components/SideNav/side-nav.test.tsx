@@ -257,6 +257,20 @@ describe('SideNav（サイドバー）', () => {
     expect(screen.getByRole('link', { name: '小説投稿サイト' })).toHaveAttribute('href', '#/sites')
   })
 
+  it('Web小説ニュースへの外部リンクを新しいタブで出す（ライブラリ・作品の両モード）', () => {
+    const { unmount } = render(<SideNav active="collection" onNavigateCollection={() => {}} />)
+    const libraryLink = screen.getByRole('link', { name: 'Web小説ニュース' })
+    expect(libraryLink).toHaveAttribute('href', 'https://novel-news.pages.dev/')
+    expect(libraryLink).toHaveAttribute('target', '_blank')
+    expect(libraryLink).toHaveAttribute('rel', 'noopener noreferrer')
+    unmount()
+    render(<SideNav {...baseProps} />)
+    const workLink = screen.getByRole('link', { name: 'Web小説ニュース' })
+    expect(workLink).toHaveAttribute('href', 'https://novel-news.pages.dev/')
+    expect(workLink).toHaveAttribute('target', '_blank')
+    expect(workLink).toHaveAttribute('rel', 'noopener noreferrer')
+  })
+
   it('投稿先未設定のビルド（platformHref なし）では grove リンクを出さない', () => {
     render(<SideNav active="collection" onNavigateCollection={() => {}} />)
     expect(screen.queryByRole('link', { name: 'コトノハ-grove-' })).toBeNull()

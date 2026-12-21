@@ -13,6 +13,7 @@ import {
   MessagesSquare,
   Milestone,
   Network,
+  Newspaper,
   Pencil,
   PenLine,
   Plus,
@@ -339,6 +340,9 @@ function ManuscriptHeader({
     </div>
   )
 }
+
+/** Web小説ニュースの URL（投稿サイト・執筆ツール・公募・イベントの日報）。 */
+const NOVEL_NEWS_HREF = 'https://novel-news.pages.dev/'
 
 /** 作品/話のナビゲーション（ライブラリ・エディタ共通の 248px サイドバー）。 */
 export const SideNav = memo(function SideNav({
@@ -767,7 +771,7 @@ export const SideNav = memo(function SideNav({
 
         {/* 固定コンパクトフッター（高さを抑え、全リンクの到達性とアクセシブル名を維持） */}
         <div className="shrink-0 border-outline-variant/25 border-t bg-surface-container-low px-2.5 py-2">
-          <div className="flex items-center justify-between gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-1">
             <div className="flex items-center gap-0.5">
               <button
                 type="button"
@@ -805,6 +809,16 @@ export const SideNav = memo(function SideNav({
                 className="flex size-7 items-center justify-center rounded-md text-on-surface-variant no-underline transition-colors hover:bg-surface-container-high hover:text-on-surface"
               >
                 <Signpost className="size-3.5 shrink-0" />
+              </a>
+              <a
+                href={NOVEL_NEWS_HREF}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Web小説ニュース"
+                title="Web小説ニュース（新しいタブで開く）"
+                className="flex size-7 items-center justify-center rounded-md text-on-surface-variant no-underline transition-colors hover:bg-surface-container-high hover:text-on-surface"
+              >
+                <Newspaper className="size-3.5 shrink-0" />
               </a>
               {groveHref ? (
                 <a
@@ -976,6 +990,17 @@ export const SideNav = memo(function SideNav({
         >
           <Signpost className="size-[15px] shrink-0" />
           <span className="flex-1 truncate">小説投稿サイト</span>
+        </a>
+        {/* Web小説ニュース。外部の日報サイトなので新しいタブで開き、執筆を離れない。 */}
+        <a
+          href={NOVEL_NEWS_HREF}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 font-medium font-sans text-[13px] text-on-surface-variant no-underline transition-colors hover:bg-surface-container-high hover:text-on-surface"
+        >
+          <Newspaper className="size-[15px] shrink-0" />
+          <span className="flex-1 truncate">Web小説ニュース</span>
+          <ExternalLink aria-hidden className="size-3 shrink-0 text-on-surface-variant/50" />
         </a>
         <SidebarNotificationToggle />
         <NavRow
