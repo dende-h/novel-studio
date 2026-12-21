@@ -121,9 +121,10 @@ describe('掲示板の投稿名義', () => {
         body: '本文です。',
       })
     expect((await make('staff', 'chat', 'reader')).status).toBe(403)
-    expect((await make('member', 'notice')).status).toBe(403)
-    const official = await make('staff', 'notice')
-    const personal = await make('member')
+    expect((await make('member', 'notice')).status).toBe(400)
+    expect((await make('staff', 'notice')).status).toBe(400)
+    const official = await make('staff', 'chat')
+    const personal = await make('member', 'chat')
     expect(official.status).toBe(201)
     expect(personal.status).toBe(201)
     const officialId = (await official.json()).id

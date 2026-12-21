@@ -578,4 +578,16 @@ describe('DELETE /api/board/thread', () => {
     expect((await get(env)).headers.get('cache-control')).toBe('private, no-store')
     expect((await del(env)).headers.get('cache-control')).toBe('private, no-store')
   })
+
+  it('常設の板（room-*）を初回直リンクで開いても自動作成して 200 を返す', async () => {
+    const store = makeBoardDb()
+    const env = makeBoardEnv({ store })
+    authState.userId = null
+    const res = await get(env, 'room-intro')
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as DetailBody
+    expect(body.thread.id).toBe('room-intro')
+    expect(body.posts).toHaveLength(1)
+    expect(store.threads.has('room-intro')).toBe(true)
+  })
 })

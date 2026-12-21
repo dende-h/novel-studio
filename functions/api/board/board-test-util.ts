@@ -331,6 +331,24 @@ export function makeBoardDb(
             return picked
           })()
         : null
+      const excludeClause = /AND t\.id NOT IN \(([?,\s]+)\)/.exec(sql)
+      const excludeIds = excludeClause
+        ? ((): string[] => {
+            const n = (excludeClause[1] ?? '').split(',').length
+            const picked = args.slice(i, i + n) as string[]
+            i += n
+            return picked
+          })()
+        : null
+      const idInClause = /AND t\.id IN \(([?,\s]+)\)/.exec(sql)
+      const onlyIds = idInClause
+        ? ((): string[] => {
+            const n = (idInClause[1] ?? '').split(',').length
+            const picked = args.slice(i, i + n) as string[]
+            i += n
+            return picked
+          })()
+        : null
       let cursor: { pinned: number; bumpedAt: number; id: string } | null = null
       if (sql.includes('t.pinned < ?')) {
         const pinned = args[i] as number
@@ -347,6 +365,8 @@ export function makeBoardDb(
       return [...tables.threads.values()]
         .filter((t) => t.deleted_at === 0 && t.hidden_at === 0)
         .filter((t) => !kinds || kinds.includes(t.kind))
+        .filter((t) => !excludeIds || !excludeIds.includes(t.id))
+        .filter((t) => !onlyIds || onlyIds.includes(t.id))
         .filter((t) => {
           if (!cursor) return true
           if (t.pinned !== cursor.pinned) return t.pinned < cursor.pinned
@@ -437,6 +457,81 @@ export function makeBoardDb(
       )
     )
       return 0
+    // --- permanent rooms (INSERT OR IGNORE) -------------------------------
+    if (sql.startsWith('INSERT OR IGNORE INTO board_profiles')) {
+      const [user_id, display_name, name_key, created_at, updated_at] = args as [
+        string,
+        string,
+        string,
+        number,
+        number,
+      ]
+      if (!tables.profiles.has(user_id)) {
+        tables.profiles.set(
+          user_id,
+          fakeProfile({
+            user_id,
+            display_name,
+            name_key,
+            role: 'staff',
+            created_at,
+            updated_at,
+          }),
+        )
+        return 1
+      }
+      return 0
+    }
+    if (sql.startsWith('INSERT OR IGNORE INTO board_threads')) {
+      const [id, kind, title, user_id, created_at] = args as [
+        string,
+        string,
+        string,
+        string,
+        number,
+      ]
+      if (!tables.threads.has(id)) {
+        tables.threads.set(
+          id,
+          fakeThread({
+            id,
+            kind,
+            title,
+            user_id,
+            pinned: 1,
+            created_at,
+            bumped_at: 0,
+          }),
+        )
+        return 1
+      }
+      return 0
+    }
+    if (sql.startsWith('INSERT OR IGNORE INTO board_posts')) {
+      const [id, thread_id, user_id, body, created_at] = args as [
+        string,
+        string,
+        string,
+        string,
+        number,
+      ]
+      if (!tables.posts.has(id)) {
+        tables.posts.set(
+          id,
+          fakePost({
+            id,
+            thread_id,
+            seq: 1,
+            user_id,
+            body,
+            created_at,
+            author_mode: 'staff',
+          }),
+        )
+        return 1
+      }
+      return 0
+    }
     // --- profiles ---------------------------------------------------------
     if (sql.startsWith('INSERT INTO board_profiles')) {
       const [user_id, display_name, name_key, created_at, updated_at] = args as [

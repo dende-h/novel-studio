@@ -24,6 +24,11 @@ import type { EventListGroup } from '../../../src/core/board/events'
 import { DELETED_BODY_TEXT, HIDDEN_BODY_TEXT } from '../../../src/core/board/permission'
 import { boardBodyToPlain } from '../../../src/core/board/render'
 import {
+  BOARD_SYSTEM_USER_ID,
+  PERMANENT_ROOM_IDS,
+  PERMANENT_ROOMS,
+} from '../../../src/core/board/rooms'
+import {
   BOARD_LIMITS,
   type BoardAuthor,
   type BoardKind,
@@ -533,6 +538,65 @@ function decodeCursor(raw: string | null | undefined): ThreadCursor | null {
   return { pinned: Number(m[1]), bumpedAt: Number(m[2]), id: m[3] }
 }
 
+/** 同一 D1 インスタンスで常設の板の初期投入を 1 回だけ行うためのキャッシュ。 */
+const ensuredRoomDbs = new WeakSet<D1Database>()
+
+/**
+ * 常設の板（5 本）を D1 に冪等投入する。
+ * `INSERT OR IGNORE` なので既存行・既存の返信・ピン状態は一切上書きしない。
+ * `bumped_at = 0` で初期投入することで、まだ誰も書き込んでいない板には時刻を出さない。
+ */
+export async function ensurePermanentRooms(db: D1Database, now: number): Promise<void> {
+  if (ensuredRoomDbs.has(db)) return
+  const stmts: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO board_profiles
+           (user_id, display_name, name_key, role, banned_until, deleted_at, created_at, updated_at)
+         VALUES (?, ?, ?, 'staff', 0, 0, ?, ?)`,
+      )
+      .bind(BOARD_SYSTEM_USER_ID, '運営', BOARD_SYSTEM_USER_ID, now, now),
+  ]
+  for (const room of PERMANENT_ROOMS) {
+    stmts.push(
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO board_threads
+             (id, kind, title, user_id, status, status_note, shipped_version, pinned, locked,
+              reply_count, like_count, created_at, bumped_at, deleted_at, hidden_at)
+           VALUES (?, ?, ?, ?, '', '', '', 1, 0, 0, 0, ?, 0, 0, 0)`,
+        )
+        .bind(room.id, room.kind, room.title, BOARD_SYSTEM_USER_ID, now),
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO board_posts
+             (id, thread_id, seq, user_id, body, reply_to, created_at, deleted_at, hidden_at, author_mode)
+           VALUES (?, ?, 1, ?, ?, 0, ?, 0, 0, 'staff')`,
+        )
+        .bind(`post:${room.id}`, room.id, BOARD_SYSTEM_USER_ID, room.openingBody, now),
+    )
+  }
+  await db.batch(stmts)
+  ensuredRoomDbs.add(db)
+}
+
+/** 常設の板（5 本）を規定の並び順で返す。 */
+export async function listPermanentRooms(
+  db: D1Database,
+  viewerId?: string | null,
+): Promise<ThreadListRow[]> {
+  if (PERMANENT_ROOM_IDS.length === 0) return []
+  const sql = `${THREAD_LIST_SELECT}\nWHERE t.deleted_at = 0 AND t.hidden_at = 0\n  AND t.id IN (${placeholders(PERMANENT_ROOM_IDS.length)})`
+  const res = await db
+    .prepare(sql)
+    .bind(viewerId ?? null, ...PERMANENT_ROOM_IDS)
+    .all<ThreadListRow>()
+  const byId = new Map(rowsOf<ThreadListRow>(res).map((row) => [row.id, row]))
+  return PERMANENT_ROOM_IDS.map((id) => byId.get(id)).filter(
+    (row): row is ThreadListRow => row !== undefined,
+  )
+}
+
 /**
  * 一覧（設計 §2）。並びは `pinned DESC, bumped_at DESC, id DESC` で、
  * カーソルは 3 つの複合＝同時刻のスレが 2 本あってもページ境界で落ちない。
@@ -544,11 +608,13 @@ export async function listThreads(
     /** 1 種別だけ絞る。`kinds` と併用しない */
     kind?: BoardKind | null
     /**
-     * 複数種別を絞る（要望タブが旧 `suggestion` も拾うため）。
+     * 複数種別を絞る（現役種別のみ抽出や、要望タブの旧 `suggestion` 合流に使う）。
      * **JS 側で引いた行を後から捨てない**——捨てると 1 ページが空になっても
      * `nextCursor` だけ返り、画面が「空なのに『もっと読む』」になる。
      */
     kinds?: readonly BoardKind[] | null
+    /** 一覧から除外するスレッド ID（常設の板は別枠で出すため通常一覧から外す）。 */
+    excludeIds?: readonly string[] | null
     cursor?: string | null
     limit?: number
     viewerId?: string | null
@@ -565,6 +631,11 @@ export async function listThreads(
   if (kinds) {
     sql += `\n  AND t.kind IN (${placeholders(kinds.length)})`
     args.push(...kinds)
+  }
+  const excludeIds = opts.excludeIds && opts.excludeIds.length > 0 ? opts.excludeIds : null
+  if (excludeIds) {
+    sql += `\n  AND t.id NOT IN (${placeholders(excludeIds.length)})`
+    args.push(...excludeIds)
   }
   if (opts.events) {
     const { group, now, mine } = opts.events

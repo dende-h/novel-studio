@@ -223,16 +223,25 @@ describe('canLike（👍 は投稿ごと・0009）', () => {
   })
 })
 
-describe('canCreateThread（指摘1・指摘3）', () => {
-  it('ふつうの種別は誰でも立てられる', () => {
-    expect(canCreateThread(actor(), 'request', NOW)).toEqual({ ok: true })
-    expect(canCreateThread(actor(), 'bug', NOW)).toEqual({ ok: true })
+describe('canCreateThread（常設の板・廃止種別の整理）', () => {
+  it('現役の種別は誰でも立てられる', () => {
     expect(canCreateThread(actor(), 'chat', NOW)).toEqual({ ok: true })
+    expect(canCreateThread(actor(), 'intro', NOW)).toEqual({ ok: true })
+    expect(canCreateThread(actor(), 'promo', NOW)).toEqual({ ok: true })
+    expect(canCreateThread(actor(), 'event', NOW)).toEqual({ ok: true })
   })
 
-  it('お知らせを立てられるのは staff だけ（member は 403）', () => {
-    expect(canCreateThread(staff, 'notice', NOW)).toEqual({ ok: true })
-    expect(canCreateThread(actor(), 'notice', NOW)).toEqual({ ok: false, reason: 'forbidden' })
+  it('廃止した種別（request / bug / notice / suggestion）は member も staff も新規作成できない（400）', () => {
+    for (const kind of ['request', 'bug', 'notice', 'suggestion'] as const) {
+      expect(canCreateThread(actor(), kind, NOW)).toEqual({
+        ok: false,
+        reason: 'unsupported-kind',
+      })
+      expect(canCreateThread(staff, kind, NOW)).toEqual({
+        ok: false,
+        reason: 'unsupported-kind',
+      })
+    }
     expect(STATUS_OF_REASON.forbidden).toBe(403)
   })
 
@@ -269,15 +278,15 @@ describe('canCreateThread（指摘1・指摘3）', () => {
   })
 
   it('未ログイン・投稿禁止中は種別より先に断る（canPost と同じ順・同じ理由）', () => {
-    expect(canCreateThread(anon, 'request', NOW)).toEqual({ ok: false, reason: 'unauthorized' })
+    expect(canCreateThread(anon, 'chat', NOW)).toEqual({ ok: false, reason: 'unauthorized' })
     const banned = actor({ bannedUntil: NOW + 1000 })
-    expect(canCreateThread(banned, 'request', NOW)).toEqual({ ok: false, reason: 'banned' })
-    // 立場より先に投稿禁止を見る（禁止中の staff がお知らせを立てられない）
-    expect(reasonOf(canCreateThread({ ...staff, bannedUntil: NOW + 1000 }, 'notice', NOW))).toBe(
+    expect(canCreateThread(banned, 'chat', NOW)).toEqual({ ok: false, reason: 'banned' })
+    // 立場や種別より先に投稿禁止を見る
+    expect(reasonOf(canCreateThread({ ...staff, bannedUntil: NOW + 1000 }, 'chat', NOW))).toBe(
       'banned',
     )
     // 期限ちょうどは明け
-    expect(canCreateThread(actor({ bannedUntil: NOW }), 'request', NOW)).toEqual({ ok: true })
+    expect(canCreateThread(actor({ bannedUntil: NOW }), 'chat', NOW)).toEqual({ ok: true })
   })
 
   it('now を渡し忘れた canCreateThread は落ちる（投稿禁止が黙って無効化されない）', () => {

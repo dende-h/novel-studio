@@ -1,6 +1,25 @@
-import { Plus } from 'lucide-react'
-import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Coffee,
+  Hand,
+  Library,
+  MessageSquare,
+  PenLine,
+  Plus,
+} from 'lucide-react'
+import {
+  type ComponentType,
+  type MouseEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import type { EventListGroup } from '@/core/board/events'
+import { type PermanentRoomIcon, permanentRoomById } from '@/core/board/rooms'
 import type {
   BoardKind,
   BoardMeResponse,
@@ -16,8 +35,10 @@ import {
   fetchThreads,
   setDisplayName,
 } from '@/ui/_api/board'
+import { formatCount } from '@/ui/_utils/format'
 import { useAuth } from '@/ui/auth/auth-context'
 import { BoardModePicker, useBoardMode } from '@/ui/board/board-mode'
+import { useBoardNotifications } from '@/ui/board/board-notifications-provider'
 import { excerptOf, formatBoardTime, KIND_UI } from '@/ui/board/board-ui'
 import { AppShell } from '@/ui/components/AppShell/app-shell'
 import { type NavKey, SideNav } from '@/ui/components/SideNav/side-nav'
@@ -27,7 +48,7 @@ import { Button } from '@/ui/components/ui/button'
 import { EventFormDialog } from './event-form-dialog'
 import { NameDialog } from './name-dialog'
 import { NewThreadDialog } from './new-thread-dialog'
-import { KindFilter, ThreadList, threadHref } from './thread-list'
+import { ThreadList, threadHref } from './thread-list'
 
 /**
  * 掲示板の一覧画面（`#/board`・設計 docs/requirement/09-board.md §2）。
@@ -69,6 +90,27 @@ function threadIdFromHref(href: string | null): string | null {
  * ホームを現在地にすると、掲示板にいるのに「マイライブラリ」が選択済みに見える。
  */
 const SIDE_NAV_ACTIVE: NavKey = 'board'
+
+const ROOMS_COLLAPSED_KEY = 'ns-board-rooms-collapsed'
+
+const ROOM_ICON_STYLE: Record<
+  PermanentRoomIcon,
+  { icon: ComponentType<{ className?: string }>; bgClass: string }
+> = {
+  intro: { icon: Hand, bgClass: 'bg-forest-50 text-forest-700' },
+  progress: { icon: PenLine, bgClass: 'bg-secondary-container text-on-secondary-container' },
+  chat: { icon: Coffee, bgClass: 'bg-surface-container-high text-on-surface-variant' },
+  promo: { icon: BookOpen, bgClass: 'bg-primary-container/70 text-on-primary-container' },
+  book: { icon: Library, bgClass: 'bg-surface-container-highest text-on-surface' },
+}
+
+function readRoomsCollapsed(): boolean {
+  try {
+    return localStorage.getItem(ROOMS_COLLAPSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 type BoardTab = 'threads' | 'events' | 'mine'
 
@@ -124,12 +166,13 @@ export function BoardPage({
   )
 
   const [tab, setTab] = useState<BoardTab>('threads')
-  const [kind, setKind] = useState<BoardKind | null>(null)
   const [eventGroup, setEventGroup] = useState<EventListGroup>('active')
   const [onlyParticipated, setOnlyParticipated] = useState(false)
   const [listNow, setListNow] = useState<number>()
   const listFetchedAt = useRef(0)
-  const listKind = tab === 'events' ? 'event' : kind
+  const listKind: BoardKind | null = tab === 'events' ? 'event' : null
+  const [rooms, setRooms] = useState<readonly BoardThread[]>([])
+  const [roomsCollapsed, setRoomsCollapsed] = useState<boolean>(readRoomsCollapsed)
   const [threads, setThreads] = useState<readonly BoardThread[] | null>(null)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [listError, setListError] = useState<string | null>(null)
@@ -140,6 +183,18 @@ export function BoardPage({
   const [nameOpen, setNameOpen] = useState(false)
   const [newOpen, setNewOpen] = useState(false)
   const [eventOpen, setEventOpen] = useState(false)
+
+  const toggleRoomsCollapsed = () => {
+    setRoomsCollapsed((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem(ROOMS_COLLAPSED_KEY, next ? '1' : '0')
+      } catch {
+        // プライベートモード等では記憶できなくても画面操作は通す
+      }
+      return next
+    })
+  }
 
   // 表示名を決めたら、そのままスレ立てへ進むための印（押し直させない）。
   const continueToCreateRef = useRef(false)
@@ -171,6 +226,9 @@ export function BoardPage({
         return
       }
       setThreads(result.data.threads)
+      if (target === null && result.data.rooms) {
+        setRooms(result.data.rooms)
+      }
       setNextCursor(result.data.nextCursor)
       listFetchedAt.current = Date.now()
       setListNow(result.data.serverNow)
@@ -320,9 +378,6 @@ export function BoardPage({
       // 出てくる＝「リロードしないと表示されない」の正体）。見ている場所を
       // スレッド一覧・絞り込み無しへ戻してから、先頭から取り直す。
       setTab('threads')
-      setKind(null)
-      // `setKind(null)` は種別が既に null なら effect を動かさないので、ここでも読む。
-      // 二重に走っても `listSeqRef` が後から投げたほうだけを採るので画面は乱れない。
       void loadThreads(null, signedIn)
       void fetchMe(getToken).then((r) => {
         if (r.ok) setMe(r.data)
@@ -365,20 +420,28 @@ export function BoardPage({
       }
     >
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8 sm:py-9 md:px-10">
-        <div className="mx-auto max-w-3xl pb-16">
-          <header className="mb-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h1 className="font-semibold font-serif text-[26px] text-on-surface">掲示板</h1>
-              {staff && <BoardModePicker />}
+        <div className="mx-auto max-w-4xl pb-16">
+          <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="font-semibold font-serif text-[26px] text-on-surface">掲示板</h1>
+                {staff && <BoardModePicker />}
+              </div>
+              <p className="mt-1 text-[13px] text-on-surface-variant leading-relaxed">
+                今日の進捗、作品やおすすめの一冊、執筆の息抜きまで。読むだけならログインは要りません
+              </p>
             </div>
-            <p className="mt-1 text-[13px] text-on-surface-variant">
-              気づいたこと、困っていること、いま書いている作品の話。読むだけならログインは要りません
-            </p>
+            {(signedIn || (auth.available && tab === 'events')) && (
+              <Button type="button" size="sm" onClick={startCreate}>
+                <Plus className="size-4" />
+                {tab === 'events' ? 'イベントを作る' : 'スレッドを立てる'}
+              </Button>
+            )}
           </header>
 
           {/* 書き込みの導線。Clerk が構成されていないビルドではログインできないので出さない。 */}
           {!signedIn && auth.available && (
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-outline-variant/30 bg-surface-container-lowest p-4">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-outline-variant/30 bg-surface-container-lowest p-4">
               <p className="text-[13px] text-on-surface-variant">
                 書き込むには、無料のアカウントでログインしてください
               </p>
@@ -388,31 +451,23 @@ export function BoardPage({
             </div>
           )}
 
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            {/* 同じ一覧の出し分けなので role="tablist" にはしない（KindFilter と同じ流儀）。 */}
-            <div className="flex min-w-0 items-center gap-1.5">
-              <TabButton
-                label="スレッド一覧"
-                active={tab === 'threads'}
-                onClick={() => setTab('threads')}
-              />
-              <TabButton
-                label="イベント"
-                active={tab === 'events'}
-                onClick={() => setTab('events')}
-              />
-              <TabButton
-                label="自分の書き込み"
-                active={tab === 'mine'}
-                onClick={() => setTab('mine')}
-              />
-            </div>
-            {(signedIn || (auth.available && tab === 'events')) && (
-              <Button type="button" size="sm" onClick={startCreate}>
-                <Plus className="size-4" />
-                {tab === 'events' ? 'イベントを作る' : 'スレッドを立てる'}
-              </Button>
-            )}
+          <div className="mb-6 flex items-center gap-1 border-outline-variant/30 border-b">
+            {/* 同じ一覧の出し分けなので role="tablist" にはしない。 */}
+            <TabButton
+              label="広場・スレッド"
+              active={tab === 'threads'}
+              onClick={() => setTab('threads')}
+            />
+            <TabButton
+              label="イベント"
+              active={tab === 'events'}
+              onClick={() => setTab('events')}
+            />
+            <TabButton
+              label="自分の書き込み"
+              active={tab === 'mine'}
+              onClick={() => setTab('mine')}
+            />
           </div>
 
           {/* 行は `<a>`（キーボードでも中クリックでも開ける）。押した先の切り替えは親に返すので、
@@ -421,22 +476,70 @@ export function BoardPage({
           <div onClickCapture={openThread}>
             {tab !== 'mine' ? (
               <>
+                {tab === 'threads' && rooms.length > 0 && (
+                  <section aria-labelledby="board-permanent-rooms-heading" className="mb-7">
+                    <div className="mb-3 flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                        <h2
+                          id="board-permanent-rooms-heading"
+                          className="font-semibold text-[14px] text-on-surface"
+                        >
+                          まずはこちらから書けます
+                        </h2>
+                        <span className="text-on-surface-variant text-xs">
+                          スレッドを立てずにそのまま書き込める常設の板
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={toggleRoomsCollapsed}
+                        aria-expanded={!roomsCollapsed}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-on-surface-variant text-xs transition-colors hover:bg-surface-container-high hover:text-on-surface"
+                      >
+                        {roomsCollapsed ? (
+                          <>
+                            開く
+                            <ChevronDown className="size-3.5" aria-hidden="true" />
+                          </>
+                        ) : (
+                          <>
+                            たたむ
+                            <ChevronUp className="size-3.5" aria-hidden="true" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    {!roomsCollapsed && (
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {rooms.map((room) => (
+                          <PermanentRoomCard key={room.id} room={room} now={listNow ?? nowMs} />
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+
                 {tab === 'threads' ? (
-                  <KindFilter kind={kind} onChange={setKind} className="mb-4" />
+                  <div className="mb-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                    <h2 className="font-semibold text-[14px] text-on-surface">みんなのスレッド</h2>
+                    <span className="text-on-surface-variant text-xs">
+                      個別に相談したいテーマやアンケートなど、自由に立てて話せる場所
+                    </span>
+                  </div>
                 ) : (
                   <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap gap-1">
-                      <TabButton
+                    <div className="flex flex-wrap gap-1.5">
+                      <SubFilterButton
                         label="開催中"
                         active={eventGroup === 'active'}
                         onClick={() => setEventGroup('active')}
                       />
-                      <TabButton
+                      <SubFilterButton
                         label="開催前"
                         active={eventGroup === 'upcoming'}
                         onClick={() => setEventGroup('upcoming')}
                       />
-                      <TabButton
+                      <SubFilterButton
                         label="終了・中止"
                         active={eventGroup === 'past'}
                         onClick={() => setEventGroup('past')}
@@ -510,6 +613,59 @@ export function BoardPage({
   )
 }
 
+function PermanentRoomCard({ room, now }: { room: BoardThread; now: number }) {
+  const unread = useBoardNotifications()?.unread.has(room.id)
+  const spec = permanentRoomById(room.id)
+  const style = ROOM_ICON_STYLE[spec?.icon ?? 'chat']
+  const Icon = style.icon
+  const updated = formatBoardTime(room.bumpedAt, now)
+
+  return (
+    <a
+      href={threadHref(room.id)}
+      className={cn(
+        'group flex flex-col gap-2 rounded-xl border border-outline-variant/35 bg-surface-container-lowest p-3.5',
+        'no-underline shadow-xs transition-all hover:border-primary/45 hover:shadow-sm',
+        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className={cn(
+              'flex size-8 shrink-0 items-center justify-center rounded-lg',
+              style.bgClass,
+            )}
+          >
+            <Icon className="size-4" aria-hidden="true" />
+          </span>
+          <h3 className="truncate font-semibold text-[14px] text-on-surface">{room.title}</h3>
+        </div>
+        {unread && <Badge className="bg-primary text-primary-foreground">新着</Badge>}
+      </div>
+      <p className="line-clamp-2 text-[12px] text-on-surface-variant leading-relaxed">
+        {spec?.shortDesc ?? excerptOf(room.excerpt)}
+      </p>
+      <div className="mt-auto flex items-center justify-between gap-2 border-outline-variant/25 border-t border-dashed pt-2 text-[11.5px] text-on-surface-variant">
+        <span className="inline-flex items-center gap-1 tabular-nums">
+          <MessageSquare className="size-3" aria-hidden="true" />
+          {room.replyCount > 0 ? (
+            <>
+              <span>{formatCount(room.replyCount)}件</span>
+              {updated !== '' && <span>・ {updated}</span>}
+            </>
+          ) : (
+            <span>まだ書き込みなし</span>
+          )}
+        </span>
+        <span className="font-medium text-primary transition-transform group-hover:translate-x-0.5">
+          書き込む →
+        </span>
+      </div>
+    </a>
+  )
+}
+
 // ---------------------------------------------------------------------------
 // タブ
 // ---------------------------------------------------------------------------
@@ -531,15 +687,42 @@ function TabButton({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] transition-colors',
+        'relative inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[13.5px] transition-colors',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         active
-          ? 'border-transparent bg-surface-container-high text-on-surface'
-          : 'border-outline-variant/40 text-on-surface-variant hover:bg-surface-container-low',
+          ? 'font-semibold text-primary after:absolute after:inset-x-2 after:bottom-0 after:h-[2.5px] after:rounded-full after:bg-primary'
+          : 'text-on-surface-variant hover:text-on-surface',
       )}
     >
       {label}
       {children}
+    </button>
+  )
+}
+
+function SubFilterButton({
+  label,
+  active,
+  onClick,
+}: {
+  label: string
+  active: boolean
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        'inline-flex items-center rounded-full border px-3 py-1 text-xs transition-colors',
+        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+        active
+          ? 'border-transparent bg-primary text-primary-foreground'
+          : 'border-outline-variant/40 text-on-surface-variant hover:bg-surface-container-low',
+      )}
+    >
+      {label}
     </button>
   )
 }

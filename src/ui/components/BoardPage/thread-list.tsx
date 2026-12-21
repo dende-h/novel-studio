@@ -1,11 +1,11 @@
 import { Lock, MessageSquare, Pin, ThumbsUp, Vote } from 'lucide-react'
 import { eventPeriod, eventStatusLabel, eventStatusOf } from '@/core/board/events'
 import type { BoardKind, BoardThread } from '@/core/board/types'
-import { hasStatusUi } from '@/core/board/types'
+import { hasStatusUi, isRetiredKind } from '@/core/board/types'
 import { cn } from '@/lib/utils'
 import { formatCount } from '@/ui/_utils/format'
 import { useBoardNotifications } from '@/ui/board/board-notifications-provider'
-import { formatBoardTime, KIND_UI, kindOrder, STATUS_UI } from '@/ui/board/board-ui'
+import { excerptOf, formatBoardTime, KIND_UI, kindOrder, STATUS_UI } from '@/ui/board/board-ui'
 import { Badge } from '@/ui/components/ui/badge'
 
 /**
@@ -39,7 +39,8 @@ export interface ThreadRowProps {
 }
 
 /**
- * スレッド 1 行。タイトル・種別・運営ステータス・投稿者・最終書き込み・返信数・👍・抜粋を出す。
+ * スレッド 1 件のカード行。タイトル・本文抜粋（最大 2 行）・投稿者・最終書き込み・返信数を
+ * ゆとりのある 2 段レイアウトで出す。
  *
  * 行ぜんぶを 1 つのリンクにしてある。行の中にボタン（👍 のトグル等）を混ぜると
  * リンクの入れ子になり、キーボードの移動順が読めなくなる。押せる 👍 はスレ詳細に置く。
@@ -49,96 +50,111 @@ export function ThreadRow({ thread, now = Date.now(), href }: ThreadRowProps) {
   const kindUi = KIND_UI[thread.kind]
   const withStatus = hasStatusUi(thread.kind)
   const statusUi = STATUS_UI[thread.status]
-  // ステータスチップは「種別が対象」かつ「付いている」ときだけ。未設定は label が空。
   const showStatus = withStatus && statusUi.label !== ''
+  // 自由スレッド（chat/intro/promo）は常設の板と役割が被らないよう種別チップを出さない。
+  // イベントや過去アーカイブの廃止種別（要望・不具合・お知らせ）だけ種別チップを出す。
+  const showKindBadge = thread.kind === 'event' || isRetiredKind(thread.kind)
   const bumped = formatBoardTime(thread.bumpedAt, now)
   const author = thread.author.displayName
+  const excerpt = excerptOf(thread.excerpt)
+  const hasTopMeta =
+    thread.pinned ||
+    Boolean(unread) ||
+    showKindBadge ||
+    showStatus ||
+    thread.hasPoll ||
+    thread.locked ||
+    Boolean(thread.event)
 
   return (
-    // **1 行 1 スレ。** 掲示板は「どれを開くか」を選ぶ画面なので、1 画面に入る本数が
-    // そのまま使い勝手になる。左に印と種別、中央にタイトル（伸びて省略）、右に人と数。
-    // 高さを揃えるため、折り返さない（`flex-nowrap` ＋ タイトルだけ `min-w-0` で縮む）。
     <a
       href={href ?? threadHref(thread.id)}
       className={cn(
-        'flex items-center gap-2 border-outline-variant/25 border-b px-1 py-2',
-        'no-underline transition-colors hover:bg-surface-container-low',
-        'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
-        // 目立たせる種別（お知らせ）だけ下地を上書きする。どの種別をどう出すかは
-        // `KIND_UI` が決める＝ここで色を選ばない（種別ごとの分岐を画面に持ち込まない）。
+        'flex flex-col gap-1.5 rounded-xl border border-outline-variant/30 bg-surface-container-lowest px-4 py-3.5',
+        'no-underline transition-colors hover:border-outline-variant/60 hover:bg-surface-container-low/50',
+        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         kindUi.rowClassName,
       )}
     >
-      {/* 左: 印と種別。行の頭が揃うので、目で種別を追える */}
-      <span className="flex shrink-0 items-center gap-1.5">
-        {thread.pinned && (
-          <>
-            <Pin className="size-3.5 text-primary" aria-hidden="true" />
-            <span className="sr-only">先頭に固定</span>
-          </>
-        )}
-        <Badge className={kindUi.className}>{kindUi.label}</Badge>
-        {unread && <Badge className="bg-primary text-primary-foreground">未読</Badge>}
-        {showStatus && (
-          <Badge className={statusUi.className}>
-            {statusUi.label}
-            {/* 実装済みのリリース版はステータスに添える（掲示板が変更履歴になる・D-BOARD-STATUS） */}
-            {thread.status === 'shipped' && thread.shippedVersion !== '' && (
-              <span className="font-normal"> {thread.shippedVersion}</span>
+      {(hasTopMeta || bumped !== '') && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="flex flex-wrap items-center gap-1.5">
+            {thread.pinned && (
+              <span className="inline-flex items-center gap-1 font-medium text-primary text-xs">
+                <Pin className="size-3.5" aria-hidden="true" />
+                <span className="sr-only">先頭に固定</span>
+              </span>
             )}
-          </Badge>
-        )}
-      </span>
-
-      {/* 中: タイトル。**ここだけが伸び縮みする**（`min-w-0` が無いと flex 子は縮まない）。
-          本文の抜粋は出さない。何が書いてあるかはタイトルで見当をつけ、開いて読む。
-          抜粋そのものは API が返し続ける（`BoardThread.excerpt`）ので、必要になれば戻せる。 */}
-      <div className="min-w-0 flex-1">
-        <h3 className="truncate font-medium text-[14px] text-on-surface">{thread.title}</h3>
-        {thread.event && (
-          <div className="text-xs text-on-surface-variant">
-            {eventStatusLabel[eventStatusOf(thread.event, now)]} · {eventPeriod(thread.event)}
-          </div>
-        )}
-      </div>
-
-      {/* 右: 印と数。狭い画面では落とす順に並べる（アンケート → 作者 → 時刻） */}
-      <span className="flex shrink-0 items-center gap-2 text-on-surface-variant text-xs">
-        {thread.hasPoll && (
-          <>
-            <Vote className="hidden size-3.5 sm:inline" aria-hidden="true" />
-            <span className="sr-only">アンケート</span>
-          </>
-        )}
-        {thread.locked && (
-          <>
-            <Lock className="size-3.5" aria-hidden="true" />
-            <span className="sr-only">書き込み終了</span>
-          </>
-        )}
-        {thread.author.staff ? (
-          <Badge className="bg-primary text-primary-foreground">運営</Badge>
-        ) : (
-          <span className="hidden max-w-[8rem] truncate md:inline">{author}</span>
-        )}
-        {bumped !== '' && <span className="hidden sm:inline">{bumped}</span>}
-        <span className="inline-flex items-center gap-1 tabular-nums">
-          <MessageSquare className="size-3.5" aria-hidden="true" />
-          <span className="sr-only">返信</span>
-          {formatCount(thread.replyCount)}
-        </span>
-        {/* 賛同は要望・不具合だけ（D-BOARD-KIND）。雑談に票を出しても意味がない */}
-        {withStatus && (
-          <span className="inline-flex items-center gap-1 tabular-nums">
-            <ThumbsUp
-              className={cn('size-3.5', thread.liked && 'text-primary')}
-              aria-hidden="true"
-            />
-            <span className="sr-only">賛同</span>
-            {formatCount(thread.likeCount)}
+            {showKindBadge && <Badge className={kindUi.className}>{kindUi.label}</Badge>}
+            {unread && <Badge className="bg-primary text-primary-foreground">未読</Badge>}
+            {showStatus && (
+              <Badge className={statusUi.className}>
+                {statusUi.label}
+                {thread.status === 'shipped' && thread.shippedVersion !== '' && (
+                  <span className="font-normal"> {thread.shippedVersion}</span>
+                )}
+              </Badge>
+            )}
+            {thread.event && (
+              <span className="text-on-surface-variant text-xs">
+                {eventStatusLabel[eventStatusOf(thread.event, now)]} ・ {eventPeriod(thread.event)}
+              </span>
+            )}
+            {thread.hasPoll && (
+              <span className="inline-flex items-center gap-1 text-on-surface-variant text-xs">
+                <Vote className="size-3.5" aria-hidden="true" />
+                <span>アンケート</span>
+              </span>
+            )}
+            {thread.locked && (
+              <span className="inline-flex items-center gap-1 text-on-surface-variant text-xs">
+                <Lock className="size-3.5" aria-hidden="true" />
+                <span className="sr-only">書き込み終了</span>
+              </span>
+            )}
           </span>
-        )}
-      </span>
+          {bumped !== '' && (
+            <span className="shrink-0 text-on-surface-variant text-xs">{bumped}</span>
+          )}
+        </div>
+      )}
+
+      <h3 className="font-semibold text-[15px] text-on-surface leading-6 [overflow-wrap:anywhere]">
+        {thread.title}
+      </h3>
+
+      {excerpt !== '' && (
+        <p className="line-clamp-2 text-[13px] text-on-surface-variant leading-6 [overflow-wrap:anywhere]">
+          {excerpt}
+        </p>
+      )}
+
+      <div className="mt-0.5 flex items-center justify-between gap-3 text-on-surface-variant text-xs">
+        <span className="flex min-w-0 items-center gap-1.5">
+          {thread.author.staff ? (
+            <Badge className="bg-primary text-primary-foreground">運営</Badge>
+          ) : (
+            <span className="truncate">{author}</span>
+          )}
+        </span>
+        <span className="flex shrink-0 items-center gap-3 tabular-nums">
+          <span className="inline-flex items-center gap-1">
+            <MessageSquare className="size-3.5" aria-hidden="true" />
+            <span className="sr-only">返信</span>
+            {formatCount(thread.replyCount)}
+          </span>
+          {withStatus && (
+            <span className="inline-flex items-center gap-1">
+              <ThumbsUp
+                className={cn('size-3.5', thread.liked && 'text-primary')}
+                aria-hidden="true"
+              />
+              <span className="sr-only">賛同</span>
+              {formatCount(thread.likeCount)}
+            </span>
+          )}
+        </span>
+      </div>
     </a>
   )
 }
@@ -180,9 +196,7 @@ export function ThreadList({
   }
 
   return (
-    // カードにしない。枠も角丸も下地も持たせず、**罫線だけで区切る**。
-    // 1 本ごとに枠を描くと、枠と余白のぶんだけ 1 画面に入る本数が減る。
-    <ul className={cn('border-outline-variant/25 border-t', className)}>
+    <ul className={cn('flex flex-col gap-2.5', className)}>
       {ordered.map((thread) => (
         <li key={thread.id}>
           <ThreadRow thread={thread} now={now} href={hrefOf?.(thread)} />
@@ -214,12 +228,12 @@ function ThreadListEmpty({ kind }: Pick<ThreadListProps, 'kind'>) {
   const filtered = kindLabel !== ''
 
   return (
-    <div className="flex flex-col items-center gap-3 py-16 text-center">
-      <MessageSquare className="size-8 text-on-surface-variant/40" aria-hidden="true" />
+    <div className="flex flex-col items-center gap-2.5 rounded-xl border border-outline-variant/40 border-dashed bg-surface-container-lowest/60 px-4 py-12 text-center">
+      <MessageSquare className="size-7 text-on-surface-variant/40" aria-hidden="true" />
       <p className="text-on-surface-variant text-sm">
         {filtered
           ? `${kindLabel}のスレッドは、まだ 1 本もありません。`
-          : 'うまく動かないところも、あったらいいなと思う機能も、ひとことから書けます。'}
+          : 'まだスレッドがありません。上の常設の板から気軽に書くか、右上の「スレッドを立てる」から始められます。'}
       </p>
     </div>
   )

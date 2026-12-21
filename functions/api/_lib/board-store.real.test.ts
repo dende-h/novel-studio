@@ -191,6 +191,28 @@ describe('listThreads', () => {
     expect(page3.rows.map((r) => r.id)).toEqual(['t1'])
     expect(page3.nextCursor).toBeNull()
   })
+
+  it('excludeIds と常設の板（ensurePermanentRooms / listPermanentRooms）が実 SQL で通る', async () => {
+    await S.ensurePermanentRooms(d.db, 5000)
+    // 2 回目も冪等に通り、重複を作らない
+    await S.ensurePermanentRooms(d.db, 6000)
+
+    const rooms = await S.listPermanentRooms(d.db, 'user_1')
+    expect(rooms.map((r) => r.id)).toEqual([
+      'room-intro',
+      'room-progress',
+      'room-chat',
+      'room-promo',
+      'room-book',
+    ])
+    expect(rooms.every((r) => r.bumped_at === 0 && r.author_mode === 'staff')).toBe(true)
+
+    const excluded = await S.listThreads(d.db, {
+      excludeIds: rooms.map((r) => r.id),
+      viewerId: 'user_1',
+    })
+    expect(excluded.rows.map((r) => r.id)).toEqual(['t3', 't2', 't1'])
+  })
 })
 
 // ---------------------------------------------------------------------------

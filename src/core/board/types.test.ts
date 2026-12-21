@@ -11,11 +11,14 @@ import {
   CreateThreadInputSchema,
   canonicalKind,
   hasStatusUi,
+  isRetiredKind,
   KINDS_WITH_STATUS,
   kindsForFilter,
   type ModerateInput,
   ModerateInputSchema,
   MyBoardPostSchema,
+  PUBLIC_THREAD_KINDS,
+  RETIRED_KINDS,
   STAFF_ONLY_KINDS,
   ThreadListResponseSchema,
 } from './types'
@@ -175,11 +178,30 @@ describe('種別の統合（指摘1）と お知らせ（指摘3）', () => {
     expect([...kindsForFilter('suggestion')].sort()).toEqual(['request', 'suggestion'])
   })
 
-  it('新規作成の選択肢から suggestion を外す。notice は残す（立てられるのは staff だけ）', () => {
-    expect(CREATABLE_KINDS).not.toContain('suggestion')
-    expect(CREATABLE_KINDS).toContain('request')
-    expect(CREATABLE_KINDS).toContain('notice')
+  it('新規作成の選択肢から廃止種別（suggestion / request / bug / notice）を外し、既存レコード読み取り用に enum には残す', () => {
+    for (const kind of RETIRED_KINDS) {
+      expect(BOARD_KINDS).toContain(kind)
+      expect(CREATABLE_KINDS).not.toContain(kind)
+      expect(isRetiredKind(kind)).toBe(true)
+    }
+    expect(PUBLIC_THREAD_KINDS).toEqual(['chat', 'intro', 'promo'])
+    expect(CREATABLE_KINDS).toEqual(['chat', 'intro', 'promo', 'event'])
     expect(STAFF_ONLY_KINDS).toEqual(['notice'])
+  })
+
+  it('ThreadListResponseSchema は常設の板 rooms を受け取れる（省略時は undefined）', () => {
+    const room = {
+      id: 'room-intro',
+      kind: 'intro' as const,
+      title: '自己紹介',
+      author: { displayName: '運営', staff: true },
+      createdAt: 1,
+      bumpedAt: 0,
+    }
+    const parsed = ThreadListResponseSchema.parse({ rooms: [room], threads: [] })
+    expect(parsed.rooms).toHaveLength(1)
+    expect(parsed.rooms?.[0]?.id).toBe('room-intro')
+    expect(ThreadListResponseSchema.parse({ threads: [] }).rooms).toBeUndefined()
   })
 
   it('👍 と運営ステータスは suggestion にも付いたまま（既存スレのステータスを保つ）', () => {

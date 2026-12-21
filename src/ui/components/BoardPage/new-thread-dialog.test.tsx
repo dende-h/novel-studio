@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { BoardRole, CreateThreadInput } from '@/core/board/types'
-import { BOARD_LIMITS, boardKindHint, boardKindLabel } from '@/core/board/types'
+import { BOARD_LIMITS, boardKindLabel } from '@/core/board/types'
 import type { BoardResult } from '@/ui/_api/board'
 import { NewThreadDialog } from './new-thread-dialog'
 
@@ -43,98 +43,38 @@ const localValue = (ms: number): string => {
 
 const DAY = 24 * 60 * 60 * 1000
 
-describe('NewThreadDialog — 種別（D-BOARD-KIND）', () => {
-  it('種別を選べる（既定は要望で、押した種別に切り替わる）', () => {
-    renderDialog(okSubmit())
-    const request = screen.getByRole('button', { name: boardKindLabel.request })
-    const bug = screen.getByRole('button', { name: boardKindLabel.bug })
-
-    expect(request).toHaveAttribute('aria-pressed', 'true')
-    expect(bug).toHaveAttribute('aria-pressed', 'false')
-
-    fireEvent.click(bug)
-    expect(bug).toHaveAttribute('aria-pressed', 'true')
-    expect(request).toHaveAttribute('aria-pressed', 'false')
-  })
-
-  it('選んだ種別が、そのまま送信の kind になる', () => {
+describe('NewThreadDialog — フリーテーマ作成（常設の板との重複排除）', () => {
+  it('種別の選択肢は出さず、そのまま送信すると kind: "chat" になる', () => {
     const onSubmit = okSubmit()
     renderDialog(onSubmit)
 
-    fireEvent.click(screen.getByRole('button', { name: boardKindLabel.promo }))
-    fillRequired()
-    fireEvent.click(createButton())
-
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'promo' }))
-  })
-
-  it('種別ごとに、何を書く場所かの一言を出す（文言は契約側の boardKindHint）', () => {
-    renderDialog(okSubmit())
-    // 開いた直後＝要望
-    expect(screen.getByText(boardKindHint.request)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: boardKindLabel.bug }))
-    expect(screen.getByText(boardKindHint.bug)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: boardKindLabel.promo }))
-    expect(screen.getByText(boardKindHint.promo)).toBeInTheDocument()
-  })
-
-  it('要望と不具合は、書くことの違いが一言で分かる', () => {
-    renderDialog(okSubmit())
-    // 「機能改善要望」「不具合報告」のような窓口語ではなく、利用者の言葉で言い切る
-    expect(screen.getByText(/こうなったら嬉しい/)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: boardKindLabel.bug }))
-    expect(screen.getByText(/おかしな動きをした/)).toBeInTheDocument()
-    // 不具合は再現手順が要る＝要望には無い情報。分けたままにした理由をここで固定する
-    expect(screen.getByText(/再現する手順/)).toBeInTheDocument()
-  })
-
-  it('要望・不具合では 👍 と対応状況が付くと言い、雑談では言わない', () => {
-    const { container } = renderDialog(okSubmit())
-    expect(screen.getByText(/👍/)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: boardKindLabel.bug }))
-    expect(screen.getByText(/👍/)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: boardKindLabel.chat }))
-    expect(screen.getByText(/運営の対応状況は付きません/)).toBeInTheDocument()
-    expect(container.textContent ?? '').not.toContain('👍')
-  })
-})
-
-describe('NewThreadDialog — 選べない種別は出さない', () => {
-  it('「目安箱」は選択肢に無い（要望へ統合した）', () => {
-    renderDialog(okSubmit())
+    for (const kind of [
+      'request',
+      'bug',
+      'notice',
+      'suggestion',
+      'chat',
+      'intro',
+      'promo',
+    ] as const) {
+      expect(screen.queryByRole('button', { name: boardKindLabel[kind] })).toBeNull()
+    }
     expect(screen.queryByRole('button', { name: '目安箱' })).toBeNull()
-    // 統合したので「要望」のボタンは 1 つだけ（同じラベルが 2 つ並ばない）
-    expect(screen.getAllByRole('button', { name: boardKindLabel.request })).toHaveLength(1)
-  })
-
-  it('member には「お知らせ」を出さない（押させてから 403 で断らない）', () => {
-    renderDialog(okSubmit(), 'member')
-    expect(screen.queryByRole('button', { name: boardKindLabel.notice })).toBeNull()
-  })
-
-  it('role を渡さない呼び出しも member 扱いにする（後方互換）', () => {
-    render(<NewThreadDialog open onOpenChange={() => {}} onSubmit={okSubmit()} />)
-    expect(screen.queryByRole('button', { name: boardKindLabel.notice })).toBeNull()
-    expect(screen.getByRole('button', { name: boardKindLabel.request })).toBeInTheDocument()
-  })
-
-  it('staff なら「お知らせ」を選んで立てられる', () => {
-    const onSubmit = okSubmit()
-    renderDialog(onSubmit, 'staff')
-
-    const notice = screen.getByRole('button', { name: boardKindLabel.notice })
-    fireEvent.click(notice)
-    expect(notice).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.getByText(boardKindHint.notice)).toBeInTheDocument()
 
     fillRequired()
     fireEvent.click(createButton())
-    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'notice' }))
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ kind: 'chat' }))
+  })
+
+  it('role を渡さない呼び出し・member・staff いずれでも案内が出て立てられる', () => {
+    render(<NewThreadDialog open onOpenChange={() => {}} onSubmit={okSubmit()} />)
+    expect(screen.getByText(/あなたの表示名で公開されます。/)).toBeInTheDocument()
+
+    const onSubmit = okSubmit()
+    const { unmount } = renderDialog(onSubmit, 'staff')
+    expect(screen.getByText(/「運営」名義で公開します。/)).toBeInTheDocument()
+    unmount()
   })
 })
 
@@ -172,7 +112,7 @@ describe('NewThreadDialog — タイトルと本文', () => {
     fireEvent.change(bodyBox(), { target: { value: '  本文  ' } })
     fireEvent.click(createButton())
 
-    expect(onSubmit).toHaveBeenCalledWith({ kind: 'request', title: '題名', body: '本文' })
+    expect(onSubmit).toHaveBeenCalledWith({ kind: 'chat', title: '題名', body: '本文' })
   })
 })
 
@@ -407,7 +347,7 @@ describe('NewThreadDialog — アンケート（送信前に手元で弾く）',
     fireEvent.click(createButton())
 
     expect(onSubmit).toHaveBeenCalledWith({
-      kind: 'request',
+      kind: 'chat',
       title: '章ごとの文字数を出してほしい',
       body: '話ごとではなく章ごとに知りたいです',
       poll: {
@@ -430,7 +370,7 @@ describe('NewThreadDialog — アンケート（送信前に手元で弾く）',
     fireEvent.click(createButton())
 
     expect(onSubmit).toHaveBeenCalledWith({
-      kind: 'request',
+      kind: 'chat',
       title: '章ごとの文字数を出してほしい',
       body: '話ごとではなく章ごとに知りたいです',
     })
