@@ -1,4 +1,4 @@
-import { Share2 } from 'lucide-react'
+import { ExternalLink, Share2 } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import {
   type BoardEventDetail,
@@ -7,6 +7,7 @@ import {
   jstInputValue,
   parseJstInput,
 } from '@/core/board/events'
+import { xIntentUrl } from '@/core/board/og-card'
 import { BOARD_LIMITS, type CreateThreadInput, type EventPatchInput } from '@/core/board/types'
 import type { BoardResult } from '@/ui/_api/board'
 import { copyText } from '@/ui/_utils/clipboard'
@@ -304,6 +305,7 @@ export function ShareEvent({
 }) {
   const toast = useToast()
   const url = eventShareUrl(threadId, window.location.origin)
+  const xUrl = xIntentUrl(`【イベント】${title}\n${eventPeriod(schedule)}\n#コトノハleaf`, url)
   const inputId = useId()
   const [manualCopy, setManualCopy] = useState(false)
   const [shareError, setShareError] = useState('')
@@ -337,6 +339,11 @@ export function ShareEvent({
             }}
           >
             リンクをコピー
+          </Button>
+          <Button type="button" variant="outline" asChild>
+            <a href={xUrl} target="_blank" rel="noopener noreferrer">
+              <ExternalLink aria-hidden className="size-3.5" />X にポスト
+            </a>
           </Button>
           {typeof navigator.share === 'function' && (
             <Button

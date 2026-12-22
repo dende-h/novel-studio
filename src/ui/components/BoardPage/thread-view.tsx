@@ -58,6 +58,7 @@ import { Label } from '@/ui/components/ui/label'
 import { Textarea } from '@/ui/components/ui/textarea'
 import { usePenName } from '@/ui/hooks/use-pen-name'
 import { EventHeader, EventParticipants } from './event-view'
+import { ShareThreadButton } from './share-thread-dialog'
 
 /**
  * スレッド 1 本の画面（設計 09-board §2・`GET /api/board/thread?id=`）。
@@ -623,23 +624,33 @@ export function ThreadView({
                       {thread.title}
                     </h1>
                   </div>
-                  {canPost && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => {
-                        replySection.current?.scrollIntoView?.({
-                          behavior: 'smooth',
-                          block: 'center',
-                        })
-                        replyRef.current?.focus({ preventScroll: true })
-                      }}
-                      className="shrink-0 gap-1.5"
-                    >
-                      <PenLine className="size-3.5" aria-hidden="true" />
-                      {roomSpec ? '書き込み欄へ' : '返信欄へ'}
-                    </Button>
-                  )}
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!detail.event && !thread.deleted && (
+                      <ShareThreadButton
+                        threadId={thread.id}
+                        title={thread.title}
+                        variant={roomSpec ? 'room' : detail.poll ? 'poll' : 'thread'}
+                        subtitle={detail.poll?.question}
+                      />
+                    )}
+                    {canPost && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          replySection.current?.scrollIntoView?.({
+                            behavior: 'smooth',
+                            block: 'center',
+                          })
+                          replyRef.current?.focus({ preventScroll: true })
+                        }}
+                        className="shrink-0 gap-1.5"
+                      >
+                        <PenLine className="size-3.5" aria-hidden="true" />
+                        {roomSpec ? '書き込み欄へ' : '返信欄へ'}
+                      </Button>
+                    )}
+                  </div>
                 </div>
 
                 {roomSpec && (

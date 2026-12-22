@@ -485,7 +485,7 @@ describe('公開イベント API', () => {
     const html = await response.text()
     expect(html).toContain('rel="canonical" href="' + origin + path + '"')
     expect(html).toContain('property="og:url" content="' + origin + path + '"')
-    expect(html).toContain('property="og:image" content="' + origin + '/lp/ogp.png"')
+    expect(html).toContain('property="og:image" content="' + origin + '/og/board/' + id + '.png?v=')
   })
 
   it('作品リンクの通報と非表示、投稿禁止中の取り下げ、退会後の参加者除外、公開ページのカードと 404', async () => {
@@ -496,7 +496,7 @@ describe('公開イベント API', () => {
     expect(guest.status).toBe(200)
     expect(guest.headers.get('cache-control')).toBe('no-store')
     expect(html).toContain('property="og:title" content="週末の &lt;短編&gt;"')
-    expect(html).toContain('content="https://cotonoha-leaf.org/lp/ogp.png"')
+    expect(html).toContain('content="https://cotonoha-leaf.org/og/board/' + id + '.png?v=')
     expect(html).toContain('?action=join')
     expect(html).toContain('?action=reply')
     expect(html).not.toContain('<script>')
