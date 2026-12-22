@@ -1,4 +1,4 @@
-import { ArrowLeft, CornerDownRight, Lock, Pin, ThumbsUp } from 'lucide-react'
+import { ArrowLeft, CornerDownRight, Lock, PenLine, Pin, ThumbsUp } from 'lucide-react'
 import {
   Fragment,
   type ReactNode,
@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react'
 import { isStaffOnlyKind } from '@/core/board/permission'
+import { permanentRoomById } from '@/core/board/rooms'
 import type {
   BoardMeResponse,
   BoardPost,
@@ -19,7 +20,7 @@ import type {
   ReportInput,
   ThreadPatchInput,
 } from '@/core/board/types'
-import { BOARD_LIMITS, hasStatusUi } from '@/core/board/types'
+import { BOARD_LIMITS, hasStatusUi, isRetiredKind } from '@/core/board/types'
 import { cn } from '@/lib/utils'
 import {
   boardErrorMessage,
@@ -57,6 +58,7 @@ import { Label } from '@/ui/components/ui/label'
 import { Textarea } from '@/ui/components/ui/textarea'
 import { usePenName } from '@/ui/hooks/use-pen-name'
 import { EventHeader, EventParticipants } from './event-view'
+import { ShareThreadButton } from './share-thread-dialog'
 
 /**
  * スレッド 1 本の画面（設計 09-board §2・`GET /api/board/thread?id=`）。
@@ -278,6 +280,7 @@ export function ThreadView({
   }, [loadMe])
 
   const thread = detail?.thread ?? null
+  const roomSpec = thread ? permanentRoomById(thread.id) : undefined
   const posts = detail?.posts ?? []
   const staff = me?.profile?.role === 'staff' && !me.profile.deletedAt
   const authorMode = useBoardMode()
@@ -575,37 +578,86 @@ export function ThreadView({
 
           {thread && detail && (
             <>
-              <header className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {thread.pinned && (
-                    <span className="inline-flex items-center gap-1 text-primary text-xs">
-                      <Pin className="size-3.5" aria-hidden="true" />
-                      先頭に固定
-                    </span>
-                  )}
-                  <Badge className={KIND_UI[thread.kind].className}>
-                    {KIND_UI[thread.kind].label}
-                  </Badge>
-                  {/* 運営ステータスは要望・不具合だけ（D-BOARD-KIND）。未設定はラベルが空。 */}
-                  {hasStatusUi(thread.kind) && STATUS_UI[thread.status].label !== '' && (
-                    <Badge className={STATUS_UI[thread.status].className}>
-                      {STATUS_UI[thread.status].label}
-                      {thread.status === 'shipped' && thread.shippedVersion !== '' && (
-                        <span className="font-normal"> {thread.shippedVersion}</span>
+              <header
+                className={cn(
+                  'flex flex-col gap-2.5 rounded-2xl border border-outline-variant/35 bg-surface-container-lowest p-4 sm:p-5',
+                  roomSpec && 'border-primary/25 bg-primary-container/10',
+                )}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {roomSpec && (
+                        <Badge className="bg-primary-container text-on-primary-container">
+                          常設の板
+                        </Badge>
                       )}
-                    </Badge>
-                  )}
-                  {thread.locked && (
-                    <span className="inline-flex items-center gap-1 text-on-surface-variant text-xs">
-                      <Lock className="size-3.5" aria-hidden="true" />
-                      書き込み終了
-                    </span>
-                  )}
+                      {thread.pinned && !roomSpec && (
+                        <span className="inline-flex items-center gap-1 text-primary text-xs">
+                          <Pin className="size-3.5" aria-hidden="true" />
+                          先頭に固定
+                        </span>
+                      )}
+                      {!roomSpec && (thread.kind === 'event' || isRetiredKind(thread.kind)) && (
+                        <Badge className={KIND_UI[thread.kind].className}>
+                          {KIND_UI[thread.kind].label}
+                        </Badge>
+                      )}
+                      {/* 運営ステータスは要望・不具合だけ（D-BOARD-KIND）。未設定はラベルが空。 */}
+                      {hasStatusUi(thread.kind) && STATUS_UI[thread.status].label !== '' && (
+                        <Badge className={STATUS_UI[thread.status].className}>
+                          {STATUS_UI[thread.status].label}
+                          {thread.status === 'shipped' && thread.shippedVersion !== '' && (
+                            <span className="font-normal"> {thread.shippedVersion}</span>
+                          )}
+                        </Badge>
+                      )}
+                      {thread.locked && (
+                        <span className="inline-flex items-center gap-1 text-on-surface-variant text-xs">
+                          <Lock className="size-3.5" aria-hidden="true" />
+                          書き込み終了
+                        </span>
+                      )}
+                    </div>
+
+                    <h1 className="font-semibold font-serif text-[22px] text-on-surface leading-8 [overflow-wrap:anywhere]">
+                      {thread.title}
+                    </h1>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!detail.event && !thread.deleted && (
+                      <ShareThreadButton
+                        threadId={thread.id}
+                        title={thread.title}
+                        variant={roomSpec ? 'room' : detail.poll ? 'poll' : 'thread'}
+                        subtitle={detail.poll?.question}
+                      />
+                    )}
+                    {canPost && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => {
+                          replySection.current?.scrollIntoView?.({
+                            behavior: 'smooth',
+                            block: 'center',
+                          })
+                          replyRef.current?.focus({ preventScroll: true })
+                        }}
+                        className="shrink-0 gap-1.5"
+                      >
+                        <PenLine className="size-3.5" aria-hidden="true" />
+                        {roomSpec ? '書き込み欄へ' : '返信欄へ'}
+                      </Button>
+                    )}
+                  </div>
                 </div>
 
-                <h1 className="font-semibold font-serif text-[22px] text-on-surface leading-8 [overflow-wrap:anywhere]">
-                  {thread.title}
-                </h1>
+                {roomSpec && (
+                  <p className="rounded-lg bg-surface-container-low/80 px-3 py-2 text-on-surface-variant text-xs leading-relaxed">
+                    {roomSpec.guide}
+                  </p>
+                )}
 
                 {/* 運営が添えた一言。「言えば直る」が見える器の中身そのもの（D-BOARD-STATUS）。 */}
                 {hasStatusUi(thread.kind) && thread.statusNote !== '' && (
@@ -673,7 +725,7 @@ export function ThreadView({
                         onLike={() => void like(post)}
                         onJump={jumpTo}
                         onReply={replyToSeq}
-                        allowDelete={post.seq !== 1 || !detail.event}
+                        allowDelete={post.seq !== 1 || (!detail.event && !roomSpec)}
                         onDelete={() => {
                           // スレ本文（seq=1）は投稿の削除では消せない（`use_thread_delete`）。
                           // 消える範囲が違うので、確認ダイアログも別にする。
@@ -728,17 +780,25 @@ export function ThreadView({
               {/* お知らせは運営からの連絡で、返信の器を持たない（D-BOARD-NOTICE）。
                   読む人には「書き込めません」の断りすら出さない——押せないボタンや
                   断り書きが並ぶより、最初から無いほうが読みやすい。運営には出す（追記できる）。 */}
-              <section ref={replySection} className={cn('mt-6', replySectionHidden && 'hidden')}>
+              <section
+                ref={replySection}
+                className={cn(
+                  'mt-6 rounded-2xl border border-outline-variant/40 bg-surface-container-lowest p-4 sm:p-5',
+                  replySectionHidden && 'hidden',
+                )}
+              >
                 {canPost ? (
                   <form
                     onSubmit={(e) => {
                       e.preventDefault()
                       void submitReply()
                     }}
-                    className="flex flex-col gap-2"
+                    className="flex flex-col gap-2.5"
                   >
                     <div className="flex items-baseline justify-between gap-2">
-                      <Label htmlFor={replyFieldId}>返信を書く</Label>
+                      <Label htmlFor={replyFieldId}>
+                        {roomSpec ? `「${roomSpec.title}」に書き込む` : '返信を書く'}
+                      </Label>
                       <span
                         className={cn(
                           'text-xs tabular-nums',

@@ -2,11 +2,10 @@ import { Plus, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { PollInputError } from '@/core/board/poll'
 import { validatePollInput } from '@/core/board/poll'
-import type { BoardKind, BoardRole, CreateThreadInput } from '@/core/board/types'
-import { BOARD_LIMITS, boardKindHint } from '@/core/board/types'
+import type { BoardRole, CreateThreadInput } from '@/core/board/types'
+import { BOARD_LIMITS } from '@/core/board/types'
 import { cn } from '@/lib/utils'
 import { type BoardResult, boardErrorMessage } from '@/ui/_api/board'
-import { creatableKindOrder, KIND_UI } from '@/ui/board/board-ui'
 import { Button } from '@/ui/components/ui/button'
 import {
   Dialog,
@@ -43,13 +42,11 @@ const POLL_ERROR_TEXT: Record<PollInputError, string> = {
 const DAY = 24 * 60 * 60 * 1000
 
 /**
- * 開いたときに選ばれている種別。
- *
- * 旧「目安箱」（`suggestion`）から要望へ移した。目安箱は要望へ統合済みで、そもそも
- * 選択肢に出ない（`CREATABLE_KINDS`）。staff でも既定は要望のまま——お知らせは
- * 意図して選ぶもので、書き出しの既定にすると運営の雑談まで通知の器に載る。
+ * 通常スレッドの種別。
+ * 挨拶・進捗・雑談・作品紹介・おすすめの一冊は上部の常設の板（5 本）が担うため、
+ * 新規スレッド立てでは種別を選ばせず、すべて自由テーマ（`chat`）として立てる。
  */
-const DEFAULT_KIND: BoardKind = 'request'
+const DEFAULT_KIND = 'chat' as const
 
 /**
  * 文字数。**サーバと同じ数え方（`.length` ＝ UTF-16 の符号単位）で数える。**
@@ -142,10 +139,6 @@ export function NewThreadDialog({
     return `opt-${optionSeq.current}`
   }
 
-  // 立場で変わるのは「お知らせ」を出すかだけ。判定は board-ui（→ permission）に任せる。
-  const kinds = creatableKindOrder(role)
-
-  const [kind, setKind] = useState<BoardKind>(DEFAULT_KIND)
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
   const [pollOn, setPollOn] = useState(false)
@@ -160,7 +153,6 @@ export function NewThreadDialog({
   // 開いた瞬間（閉→開の遷移）だけ空に戻す。表示中は触らない。
   useEffect(() => {
     if (!open) return
-    setKind(DEFAULT_KIND)
     setTitle('')
     setBody('')
     setPollOn(false)
@@ -245,7 +237,7 @@ export function NewThreadDialog({
     if (titleError !== null || bodyError !== null || pollError !== null) return
 
     const input: CreateThreadInput = {
-      kind,
+      kind: DEFAULT_KIND,
       title: titleText,
       body: bodyText,
       ...(pollInput
@@ -282,9 +274,8 @@ export function NewThreadDialog({
         <DialogHeader>
           <DialogTitle className="font-serif text-primary">スレッドを立てる</DialogTitle>
           <DialogDescription>
-            {role === 'staff'
-              ? '掲示板では「運営」名義で公開します。'
-              : '掲示板では、あなたの表示名で公開されます。'}
+            常設の板に当てはまらない話題や、個別に相談・アンケートしたいテーマを立てられます。
+            {role === 'staff' ? '「運営」名義で公開します。' : 'あなたの表示名で公開されます。'}
           </DialogDescription>
         </DialogHeader>
         <form
@@ -300,34 +291,6 @@ export function NewThreadDialog({
           className="flex min-h-0 flex-1 flex-col gap-4"
         >
           <DialogBody>
-            {/* --- 種別 --- */}
-            <fieldset className="min-w-0 space-y-2">
-              <legend className="font-medium text-on-surface text-sm">種別</legend>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {kinds.map((k) => {
-                  const active = kind === k
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setKind(k)}
-                      className={cn(
-                        'rounded-full px-3 py-1 text-xs transition-colors',
-                        active
-                          ? KIND_UI[k].className
-                          : 'border border-outline-variant/60 text-on-surface-variant hover:bg-surface-container-low',
-                      )}
-                    >
-                      {KIND_UI[k].label}
-                    </button>
-                  )
-                })}
-              </div>
-              {/* 一言の説明は契約側（`boardKindHint`）が正本。画面ごとに言い回しを作らない */}
-              <p className="text-on-surface-variant text-xs">{boardKindHint[kind]}</p>
-            </fieldset>
-
             {/* --- タイトル --- */}
             <div className="space-y-2">
               <div className="flex items-baseline justify-between gap-2">

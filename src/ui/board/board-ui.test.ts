@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  BOARD_KINDS,
-  BOARD_STATUSES,
-  boardKindLabel,
-  boardStatusLabel,
-  canonicalKind,
-} from '@/core/board/types'
+import { BOARD_KINDS, BOARD_STATUSES, boardKindLabel, boardStatusLabel } from '@/core/board/types'
 import { formatRelative } from '@/ui/_utils/format'
 import {
   creatableKindOrder,
@@ -27,17 +21,16 @@ describe('KIND_UI / kindOrder', () => {
     expect(Object.keys(KIND_UI).sort()).toEqual([...BOARD_KINDS].sort())
   })
 
-  it('並びは お知らせ・要望・不具合・雑談・自己紹介・作品紹介', () => {
-    expect(kindOrder).toEqual(['notice', 'request', 'bug', 'chat', 'intro', 'promo'])
+  it('並びは 雑談・自己紹介・作品紹介（廃止種別は出さない）', () => {
+    expect(kindOrder).toEqual(['chat', 'intro', 'promo'])
   })
 
-  it('絞り込みタブに廃止した種別を出さない（「要望」のタブが 2 つ並ばない）', () => {
-    expect(kindOrder).not.toContain('suggestion')
-    // 出すのは「いま生きている種別」の全部。1 つでも落ちるとその種別が開けなくなる。
-    expect([...kindOrder].sort()).toEqual(
-      BOARD_KINDS.filter((kind) => kind !== 'event' && canonicalKind(kind) === kind).sort(),
-    )
-    // ラベルは重複しない（同じ表記のタブが並ぶと、どちらを押せばよいか分からない）
+  it('絞り込みタブに廃止した種別を出さない（要望・不具合・お知らせ・目安箱を含まない）', () => {
+    for (const retired of ['suggestion', 'request', 'bug', 'notice'] as const) {
+      expect(kindOrder).not.toContain(retired)
+    }
+    expect([...kindOrder].sort()).toEqual(['chat', 'intro', 'promo'].sort())
+    // ラベルは重複しない
     const labels = kindOrder.map((kind) => KIND_UI[kind].label)
     expect(new Set(labels).size).toBe(labels.length)
   })
@@ -60,17 +53,16 @@ describe('KIND_UI / kindOrder', () => {
 })
 
 describe('creatableKindOrder', () => {
-  it('member にはお知らせを出さない（押してから 403 で断らない）', () => {
-    expect(creatableKindOrder('member')).toEqual(['request', 'bug', 'chat', 'intro', 'promo'])
-  })
-
-  it('staff にはお知らせも出す。並びは kindOrder のまま', () => {
+  it('member も staff も現役種別（雑談・自己紹介・作品紹介）だけを返す', () => {
+    expect(creatableKindOrder('member')).toEqual(['chat', 'intro', 'promo'])
     expect(creatableKindOrder('staff')).toEqual(kindOrder)
   })
 
-  it('廃止した種別はどちらの立場でも選べない', () => {
-    expect(creatableKindOrder('member')).not.toContain('suggestion')
-    expect(creatableKindOrder('staff')).not.toContain('suggestion')
+  it('廃止した種別（suggestion / request / bug / notice）はどちらの立場でも選べない', () => {
+    for (const retired of ['suggestion', 'request', 'bug', 'notice'] as const) {
+      expect(creatableKindOrder('member')).not.toContain(retired)
+      expect(creatableKindOrder('staff')).not.toContain(retired)
+    }
   })
 })
 

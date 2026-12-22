@@ -218,7 +218,7 @@ describe('BoardPage（掲示板の一覧）', () => {
 
     expect(await screen.findByText('表示名を決める')).toBeInTheDocument()
     // 表示名を決めるまでスレ立ての画面は出さない（見出しは同じ文言なので説明文で見る）。
-    expect(screen.queryByText('掲示板では、あなたの表示名で公開されます。')).toBeNull()
+    expect(screen.queryByText(/常設の板に当てはまらない話題/)).toBeNull()
   })
 
   it('表示名を決めたら、そのままスレ立ての画面へ進む', async () => {
@@ -241,9 +241,7 @@ describe('BoardPage（掲示板の一覧）', () => {
     fireEvent.click(screen.getByRole('button', { name: 'この名前にする' }))
 
     // 押し直させない＝表示名のダイアログが閉じたら、続けてスレ立てが開く。
-    expect(
-      await screen.findByText('掲示板では、あなたの表示名で公開されます。'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(/常設の板に当てはまらない話題/)).toBeInTheDocument()
   })
 
   it('立てたスレッドが、読み込み直さなくても一覧に出る', async () => {
@@ -278,47 +276,58 @@ describe('BoardPage（掲示板の一覧）', () => {
     expect(await screen.findByText('新しく立てたスレ')).toBeInTheDocument()
   })
 
-  it('絞り込み中に立てても、立てたスレッドが見える（絞り込みは解除する）', async () => {
-    // 立てた直後に「絞り込みに合わない一覧」を読み直すと、書けたのに何も出ない。
-    // 読み込み直すと絞り込みが消えて出てくる＝「リロードすると表示される」の正体。
-    let created = false
-    const fetchMock = stubFetch((url, init) => {
-      if (url === '/api/board/me') return jsonRes(meOf())
-      if (url.startsWith('/api/board/threads') && init?.method === 'POST') {
-        created = true
-        return jsonRes({ id: 't2', postId: 'p2', seq: 1 }, 201)
+  it('常設の板をカードで表示し、押すとスレッドを開け、折りたたみ状態を保存する', async () => {
+    const rooms: BoardThread[] = [
+      threadOf({
+        id: 'room-intro',
+        kind: 'intro',
+        title: '自己紹介',
+        replyCount: 3,
+        bumpedAt: NOW - HOUR,
+      }),
+      threadOf({
+        id: 'room-book',
+        kind: 'chat',
+        title: 'おすすめの一冊',
+        replyCount: 0,
+        bumpedAt: 0,
+      }),
+    ]
+    stubFetch((url) => {
+      if (url === '/api/board/notifications?summary=1') {
+        return jsonRes({
+          scope: 'all',
+          unreadThreadIds: ['room-intro'],
+          silentUntil: null,
+          serverNow: NOW,
+        })
       }
       if (url.startsWith('/api/board/threads')) {
-        // 雑談で絞ったら、要望のスレッドは返らない（サーバは種別で絞る）。
-        if (url.includes('kind=chat')) return jsonRes({ threads: [], nextCursor: null })
-        const threads = created
-          ? [threadOf({ id: 't2', title: '新しく立てたスレ' }), threadOf()]
-          : [threadOf()]
-        return jsonRes({ threads, nextCursor: null })
+        return jsonRes({ rooms, threads: [threadOf()], nextCursor: null })
       }
+      if (url === '/api/board/me') return jsonRes(meOf())
       throw new Error(`想定外の取得: ${url}`)
     })
+    const onOpenThread = vi.fn()
+    renderPage(signedInAuth(), { onOpenThread, notifications: true })
 
-    renderPage(signedInAuth())
-    await screen.findByText('章ごとの文字数を出してほしい')
-    await settle()
-
-    // 雑談で絞り込む（この状態で要望のスレッドを立てる）。
-    fireEvent.click(screen.getByRole('button', { name: '雑談' }))
-    await settle()
-
-    fireEvent.click(screen.getByRole('button', { name: 'スレッドを立てる' }))
-    fireEvent.change(await screen.findByLabelText('タイトル'), {
-      target: { value: '新しく立てたスレ' },
-    })
-    fireEvent.change(screen.getByLabelText('本文'), { target: { value: '本文です' } })
-    fireEvent.click(screen.getByRole('button', { name: '立てる' }))
-
-    expect(await screen.findByText('新しく立てたスレ')).toBeInTheDocument()
-    // 読み直しは絞り込み無しで投げている。
-    expect(fetchMock.mock.calls.some(([url], i) => i > 0 && url === '/api/board/threads')).toBe(
-      true,
+    const introLink = await screen.findByRole('link', { name: /自己紹介/ })
+    expect(introLink).toHaveTextContent('新着')
+    expect(screen.getByRole('link', { name: /おすすめの一冊/ })).toHaveTextContent(
+      'まだ書き込みなし',
     )
+
+    fireEvent.click(introLink)
+    expect(onOpenThread).toHaveBeenCalledWith('room-intro')
+
+    // 折りたたみと展開
+    fireEvent.click(screen.getByRole('button', { name: /たたむ/ }))
+    expect(screen.queryByRole('link', { name: /自己紹介/ })).toBeNull()
+    expect(localStorage.getItem('ns-board-rooms-collapsed')).toBe('1')
+
+    fireEvent.click(screen.getByRole('button', { name: /開く/ }))
+    expect(screen.getByRole('link', { name: /自己紹介/ })).toBeInTheDocument()
+    expect(localStorage.getItem('ns-board-rooms-collapsed')).toBe('0')
   })
 
   it('「自分の書き込み」を見ているときに立てても、スレッド一覧へ戻して見せる', async () => {
@@ -439,8 +448,8 @@ describe('BoardPage（掲示板の一覧）', () => {
     expect(screen.queryByRole('button', { name: 'もっと読む' })).toBeNull()
   })
 
-  it('続きの取得中に種別を切り替えても、「もっと読む」が押せなくならない', async () => {
-    // 続き（cursor 付き）の応答だけ手元で止めて、種別の切り替えに追い越させる。
+  it('続きの取得中にタブを切り替えて戻しても、「もっと読む」が押せなくならない', async () => {
+    // 続き（cursor 付き）の応答だけ手元で止めて、タブ切り替えに追い越させる。
     let releaseMore: () => void = () => {}
     const pendingMore = new Promise<void>((resolve) => {
       releaseMore = () => resolve()
@@ -452,10 +461,18 @@ describe('BoardPage（掲示板の一覧）', () => {
         await pendingMore
         return jsonRes({ threads: [threadOf({ id: 't2', title: '次の1本' })], nextCursor: null })
       }
-      if (url.includes('kind=bug')) {
+      if (url.includes('kind=event')) {
         return jsonRes({
-          threads: [threadOf({ id: 't3', kind: 'bug', title: '不具合の1本' })],
-          nextCursor: 'c2',
+          threads: [
+            threadOf({
+              id: 'e1',
+              kind: 'event',
+              title: 'イベントの1本',
+              event: { startsAt: NOW - HOUR, endsAt: NOW + HOUR, cancelledAt: null },
+            }),
+          ],
+          nextCursor: null,
+          serverNow: NOW,
         })
       }
       return jsonRes({ threads: [threadOf()], nextCursor: 'c1' })
@@ -464,14 +481,14 @@ describe('BoardPage（掲示板の一覧）', () => {
     renderPage(authState())
 
     fireEvent.click(await screen.findByRole('button', { name: 'もっと読む' }))
-    // 追い越し。続きが返る前に一覧が別のものへ入れ替わる。
-    fireEvent.click(screen.getByRole('button', { name: '不具合' }))
-    expect(await screen.findByText('不具合の1本')).toBeInTheDocument()
+    // 追い越し。続きが返る前にイベントタブへ切り替え、もう一度広場へ戻る。
+    fireEvent.click(screen.getByRole('button', { name: 'イベント' }))
+    expect(await screen.findByText('イベントの1本')).toBeInTheDocument()
 
     releaseMore()
     await settle()
 
-    // 読み込み中のまま固まらない＝押し直せる。
+    fireEvent.click(screen.getByRole('button', { name: '広場・スレッド' }))
     const more = await screen.findByRole('button', { name: 'もっと読む' })
     await waitFor(() => {
       expect(more).toBeEnabled()

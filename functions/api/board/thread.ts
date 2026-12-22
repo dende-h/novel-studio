@@ -40,6 +40,7 @@ import {
   visiblePost,
 } from '../../../src/core/board/permission'
 import { pollResultFor } from '../../../src/core/board/poll'
+import { isPermanentRoomId } from '../../../src/core/board/rooms'
 import { ThreadPatchInputSchema } from '../../../src/core/board/types'
 import { type ClerkEnv, verifyUserId } from '../_lib/auth'
 import {
@@ -52,6 +53,7 @@ import {
 import { boardReadToken } from '../_lib/board-read-token'
 import {
   BOARD_REPLY_PAGE_SIZE,
+  ensurePermanentRooms,
   type PostWithAuthorRow,
   type ProfileRow,
   patchThread,
@@ -131,6 +133,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   const threadId = threadIdOf(context.request)
   if (!threadId) return boardJson({ error: 'missing_id' }, 400)
+  if (isPermanentRoomId(threadId)) {
+    await ensurePermanentRooms(db, now)
+  }
 
   const viewerId = await viewerIdOf(context.request, context.env)
   const post = Number(new URL(context.request.url).searchParams.get('post'))
@@ -207,6 +212,9 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
 
   const threadId = threadIdOf(context.request)
   if (!threadId) return boardJson({ error: 'missing_id' }, 400)
+  if (isPermanentRoomId(threadId)) {
+    await ensurePermanentRooms(db, now)
+  }
 
   let raw: unknown
   try {
@@ -259,6 +267,9 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
 
   const threadId = threadIdOf(context.request)
   if (!threadId) return boardJson({ error: 'missing_id' }, 400)
+  if (isPermanentRoomId(threadId)) {
+    await ensurePermanentRooms(db, now)
+  }
 
   // 消し方の判断に「seq>1 の行が在るか」が要るので、スレ行だけでなく投稿まで読む
   //（`readThreadDetail` は削除済み・非表示の投稿も返す）。

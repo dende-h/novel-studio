@@ -84,11 +84,22 @@ export const kindsForFilter = (kind: BoardKind): readonly BoardKind[] => {
 }
 
 /**
- * 新規作成で選べる種別。**廃止した種別（`suggestion`）は出さない**。
- * `notice` はここに居るが、選べるのは staff だけ（`canCreateThread` が 403 で弾く）。
+ * 廃止した種別（新規作成・通常一覧から外す）。
+ * 既存の D1 行を壊さずに読むため `BOARD_KINDS` からは消さず、ここで新規作成・一覧表示を止める。
+ * 要望・不具合・お知らせは掲示板ではなく別導線へ逃がし、掲示板は創作者の交流とイベントに絞る。
+ */
+export const RETIRED_KINDS: readonly BoardKind[] = ['suggestion', 'request', 'bug', 'notice']
+
+export const isRetiredKind = (kind: BoardKind): boolean => RETIRED_KINDS.includes(kind)
+
+/** 掲示板の通常スレッド一覧（「広場・スレッド」）に表示する現役の種別。 */
+export const PUBLIC_THREAD_KINDS: readonly BoardKind[] = ['chat', 'intro', 'promo']
+
+/**
+ * 新規作成で選べる種別。**廃止した種別（`suggestion` / `request` / `bug` / `notice`）は出さない**。
  */
 export const CREATABLE_KINDS: readonly BoardKind[] = BOARD_KINDS.filter(
-  (kind) => canonicalKind(kind) === kind,
+  (kind) => !isRetiredKind(kind),
 )
 
 /** 運営（staff）だけが立てられる種別。返信の可否には効かない（お知らせにも誰でも返信できる）。 */
@@ -407,6 +418,8 @@ export type BoardThreadDetail = z.infer<typeof BoardThreadDetailSchema>
  * レスポンスの形は必ずここに置く。
  */
 export const ThreadListResponseSchema = z.object({
+  /** 常設の板（5 本・一覧先頭取得時のみ同梱。旧クライアント・テスト互換のため optional） */
+  rooms: z.array(BoardThreadSchema).optional(),
   threads: z.array(BoardThreadSchema),
   nextCursor: z.string().nullable().default(null),
   serverNow: z.number().optional(),

@@ -47,13 +47,18 @@ describe('ThreadRow — 行に出るもの', () => {
     expect(screen.getByText('12')).toBeInTheDocument()
   })
 
-  it('本文の抜粋は出さない（一覧で見渡せる本数を優先する）', () => {
-    // 抜粋を出すと 1 行の高さが倍になり、1 画面に入るスレが半分以下になる。
-    // 何が書いてあるかはタイトルで見当をつけ、開いて読む。
+  it('本文の抜粋を記号抜きで出し、通常スレッド（雑談・自己紹介・作品紹介）では冗長な種別チップを出さない', () => {
     render(
-      <ThreadRow thread={threadOf({ excerpt: '話ごとではなく章ごとに知りたいです' })} now={NOW} />,
+      <ThreadRow
+        thread={threadOf({
+          kind: 'chat',
+          excerpt: '## 見出し\n\n話ごとではなく章ごとに知りたいです',
+        })}
+        now={NOW}
+      />,
     )
-    expect(screen.queryByText(/話ごとではなく章ごとに/)).toBeNull()
+    expect(screen.getByText('見出し 話ごとではなく章ごとに知りたいです')).toBeInTheDocument()
+    expect(screen.queryByText(boardKindLabel.chat)).toBeNull()
   })
 
   it('時刻が入っていないスレで 1970 年を出さない', () => {
@@ -260,11 +265,11 @@ describe('ThreadList — 並び', () => {
 })
 
 describe('ThreadList — 空のときの案内（設計 §2 の過疎対策）', () => {
-  it('1 本も無いときは、書けることを文で伝える', () => {
+  it('1 本も無いときは、常設の板や新規スレッドを案内する', () => {
     render(<ThreadList threads={[]} now={NOW} />)
     expect(
       screen.getByText(
-        'うまく動かないところも、あったらいいなと思う機能も、ひとことから書けます。',
+        'まだスレッドがありません。上の常設の板から気軽に書くか、右上の「スレッドを立てる」から始められます。',
       ),
     ).toBeInTheDocument()
   })
@@ -293,23 +298,17 @@ describe('KindFilter', () => {
     expect(screen.getAllByRole('button')).toHaveLength(kindOrder.length + 1)
   })
 
-  it('「要望」のタブは 1 つだけ（廃止した目安箱が別に並ばない）', () => {
+  it('廃止した種別（要望・不具合・お知らせ・目安箱）のタブは出さない', () => {
     render(<KindFilter kind={null} onChange={() => {}} />)
-    // 同じラベルのタブが 2 つ並ぶと、押すたびに別の一覧が出る画面になる
-    expect(screen.getAllByRole('button', { name: boardKindLabel.request })).toHaveLength(1)
-    expect(kindOrder).not.toContain('suggestion')
-  })
-
-  it('お知らせも絞り込める（運営からの連絡だけを追える）', () => {
-    const onChange = vi.fn<(kind: BoardKind | null) => void>()
-    render(<KindFilter kind={null} onChange={onChange} />)
-    fireEvent.click(screen.getByRole('button', { name: boardKindLabel.notice }))
-    expect(onChange).toHaveBeenCalledWith('notice')
+    for (const retired of ['request', 'bug', 'notice', 'suggestion'] as const) {
+      expect(screen.queryByRole('button', { name: boardKindLabel[retired] })).toBeNull()
+      expect(kindOrder).not.toContain(retired)
+    }
   })
 
   it('選んでいるものだけ aria-pressed が立つ', () => {
-    render(<KindFilter kind="bug" onChange={() => {}} />)
-    expect(screen.getByRole('button', { name: boardKindLabel.bug })).toHaveAttribute(
+    render(<KindFilter kind="chat" onChange={() => {}} />)
+    expect(screen.getByRole('button', { name: boardKindLabel.chat })).toHaveAttribute(
       'aria-pressed',
       'true',
     )

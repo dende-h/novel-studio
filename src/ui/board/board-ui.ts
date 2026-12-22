@@ -9,7 +9,7 @@ import {
   boardKindLabel,
   boardStatusLabel,
   CREATABLE_KINDS,
-  canonicalKind,
+  isRetiredKind,
 } from '@/core/board/types'
 import { formatRelative } from '@/ui/_utils/format'
 
@@ -115,15 +115,11 @@ export const KIND_UI: Record<BoardKind, BoardKindUi> = {
 }
 
 /**
- * 一覧の種別フィルタの並び（お知らせ・要望・不具合・雑談・自己紹介・作品紹介）。
- * `KIND_UI` の `order` から導出する＝表と並びが食い違うことがない。
- *
- * **廃止した種別（`suggestion`）はタブに出さない。** 出すと「要望」のタブが 2 つ並ぶ。
- * 既存の目安箱スレは「要望」のタブに合流させる（どの種別を引くかは
- * `kindsForFilter`・サーバの一覧 API が使う）。
+ * 現役の通常種別の並び（雑談・自己紹介・作品紹介）。
+ * 廃止済みの種別（お知らせ・要望・不具合・目安箱）とイベントは含めない。
  */
 export const kindOrder: readonly BoardKind[] = BOARD_KINDS.filter(
-  (kind) => kind !== 'event' && canonicalKind(kind) === kind,
+  (kind) => kind !== 'event' && !isRetiredKind(kind),
 ).sort((a, b) => KIND_UI[a].order - KIND_UI[b].order)
 
 /**

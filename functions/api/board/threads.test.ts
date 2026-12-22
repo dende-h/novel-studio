@@ -84,7 +84,11 @@ function setup(): { store: BoardDbFake; env: unknown } {
   return { store, env: makeBoardEnv({ store }) }
 }
 
-const validInput = { kind: 'request', title: '検索が欲しい', body: '全文検索が欲しいです' }
+const validInput = {
+  kind: 'chat',
+  title: '執筆中の息抜き方法',
+  body: 'みんなの息抜きを教えてください',
+}
 
 beforeEach(() => {
   authState.userId = 'user_1'
@@ -99,33 +103,50 @@ afterEach(() => {
 })
 
 describe('GET /api/board/threads', () => {
-  /** 一覧の見え方を確かめるための、スレ 3 本ぶんの下ごしらえ。 */
+  /** 一覧の見え方を確かめるための、現役スレ 3 本＋廃止種別スレ 3 本の下ごしらえ。 */
   function seeded(): BoardDbFake {
     const store = makeBoardDb({
       profiles: [fakeProfile({ user_id: 'user_1', display_name: 'あかり' })],
       threads: [
-        fakeThread({ id: 'a', kind: 'suggestion', pinned: 1, bumped_at: 1000, title: '目安箱' }),
-        fakeThread({ id: 'b', kind: 'request', bumped_at: 3000, title: '要望' }),
-        fakeThread({ id: 'c', kind: 'bug', bumped_at: 5000, title: '不具合' }),
+        fakeThread({ id: 'a', kind: 'chat', pinned: 1, bumped_at: 1000, title: 'ピン留め雑談' }),
+        fakeThread({ id: 'b', kind: 'intro', bumped_at: 3000, title: '自己紹介スレ' }),
+        fakeThread({ id: 'c', kind: 'promo', bumped_at: 5000, title: '作品紹介スレ' }),
+        fakeThread({ id: 'old-s', kind: 'suggestion', bumped_at: 6000, title: '旧目安箱' }),
+        fakeThread({ id: 'old-r', kind: 'request', bumped_at: 7000, title: '旧要望' }),
+        fakeThread({ id: 'old-b', kind: 'bug', bumped_at: 8000, title: '旧不具合' }),
         fakeThread({ id: 'x', kind: 'chat', bumped_at: 9000, deleted_at: 100 }),
         fakeThread({ id: 'y', kind: 'chat', bumped_at: 9000, hidden_at: 100 }),
       ],
       posts: [
         fakePost({ id: 'pa', thread_id: 'a', body: 'ひとことどうぞ' }),
-        fakePost({ id: 'pb', thread_id: 'b', body: '要望の本文' }),
-        fakePost({ id: 'pc', thread_id: 'c', body: '不具合の本文' }),
+        fakePost({ id: 'pb', thread_id: 'b', body: '自己紹介の本文' }),
+        fakePost({ id: 'pc', thread_id: 'c', body: '作品紹介の本文' }),
+        fakePost({ id: 'ps', thread_id: 'old-s', body: '目安箱の本文' }),
+        fakePost({ id: 'pr', thread_id: 'old-r', body: '要望の本文' }),
+        fakePost({ id: 'pbug', thread_id: 'old-b', body: '不具合の本文' }),
       ],
     })
     return store
   }
 
-  it('未ログインでも 200（§7-1 読み取り）。削除・非表示のスレは出ない', async () => {
+  it('未ログインでも 200（§7-1 読み取り）。常設の板を別枠 rooms で返し、削除・非表示・廃止種別は一覧に出ない', async () => {
     authState.userId = null
     const store = seeded()
     const res = await get(makeBoardEnv({ store }))
     expect(res.status).toBe(200)
 
-    const body = (await res.json()) as { threads: { id: string }[]; nextCursor: string | null }
+    const body = (await res.json()) as {
+      rooms: { id: string }[]
+      threads: { id: string }[]
+      nextCursor: string | null
+    }
+    expect(body.rooms.map((r) => r.id)).toEqual([
+      'room-intro',
+      'room-progress',
+      'room-chat',
+      'room-promo',
+      'room-book',
+    ])
     expect(body.threads.map((t) => t.id)).toEqual(['a', 'c', 'b'])
     expect(body.nextCursor).toBeNull()
   })
@@ -165,43 +186,40 @@ describe('GET /api/board/threads', () => {
 
   it('kind で絞り込める。知らない kind は絞り込みなしに倒す（400 にしない）', async () => {
     const env = makeBoardEnv({ store: seeded() })
-    const only = (await (await get(env, '?kind=bug')).json()) as { threads: { id: string }[] }
+    const only = (await (await get(env, '?kind=promo')).json()) as { threads: { id: string }[] }
     expect(only.threads.map((t) => t.id)).toEqual(['c'])
 
     const bogus = (await (await get(env, '?kind=nope')).json()) as { threads: { id: string }[] }
     expect(bogus.threads.map((t) => t.id)).toEqual(['a', 'c', 'b'])
   })
 
-  it('要望のタブは旧「目安箱」のスレも拾う（統合したぶんを一覧から落とさない）', async () => {
+  it('旧ブックマークの ?kind=request / ?kind=suggestion / ?kind=bug でも後方互換で引ける', async () => {
     const env = makeBoardEnv({ store: seeded() })
-    // `suggestion` は `request` へ統合した。タブから漏らすと、目安箱に書いた利用者には
-    // 「自分のスレが消えた」に見える（保存済みの kind は書き換えない方針）。
     const merged = (await (await get(env, '?kind=request')).json()) as {
       threads: { id: string; kind: string }[]
     }
-    expect(merged.threads.map((t) => t.id)).toEqual(['a', 'b'])
-    expect(merged.threads.map((t) => t.kind)).toEqual(['suggestion', 'request'])
+    expect(merged.threads.map((t) => t.id)).toEqual(['old-r', 'old-s'])
+    expect(merged.threads.map((t) => t.kind)).toEqual(['request', 'suggestion'])
 
-    // 旧クライアントやブックマークの `?kind=suggestion` も同じ集合に寄せる
-    //（要望の一覧を空で見せない）。
     const legacy = (await (await get(env, '?kind=suggestion')).json()) as {
       threads: { id: string }[]
     }
-    expect(legacy.threads.map((t) => t.id)).toEqual(['a', 'b'])
+    expect(legacy.threads.map((t) => t.id)).toEqual(['old-r', 'old-s'])
 
-    // 合流先を持たない種別は、これまでどおりその種別だけ。
     const bug = (await (await get(env, '?kind=bug')).json()) as { threads: { id: string }[] }
-    expect(bug.threads.map((t) => t.id)).toEqual(['c'])
+    expect(bug.threads.map((t) => t.id)).toEqual(['old-b'])
   })
 
-  it('cursor で続きが取れる（同じスレを 2 度返さない）', async () => {
+  it('cursor で続きが取れる（同じスレを 2 度返さず、2 ページ目は rooms を付けない）', async () => {
     const store = seeded()
     const env = makeBoardEnv({ store })
     // 1 ページ 20 件なので、境界の確認はカーソルを手で渡して行う。
     // `pinned:bumped_at:id` の形（board-store の encodeCursor）。
     const page2 = (await (await get(env, '?cursor=1%3A1000%3Aa')).json()) as {
+      rooms?: unknown
       threads: { id: string }[]
     }
+    expect(page2.rooms).toBeUndefined()
     expect(page2.threads.map((t) => t.id)).toEqual(['c', 'b'])
   })
 
@@ -214,7 +232,7 @@ describe('GET /api/board/threads', () => {
       threads: { id: string; excerpt: string }[]
     }
     expect(body.threads.find((t) => t.id === 'b')?.excerpt).toBe(DELETED_BODY_TEXT)
-    expect(JSON.stringify(body)).not.toContain('要望の本文')
+    expect(JSON.stringify(body)).not.toContain('自己紹介の本文')
   })
 })
 
@@ -267,16 +285,8 @@ describe('POST /api/board/threads', () => {
     expect((await post(makeBoardEnv({ store }), validInput)).status).toBe(201)
   })
 
-  it('お知らせ（notice）を立てられるのは staff だけ。member は 403（指摘3）', async () => {
+  it('廃止した種別（request / bug / notice / suggestion）では member も staff も新規作成できない（400 unsupported-kind）', async () => {
     const { env, store } = setup()
-    const notice = { ...validInput, kind: 'notice', title: 'メンテナンスの予定' }
-
-    const res = await post(env, notice)
-    expect(res.status).toBe(403)
-    expect(await res.json()).toEqual({ error: 'forbidden' })
-    expect(store.threads.size).toBe(0)
-
-    // 運営なら立てられる。判定は permission.ts の canCreateThread 1 本（種別の表を写さない）。
     store.profiles.set(
       'staff_1',
       fakeProfile({
@@ -286,28 +296,26 @@ describe('POST /api/board/threads', () => {
         role: 'staff',
       }),
     )
-    authState.userId = 'staff_1'
 
-    const ok = await post(env, notice)
-    expect(ok.status).toBe(201)
-    const created = (await ok.json()) as { id: string; seq: number }
-    expect(store.threads.get(created.id)).toMatchObject({ kind: 'notice', user_id: 'staff_1' })
-    expect(created.seq).toBe(1)
-  })
+    for (const kind of ['request', 'bug', 'notice', 'suggestion'] as const) {
+      authState.userId = 'user_1'
+      const memberRes = await post(env, { ...validInput, kind })
+      expect(memberRes.status).toBe(400)
+      expect(await memberRes.json()).toEqual({ error: 'unsupported-kind' })
 
-  it('廃止した「目安箱」（suggestion）では新しく立てられない（400 unsupported-kind）', async () => {
-    const { env, store } = setup()
-    const res = await post(env, { ...validInput, kind: 'suggestion' })
-    expect(res.status).toBe(400)
-    expect(await res.json()).toEqual({ error: 'unsupported-kind' })
+      authState.userId = 'staff_1'
+      const staffRes = await post(env, { ...validInput, kind })
+      expect(staffRes.status).toBe(400)
+      expect(await staffRes.json()).toEqual({ error: 'unsupported-kind' })
+    }
     expect(store.threads.size).toBe(0)
 
-    // 契約（Zod）は今も `suggestion` を通す＝enum から消していない。消すと STG・本番に
-    // 残っている目安箱の行が parse で落ち、一覧ごと読めなくなる（CLAUDE.md「後方互換性」）。
+    // 契約（Zod）は既存レコード読取りのため廃止種別も enum に残す。
     // 止めるのは**新規作成だけ**なので、判断は Zod ではなく canCreateThread が持つ。
     expect(CreateThreadInputSchema.safeParse({ ...validInput, kind: 'suggestion' }).success).toBe(
       true,
     )
+    expect(CreateThreadInputSchema.safeParse({ ...validInput, kind: 'request' }).success).toBe(true)
   })
 
   it('本文の上限は BOARD_LIMITS.body（1500 字）。ちょうどは通り、1 字でも超えたら 400', async () => {
@@ -429,8 +437,8 @@ describe('POST /api/board/threads', () => {
 
     const thread = store.threads.get(created.id)
     expect(thread).toMatchObject({
-      kind: 'request',
-      title: '検索が欲しい',
+      kind: 'chat',
+      title: '執筆中の息抜き方法',
       user_id: 'user_1',
       created_at: NOW,
       bumped_at: NOW,
@@ -446,7 +454,7 @@ describe('POST /api/board/threads', () => {
       thread_id: created.id,
       seq: 1,
       user_id: 'user_1',
-      body: '全文検索が欲しいです',
+      body: 'みんなの息抜きを教えてください',
       reply_to: 0,
       created_at: NOW,
     })
@@ -542,22 +550,29 @@ describe('GET を本物の SQLite に当てる', () => {
   /** 実 D1 ハンドルを差した env（Clerk の鍵はモックが見るだけ）。 */
   const realEnv = () => ({ DB: d.db, CLERK_SECRET_KEY: 'sk', CLERK_PUBLISHABLE_KEY: 'pk' })
 
-  it('要望のタブ（旧目安箱と合流）も、種別なしの一覧も SQL が通る', async () => {
+  it('通常一覧（常設の板＋現役スレッド）も旧種別の絞り込みも実 SQL で通る', async () => {
     d.seed.profile({ user_id: 'user_1', display_name: 'あかり', name_key: 'あかり' })
+    d.seed.thread({ id: 'chat1', kind: 'chat', title: '雑談スレ', bumped_at: 4000 })
     d.seed.thread({ id: 'a', kind: 'suggestion', title: '目安箱', bumped_at: 1000 })
     d.seed.thread({ id: 'b', kind: 'request', title: '要望', bumped_at: 3000 })
     d.seed.thread({ id: 'c', kind: 'bug', title: '不具合', bumped_at: 5000 })
+    d.seed.post({ id: 'pchat1', thread_id: 'chat1', seq: 1, body: '雑談の本文' })
     d.seed.post({ id: 'pa', thread_id: 'a', seq: 1, body: 'ひとことどうぞ' })
     d.seed.post({ id: 'pb', thread_id: 'b', seq: 1, body: '要望の本文' })
     d.seed.post({ id: 'pc', thread_id: 'c', seq: 1, body: '不具合の本文' })
 
     const all = await get(realEnv())
     expect(all.status).toBe(200)
-    expect(((await all.json()) as { threads: { id: string }[] }).threads.map((t) => t.id)).toEqual([
-      'c',
-      'b',
-      'a',
+    const allBody = (await all.json()) as { rooms: { id: string }[]; threads: { id: string }[] }
+    expect(allBody.rooms.map((r) => r.id)).toEqual([
+      'room-intro',
+      'room-progress',
+      'room-chat',
+      'room-promo',
+      'room-book',
     ])
+    // 通常一覧は現役種別のみ（廃止種別・常設の板を混ぜない）
+    expect(allBody.threads.map((t) => t.id)).toEqual(['chat1'])
 
     const merged = await get(realEnv(), '?kind=request')
     expect(merged.status).toBe(200)

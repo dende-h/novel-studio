@@ -24,12 +24,14 @@ import { EventListGroupSchema } from '../../../src/core/board/events'
 import { urlKeyOf } from '../../../src/core/board/link'
 import { type Actor, canCreateThread, STATUS_OF_REASON } from '../../../src/core/board/permission'
 import { validatePollInput } from '../../../src/core/board/poll'
+import { PERMANENT_ROOM_IDS } from '../../../src/core/board/rooms'
 import {
   BOARD_KINDS,
   BOARD_LIMITS,
   type BoardKind,
   CreateThreadInputSchema,
   kindsForFilter,
+  PUBLIC_THREAD_KINDS,
 } from '../../../src/core/board/types'
 import { type ClerkEnv, verifyUserId } from '../_lib/auth'
 import { createBoardEvent, findEventRequest } from '../_lib/board-event-store'
@@ -38,7 +40,9 @@ import {
   countThreadsSince,
   createPoll,
   createThread,
+  ensurePermanentRooms,
   linkPost,
+  listPermanentRooms,
   listThreads,
   readProfile,
   softDeleteThread,
@@ -95,6 +99,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   // 画面が『要望タブが空＋もっと読む』になる（雑談 25 件・要望 1 件で再現した）。
   const viewerId = await viewerIdOf(context.request, context.env)
   const now = Date.now()
+  const cursor = url.searchParams.get('cursor')
   const group = EventListGroupSchema.safeParse(url.searchParams.get('group'))
   const events =
     kind === 'event'
@@ -104,15 +109,28 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
           mine: url.searchParams.get('mine') === '1',
         }
       : undefined
+
+  // 通常一覧（kind 指定なし）は常設の板（5 本）を別枠 `rooms` で返し、
+  // 下の「みんなのスレッド」には廃止済み（要望・不具合・お知らせ・目安箱）とイベント・常設の板を混ぜない。
+  let rooms: ReturnType<typeof toThread>[] | undefined
+  if (kind === null) {
+    await ensurePermanentRooms(context.env.DB, now)
+    if (!cursor) {
+      const roomRows = await listPermanentRooms(context.env.DB, viewerId)
+      rooms = roomRows.map((row) => toThread(row, viewerId))
+    }
+  }
   const { rows, nextCursor } = await listThreads(context.env.DB, {
-    kinds: wanted,
-    cursor: url.searchParams.get('cursor'),
+    kinds: wanted ?? PUBLIC_THREAD_KINDS,
+    excludeIds: kind === null ? PERMANENT_ROOM_IDS : null,
+    cursor,
     limit: PAGE_SIZE,
     viewerId,
     events,
   })
 
   return boardJson({
+    ...(rooms ? { rooms } : {}),
     threads: rows.map((row) => toThread(row, viewerId)),
     nextCursor,
     ...(events ? { serverNow: now } : {}),

@@ -1,11 +1,11 @@
 /// <reference types="@cloudflare/workers-types" />
 import {
   eventPeriod,
-  eventShareOrigin,
   eventShareUrl,
   eventStatusLabel,
   eventStatusOf,
 } from '../../src/core/board/events'
+import { boardOgImageUrl } from '../../src/core/board/og-card'
 import { boardBodyToPlain, escapeHtml } from '../../src/core/board/render'
 import { publicEvent } from '../api/_lib/board-event-store'
 
@@ -41,7 +41,8 @@ export const onRequestGet: PagesFunction<{ DB: D1Database }> = async ({ params, 
   const title = escapeHtml(event.title)
   const origin = new URL(request.url).origin
   const url = escapeHtml(eventShareUrl(id, origin))
-  const card = eventShareOrigin(origin) + '/lp/ogp.png'
+  const cardVersion = `e${event.revision}-${state}`
+  const card = escapeHtml(boardOgImageUrl(id, origin, cardVersion))
   const thread = '/#/board/' + encodeURIComponent(id)
   const join =
     state === 'active' || state === 'upcoming'
@@ -54,6 +55,7 @@ export const onRequestGet: PagesFunction<{ DB: D1Database }> = async ({ params, 
     <meta property="og:type" content="website"><meta property="og:site_name" content="コトノハ-leaf-">
     <meta property="og:url" content="${url}"><meta property="og:title" content="${title}">
     <meta property="og:description" content="${period}"><meta property="og:image" content="${card}">
+    <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
     <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${title}">
     <meta name="twitter:description" content="${period}"><meta name="twitter:image" content="${card}">
     ${styles}</head><body><main>
