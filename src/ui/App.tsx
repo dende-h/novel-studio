@@ -706,7 +706,7 @@ const Writer = memo(function Writer({
   // ステータスバーの「今日 +N字」：保存が確定するたびに当日分 1 キーだけを読み直す。
   const [todayNet, setTodayNet] = useState<number | null>(null)
   useEffect(() => {
-    if (!activityRepo || state.status !== 'saved') return
+    if (focusMode || !activityRepo || state.status !== 'saved') return
     let alive = true
     const key = localDateKey(Date.now())
     const loadToday =
@@ -719,7 +719,7 @@ const Writer = memo(function Writer({
     return () => {
       alive = false
     }
-  }, [activityRepo, state.status])
+  }, [activityRepo, state.status, focusMode])
 
   const saveStatusProp = useMemo(
     () => ({ dirty: state.dirty, status: state.status }),
@@ -1483,7 +1483,7 @@ const Writer = memo(function Writer({
                   自動保存 ON
                 </span>
                 <span className="font-sans text-[12px] text-on-surface-variant tabular-nums">
-                  <DraftCounts store={store} />
+                  {!focusMode && <DraftCounts store={store} />}
                   {todayNet !== null
                     ? ` ・ 今日 ${todayNet >= 0 ? '+' : ''}${todayNet.toLocaleString('ja-JP')}字`
                     : ''}

@@ -265,6 +265,39 @@ test('縦書きで改行と削除を繰り返しても計測用の段落を再�
   expect(await tail.evaluate((el) => el.isConnected)).toBe(false)
 })
 
+test('集中中の移動を解除時にプレビューに反映する', async ({ page }) => {
+  const ta = await openWriter(page)
+  const text = '長い原稿。\n'.repeat(200) + '末尾の段落'
+  await ta.fill(text)
+  await placeCaret(ta, 0)
+  await page.getByRole('button', { name: '集中モード', exact: true }).click()
+  await ta.press('Control+End')
+  await ta.press('ArrowLeft')
+  await ta.press('Alt+Shift+f')
+  const preview = page.locator('article.preview')
+  await expect(preview).toBeVisible()
+  await expect.poll(() => preview.evaluate((el) => el.scrollLeft)).toBeLessThan(-100)
+  expect(await ta.evaluate((el) => (el as HTMLTextAreaElement).selectionStart)).toBe(text.length - 1)
+})
+
+test('縦書きの補完位置は再表示時に同じ段落で測り、止まったら破棄する', async ({ page }) => {
+  const ta = await openWriter(page)
+  await page.getByRole('group', { name: '本文の組み方向' }).getByRole('button', { name: '縦書き', exact: true }).click()
+  await page.getByRole('button', { name: '集中モード', exact: true }).click()
+  await ta.fill('先頭段落\n' + '本文。\n'.repeat(300) + '@あいうえ')
+  const list = page.getByRole('listbox')
+  await expect(list).toBeVisible()
+  const mirror = page.locator('body > div[aria-hidden="true"]').filter({ hasText: '先頭段落' })
+  const head = await mirror.locator(':scope > div').first().elementHandle()
+  await ta.press('Escape')
+  await expect(list).toHaveCount(0)
+  await ta.press('ArrowUp')
+  await expect(list).toBeVisible()
+  expect(await head.evaluate((el) => el.isConnected && el.textContent)).toBe('先頭段落')
+  await ta.press('Escape')
+  await expect(mirror).toHaveCount(0)
+})
+
 test('プレビューはホイールで横に読め、入力位置へ縦横とも追従する', async ({ page }) => {
   const ta = await openWriter(page)
   const text = Array.from({ length: 60 }, (_, i) => `段落${i}。${'漢字《かんじ》と《《強調》》の文章。'.repeat(i === 40 ? 80 : 12)}`).join('\n')

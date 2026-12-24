@@ -12,7 +12,7 @@ import { needsRubyPipe, parseEpisodeBody } from '@/core/parser/parseNotation'
 import type { GlossaryEntry } from '@/core/schema'
 import { proofreadScript } from '@/core/script/proofread'
 import { cn } from '@/lib/utils'
-import { getCaretCoordinates } from '@/ui/_utils/caretCoordinates'
+import { createCaretMeasurer, getCaretCoordinates } from '@/ui/_utils/caretCoordinates'
 import { useKeyboardInset } from '@/ui/hooks/use-keyboard-inset'
 import { useIsNarrow } from '@/ui/hooks/use-narrow'
 import { useTypewriterScroll } from '@/ui/hooks/use-typewriter-scroll'
@@ -137,16 +137,34 @@ export function EditorPane({
   const total = candidates.length + (showCreate ? 1 : 0)
   const open = suggest !== null && total > 0
 
+  // 集中中はプレビューがない。補完記号もなければ、移動だけで本文を読み戻す必要はない。
+  // 初めて記号を入力した打鍵は onChange で拾う。
+  const trackSelection = useMemo(
+    () => !focusMode || value.includes('@') || value.includes('＠') || value.includes('[['),
+    [focusMode, value],
+  )
+
+  // 縦書きの補完を続ける間だけ、位置計測に使う段落を再利用する。
+  const mirror = useRef<ReturnType<typeof createCaretMeasurer> | null>(null)
+  const releaseTimer = useRef<number | undefined>(undefined)
+  const releaseMirror = useCallback(() => {
+    window.clearTimeout(releaseTimer.current)
+    mirror.current?.dispose()
+    mirror.current = null
+  }, [])
+  useLayoutEffect(() => {
+    if (narrow || !vertical) releaseMirror()
+    return releaseMirror
+  }, [narrow, vertical, releaseMirror])
+
   // キャレット直前を走査して @ サジェストの開閉・絞り込みを更新する。
   const refresh = useCallback(
-    (el: HTMLTextAreaElement) => {
+    (el: HTMLTextAreaElement, text = el.value, caret = el.selectionStart) => {
       // 補完源（辞書 or クイック作成）が無ければ何もしない。
       if (glossary.length === 0 && !onCreateEntry) {
         setSuggest(null)
         return
       }
-      const caret = el.selectionStart ?? 0
-      const text = el.value
       // キャレットから後方へ走査し、空白/閉じ括弧を跨がない直近のトリガを探す。
       // 主トリガ＝@/＠（1文字）、補助トリガ＝[[（2文字・正本記法そのもの）。
       let at = -1
@@ -177,9 +195,15 @@ export function EditorPane({
       // textarea のコンテナ内オフセット（ツールバー高さぶん下／左端ぶん）を足して座標系を合わせる。
       // これを省くとポップアップがツールバー高さぶん上にずれ、入力中の行に被ってしまう。
       // 狭幅ではキャレット追従をやめて画面下端のバーに出すため、座標は要らない。
-      // getCaretCoordinates はミラー div の生成/破棄と getComputedStyle を毎打鍵で行うので、
-      // 使わないなら呼ばないこと自体がローエンド端末の体感改善になる。
-      const c = narrow ? null : getCaretCoordinates(el, at)
+      let c = null
+      if (!narrow && vertical) {
+        mirror.current ??= createCaretMeasurer(el)
+        c = mirror.current.measure(at)
+        window.clearTimeout(releaseTimer.current)
+        releaseTimer.current = window.setTimeout(releaseMirror, 2000)
+      } else if (!narrow) {
+        c = getCaretCoordinates(el, at)
+      }
       setSuggest({
         at,
         triggerLen,
@@ -189,7 +213,7 @@ export function EditorPane({
       })
       setActiveIndex(0)
     },
-    [glossary.length, onCreateEntry, narrow],
+    [glossary.length, onCreateEntry, narrow, vertical, releaseMirror],
   )
 
   /**
@@ -335,32 +359,34 @@ export function EditorPane({
   const notifyCaret = useCallback(
     (el: HTMLTextAreaElement, force = false) => {
       if (composingRef.current) return
+      const text = el.value
       const offset = el.selectionStart
       const prev = lastCaretRef.current
-      if (!force && prev?.value === el.value && prev.offset === offset) return
-      lastCaretRef.current = { value: el.value, offset }
-      refresh(el)
-      onCaretChange?.(el.value, offset)
+      if (!force && prev?.value === text && prev.offset === offset) return
+      lastCaretRef.current = { value: text, offset }
+      refresh(el, text, offset)
+      if (!focusMode) onCaretChange?.(text, offset)
     },
-    [refresh, onCaretChange],
+    [refresh, onCaretChange, focusMode],
   )
 
   // setSelectionRange（記法挿入・検索からの移動）も拾う。React の onSelect は
   // ネイティブ select イベントだけでは発火しないため、同じ textarea で購読する。
   useLayoutEffect(() => {
     const el = taRef.current
-    if (!el || !onCaretChange) return
+    if (focusMode || !el || !onCaretChange) return
     const notify = () => {
       if (composingRef.current) return
+      const text = el.value
       const offset = el.selectionStart
       const prev = lastCaretRef.current
-      if (prev?.value === el.value && prev.offset === offset) return
-      lastCaretRef.current = { value: el.value, offset }
-      onCaretChange(el.value, offset)
+      if (prev?.value === text && prev.offset === offset) return
+      lastCaretRef.current = { value: text, offset }
+      onCaretChange(text, offset)
     }
     el.addEventListener('select', notify)
     return () => el.removeEventListener('select', notify)
-  }, [onCaretChange])
+  }, [onCaretChange, focusMode])
 
   // ブラウザ自身の編集は反映済み。話の切替・復元・記法挿入など外からの変更だけ
   // 選択位置の復元より前に書き込む。毎打鍵で defaultValue に原稿全体を複製しない。
@@ -380,6 +406,18 @@ export function EditorPane({
       el.setSelectionRange(pos, pos)
     }
   })
+
+  // 集中解除時だけ、上の選択復元を終えた位置にプレビューを合わせる。
+  const previousFocus = useRef(focusMode)
+  useLayoutEffect(() => {
+    const leaving = previousFocus.current && !focusMode
+    previousFocus.current = focusMode
+    const el = taRef.current
+    if (!leaving || !el || composingRef.current || !onCaretChange) return
+    const offset = el.selectionStart
+    lastCaretRef.current = { value: el.value, offset }
+    onCaretChange(el.value, offset)
+  }, [focusMode, onCaretChange])
 
   useTypewriterScroll(taRef, {
     enabled: typewriter,
@@ -492,9 +530,7 @@ export function EditorPane({
           onChange(e.target.value)
           notifyCaret(e.currentTarget)
         }}
-        onSelect={(e) => {
-          notifyCaret(e.currentTarget)
-        }}
+        onSelect={trackSelection ? (e) => notifyCaret(e.currentTarget) : undefined}
         onKeyDown={handleKeyDown}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}

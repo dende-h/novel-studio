@@ -25,6 +25,20 @@ describe('EditorPane（Presentational）', () => {
     expect(ta).toHaveValue('')
   })
 
+  it('集中中は位置を通知せず、解除時に最新の選択位置を一度だけ送る', () => {
+    const props = { value: '集中テスト', onChange: vi.fn(), onCaretChange: vi.fn() }
+    const { rerender } = render(<EditorPane {...props} focusMode />)
+    const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '本文' })
+    ta.setSelectionRange(2, 2)
+    fireEvent.select(ta)
+    expect(props.onCaretChange).not.toHaveBeenCalled()
+    rerender(<EditorPane {...props} />)
+    expect(props.onCaretChange).toHaveBeenCalledExactlyOnceWith(props.value, 2)
+    ta.setSelectionRange(3, 3)
+    fireEvent.select(ta)
+    expect(props.onCaretChange).toHaveBeenLastCalledWith(props.value, 3)
+  })
+
   it('入力で onChange に新しい値を渡す', () => {
     const onChange = vi.fn()
     render(<EditorPane value="" onChange={onChange} />)
@@ -151,6 +165,26 @@ describe('EditorPane（@ サジェスト）', () => {
     expect(screen.queryByRole('listbox')).toBeNull()
     fireEvent.compositionEnd(ta, { target: { value: '@あ', selectionStart: 2, selectionEnd: 2 } })
     expect(screen.getByRole('listbox')).toBeInTheDocument()
+  })
+
+  it('集中モードでも初めての補完記号を IME 確定時に拾う', () => {
+    const onCaretChange = vi.fn()
+    render(
+      <EditorPane
+        focusMode
+        value=""
+        onChange={() => {}}
+        onCaretChange={onCaretChange}
+        glossary={[g('あい')]}
+      />,
+    )
+    const ta = screen.getByRole('textbox', { name: '本文' })
+    fireEvent.compositionStart(ta)
+    type(ta, '＠あ')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    fireEvent.compositionEnd(ta)
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    expect(onCaretChange).not.toHaveBeenCalled()
   })
 
   it('Escape で候補を閉じる', () => {
