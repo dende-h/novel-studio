@@ -190,21 +190,12 @@ export function renameEntry(
 
 /** @ サジェストのトリガ文字。半角 @ と全角 ＠(U+FF20) の双方（D-GLOS-SUGGEST-TRIGGER）。 */
 const TRIGGER_CHARS = new Set(['@', '＠'])
-/** 「文字・数字」＝ Unicode の Letter/Number（漢字・かな・ラテン・全角数字を含む）。 */
-const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u
-
-/**
- * キャレット直前テキストから @ サジェストを発火すべきか判定する（@ の逃げ道ヒューリスティック）。
- * 末尾が @ または ＠ で、その直前が「文字・数字でない」（＝行頭/空白/句読点/記号）のとき true。
- * 直前が文字・数字（例「foo@」メール・「名前@」）なら抑制し @ を literal 扱いにする（D-GLOS-SUGGEST-TRIGGER）。
- * IME 変換中（isComposing）の抑制は UI 層の責務（この純関数はキャレット直前文字列のみで判定）。
- */
+/** 日本語の地の文に続けて呼び出せるよう、メール等の英数字直後だけ抑制する。 */
 export function shouldTriggerSuggest(textBeforeCaret: string): boolean {
-  const last = textBeforeCaret[textBeforeCaret.length - 1] ?? ''
-  if (!TRIGGER_CHARS.has(last)) return false
-  const before = textBeforeCaret.slice(0, -1)
-  if (before === '') return true
-  return !LETTER_OR_DIGIT.test(before[before.length - 1] ?? '')
+  const last = textBeforeCaret.at(-1) ?? ''
+  return (
+    TRIGGER_CHARS.has(last) && !/[a-zA-Zａ-ｚＡ-Ｚ0-9０-９]/u.test(textBeforeCaret.at(-2) ?? '')
+  )
 }
 
 /**

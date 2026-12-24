@@ -53,14 +53,14 @@ Cloudflare Pages Functions
 | 集中モード・入力行を中央に保つ（COT-45） | `src/ui/hooks/use-writing-mode.ts`（端末設定・Alt+Shift+F で集中／Alt+Shift+G で行を中央に・全画面。集中・行を中央に・本文の縦書きは PC＝lg 以上だけで、スマホは横書き・通常表示に固定）、`use-typewriter-scroll.ts`（textareaの追従と可視領域）、`src/ui/components/WritingModeControls/`（ダッシュの右の入口・終了操作・`focus-toolbar.tsx`＝表示設定）、`EditorPane/notation-buttons.tsx`（共通の記法・ショートカット）、`App.tsx`・`AppShell/`・`EditorPane/`（集中中はプレビュー位置通知とステータスバーの集計を休止し、解除時に現在位置へ追従）。仕様・検証は `docs/specs/COT-45/` |
 | 本文プレビューの段落更新 | `src/ui/components/PreviewPane/use-preview-html.ts` の `usePreviewHtml`（記法解析と HTML 生成、用語集変更時に再生成）、`preview-pane.tsx`（段落 DOM 差し替え） |
 | プレビューのスクロール・入力位置への追従 | `src/ui/components/PreviewPane/preview-pane.tsx`（縦書きホイール・表示位置の追従）＋同階層の `preview-position.ts`（段落ごとの記法とキャレット位置の照合）、`EditorPane/editor-pane.tsx` の `onCaretChange` → `App.tsx` の `getPreviewPosition`・`followRef` → `PreviewPane` の `followCaret` |
-| エディタの入力・ショートカット・サジェスト | `src/ui/components/EditorPane/`（`editor-pane.tsx` は入力欄と本文に差があるときだけ、選択位置の復元前に反映。縦書き補完は `src/ui/_utils/caretCoordinates.ts` の `createCaretMeasurer` で計測用の段落を短時間再利用） |
+| エディタの入力・ショートカット・サジェスト | `src/ui/components/EditorPane/`（`editor-pane.tsx` は入力欄と本文に差があるときだけ、選択位置の復元前に反映。縦横の補完は `src/ui/_utils/caretCoordinates.ts` の `createCaretMeasurer` で計測用の段落を短時間再利用） |
 | 作品全体の検索・置換・一致への移動 | `src/core/search/workSearch.ts` + `src/ui/components/WorkSearchPanel/` + `src/ui/store/editorStore.ts`（この話の結果/個別置換は `src/ui/components/EditorPane/replace-panel.tsx`） |
 | 保存・自動保存・undo・開いている作品の状態 | `src/ui/store/editorStore.ts`、保存前の正本照合は同階層の `check-current-work.ts`・`check-current-work.worker.ts` |
 | データの永続化・スキーマ移行 | `src/core/storage/*Repository.ts` |
 | 用語集（`@`参照の解決先・**コトノハ-grove- へ送られる**）の挙動 | `src/core/glossary/index.ts` + `src/ui/components/GlossaryView/` |
 | 用語集の**「対話」**（一問一答で項目を育てる・D-DLG-*）を変える：質問セット・公開の既定・進み具合・MCP の `dialog` | 質問の正本と純ロジックは `src/core/glossary/dialog.ts`（`BASE_QUESTIONS` `DEEP_QUESTIONS` `DIALOG_KINDS`・`applyDialogPatch`＝MCP と画面が共用するパッチ規則・`dialogToPlainText` `questionsToPlainText`）、ボットの台本は `dialogSession.ts`（`beginSession` `submitAnswer` `skipQuestion` `pickQuestion` `runChip`）。画面は `GlossaryView/dialog-pane.tsx`（会話ログ＋入力欄・答えるたびに保存）と `dialog-note-section.tsx`（フォーム側の「対話ノート」＝行ごとに直せる・見出しで畳める＝畳んでも先頭の数行とボタンは見え下端を薄くする・畳んだ状態は localStorage `ns-glossary-note-open`）。答えの器は `GlossaryEntry.dialog`（公開バンドルからは落とす＝`publish.ts` の `toBundleGlossary`）。質問を足す・消すときは `DIALOG_VERSION` を上げ、鍵は消さない |
 | 世界観設定（作者専用・**公開されない**）の挙動 | `src/core/plot/index.ts`（`WORLD_SLOTS` ほか）+ `src/ui/components/PlotView/world-view.tsx` |
-| `@`/`[[` サジェストの挙動 | 判定・候補は `src/core/glossary/index.ts`、見た目は `src/ui/components/EditorPane/ref-suggest.tsx`、本文以外の入力欄は `src/ui/components/NotationField/` |
+| `@`/`[[` サジェストの挙動 | 候補の抽出は `src/core/glossary/index.ts`、本文の入力判定と置換範囲は `src/ui/components/EditorPane/ref-input.ts`、Ctrl+K・Tab の操作は `editor-pane.tsx`、表示は `ref-suggest.tsx`・`ref-suggest-bar.tsx`、本文以外の入力欄は `src/ui/components/NotationField/` |
 | プロット（幕×ビート・伏線・秘密） | `src/core/plot/index.ts` + `src/ui/components/PlotView/plot-view.tsx` |
 | 執筆中に見る「この話のプロット」パネル（一覧＋ビート詳細の二段ドロワー） | `src/ui/components/PlotPeek/`（`plot-peek.tsx` 一覧 ＋ `beat-detail.tsx` 詳細）+ 表示ヘルパは `src/ui/plot/beat-ui.ts` |
 | マインドマップ／相関図／アウトライン | `src/core/structure/` + `src/ui/structure/` + 各 View |
