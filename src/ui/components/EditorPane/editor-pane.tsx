@@ -362,6 +362,13 @@ export function EditorPane({
     return () => el.removeEventListener('select', notify)
   }, [onCaretChange])
 
+  // ブラウザ自身の編集は反映済み。話の切替・復元・記法挿入など外からの変更だけ
+  // 選択位置の復元より前に書き込む。毎打鍵で defaultValue に原稿全体を複製しない。
+  useLayoutEffect(() => {
+    const el = taRef.current
+    if (el && el.value !== value) el.value = value
+  }, [value])
+
   // 挿入後にキャレットを [[名前]] の直後へ戻す。
   useLayoutEffect(() => {
     const pos = pendingCaretRef.current
@@ -480,7 +487,6 @@ export function EditorPane({
         // 狭幅のバーはハイライトの概念を持たない（確定はタップのみ）ので付けない。
         aria-activedescendant={open && !narrow ? optionId(activeIndex) : undefined}
         className="editor min-h-0 min-w-0 w-full flex-1 resize-none border-none bg-surface-container-lowest px-9 py-7 text-on-surface leading-[2.1] outline-none placeholder:text-on-surface-variant/40"
-        value={value}
         readOnly={readOnly}
         onChange={(e) => {
           onChange(e.target.value)

@@ -118,6 +118,7 @@ export async function putSyncWork(
   const headers = await authHeader(getToken)
   if (!headers) return null
   try {
+    const delivery = keepaliveIf(plaintext)
     const res = await fetch(`/api/sync/work?id=${encodeURIComponent(workId)}`, {
       method: 'PUT',
       headers: {
@@ -127,8 +128,9 @@ export async function putSyncWork(
         'x-updated-at': String(opts.updatedAt),
         'x-trashed-at': String(opts.trashedAt),
       },
-      body: plaintext,
-      ...keepaliveIf(plaintext),
+      // 大きな作品は Blob で渡し、送信中の文字列の複製を避ける。
+      body: delivery.keepalive ? plaintext : new Blob([plaintext], { type: 'application/json' }),
+      ...delivery,
       ...timeoutSignal(TRANSFER_TIMEOUT_MS),
     })
     if (res.status === 409) {

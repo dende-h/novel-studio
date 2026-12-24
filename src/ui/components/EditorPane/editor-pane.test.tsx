@@ -10,6 +10,21 @@ describe('EditorPane（Presentational）', () => {
     expect(screen.getByRole('textbox', { name: '本文' })).toHaveValue('本文テスト')
   })
 
+  it('入力中は本文を defaultValue に複製せず、外からの置換は表示に反映する', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<EditorPane value="初稿" onChange={onChange} />)
+    const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '本文' })
+    const initial = ta.defaultValue
+    fireEvent.change(ta, { target: { value: '初稿の続き', selectionStart: 2, selectionEnd: 2 } })
+    rerender(<EditorPane value="初稿の続き" onChange={onChange} />)
+    expect(ta.defaultValue).toBe(initial)
+    expect(ta.selectionStart).toBe(2)
+    rerender(<EditorPane value="復元した原稿" onChange={onChange} />)
+    expect(ta).toHaveValue('復元した原稿')
+    rerender(<EditorPane value="" onChange={onChange} />)
+    expect(ta).toHaveValue('')
+  })
+
   it('入力で onChange に新しい値を渡す', () => {
     const onChange = vi.fn()
     render(<EditorPane value="" onChange={onChange} />)

@@ -12,6 +12,7 @@ import { StagingRepository } from '../../core/storage/stagingRepository'
 import { StructureRepository } from '../../core/storage/structureRepository'
 import { WorkRepository } from '../../core/storage/workRepository'
 import { createEditorStore, type EditorStore } from './editorStore'
+import { recordInWorker } from './periodic-snapshot'
 
 /** 変更がある作品の自動復元履歴を15分おきに記録。 */
 export const SNAPSHOT_MIN_INTERVAL_MS = 15 * 60_000
@@ -29,6 +30,7 @@ export function createDefaultStore(): EditorStore {
   return createEditorStore({
     repo,
     snapshotRepo,
+    recordPeriodic: recordInWorker,
     profileRepo,
     activityRepo,
     // 作品を完全削除したら、その作品の構造レイヤー・プロット・演出譜・推敲の判断・外した語・

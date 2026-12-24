@@ -217,6 +217,13 @@ export interface WorkMeta {
 export interface EditorStoreDeps {
   repo: WorkRepository
   snapshotRepo: SnapshotRepository
+  recordPeriodic?: (
+    work: Work,
+    at: number,
+    id: string,
+    minIntervalMs: number,
+    current: Snapshot[],
+  ) => Promise<Snapshot[] | null>
   profileRepo: ProfileRepository
   /** 執筆活動（日別の文字数増減）の記録先。純ローカル。 */
   activityRepo: ActivityRepository
@@ -310,6 +317,7 @@ function blocksEqual(a: Block[], b: Block[]): boolean {
 export function createEditorStore({
   repo,
   snapshotRepo,
+  recordPeriodic,
   profileRepo,
   activityRepo,
   structureRepo,
@@ -391,21 +399,32 @@ export function createEditorStore({
     return run
   }
 
+  const recordHistory = async (work: Work) => {
+    const at = now()
+    const id = genId()
+    // Worker の応答が失われても同じ時刻と ID で再確認し、定期版を二重に作らない。
+    return (
+      (await recordPeriodic?.(work, at, id, snapshotMinIntervalMs, state.snapshots)) ??
+      snapshotRepo.record(work, at, id, snapshotMinIntervalMs)
+    )
+  }
+
   const searchSources = (): SearchSource[] =>
     state.work?.episodes.map((e) => ({
       episodeId: e.id,
       title: e.title,
       text: e.id === state.currentEpisodeId ? state.draft : blocksToNotation(e.blocks),
     })) ?? []
-  const assertFresh = async (workId: string, sources: readonly SearchSource[]) => {
-    if (state.work?.id !== workId || JSON.stringify(searchSources()) !== JSON.stringify(sources)) {
+  // 検索結果を使うときだけ記法テキストを照合する。通常保存は正本の照合だけでよい。
+  const assertFresh = async (workId: string, sources?: readonly SearchSource[]) => {
+    if (
+      state.work?.id !== workId ||
+      (sources && JSON.stringify(searchSources()) !== JSON.stringify(sources))
+    ) {
       throw new Error('本文が変わりました。検索し直してください')
     }
     const persisted = await repo.getWork(workId)
-    if (
-      !persisted ||
-      JSON.stringify(WorkSchema.parse(persisted)) !== JSON.stringify(WorkSchema.parse(state.work))
-    ) {
+    if (!persisted || JSON.stringify(persisted) !== JSON.stringify(WorkSchema.parse(state.work))) {
       throw new Error('本文が変わりました。検索し直してください')
     }
   }
@@ -666,7 +685,7 @@ export function createEditorStore({
           JSON.stringify(latest.work.episodes) === JSON.stringify(work.episodes))
       )
         return
-      set({ snapshots: await snapshotRepo.record(work, now(), genId(), snapshotMinIntervalMs) })
+      set({ snapshots: await recordHistory(work) })
     },
 
     async restoreWithBackup(id) {
@@ -730,7 +749,7 @@ export function createEditorStore({
       }
       const snapshots = appendNextSnapshot
         ? await snapshotRepo.append(work, now(), genId())
-        : await snapshotRepo.record(work, now(), genId(), snapshotMinIntervalMs)
+        : await recordHistory(work)
       appendNextSnapshot = false
       set({ snapshots })
     },
@@ -1222,7 +1241,7 @@ export function createEditorStore({
             ].includes(name)
             const updatesOpenMeta = name === 'updateWorkMeta' && args[0] === state.work?.id
             if ((writesOpenWork || updatesOpenMeta) && state.work) {
-              await assertFresh(state.work.id, searchSources())
+              await assertFresh(state.work.id)
             }
             return invoke(...args)
           }

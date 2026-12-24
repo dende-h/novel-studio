@@ -53,7 +53,7 @@ Cloudflare Pages Functions
 | 集中モード・入力行を中央に保つ（COT-45） | `src/ui/hooks/use-writing-mode.ts`（端末設定・Alt+Shift+F で集中／Alt+Shift+G で行を中央に・全画面。集中・行を中央に・本文の縦書きは PC＝lg 以上だけで、スマホは横書き・通常表示に固定）、`use-typewriter-scroll.ts`（textareaの追従と可視領域）、`src/ui/components/WritingModeControls/`（ダッシュの右の入口・終了操作・`focus-toolbar.tsx`＝表示設定）、`EditorPane/notation-buttons.tsx`（共通の記法・ショートカット）、`App.tsx`・`AppShell/`・`EditorPane/`（周辺の表示切替）。仕様・検証は `docs/specs/COT-45/` |
 | 本文プレビューの段落更新 | `src/ui/components/PreviewPane/use-preview-html.ts` の `usePreviewHtml`（記法解析と HTML 生成、用語集変更時に再生成）、`preview-pane.tsx`（段落 DOM 差し替え） |
 | プレビューのスクロール・入力位置への追従 | `src/ui/components/PreviewPane/preview-pane.tsx`（縦書きホイール・記法を除いたキャレット位置の照合）、`EditorPane/editor-pane.tsx` の `onCaretChange` → `App.tsx` の `getPreviewPosition`・`followRef` → `PreviewPane` の `followCaret` |
-| エディタの入力・ショートカット・サジェスト | `src/ui/components/EditorPane/` |
+| エディタの入力・ショートカット・サジェスト | `src/ui/components/EditorPane/`（`editor-pane.tsx` は入力欄と本文に差があるときだけ、選択位置の復元前に反映） |
 | 作品全体の検索・置換・一致への移動 | `src/core/search/workSearch.ts` + `src/ui/components/WorkSearchPanel/` + `src/ui/store/editorStore.ts`（この話の結果/個別置換は `src/ui/components/EditorPane/replace-panel.tsx`） |
 | 保存・自動保存・undo・開いている作品の状態 | `src/ui/store/editorStore.ts` |
 | データの永続化・スキーマ移行 | `src/core/storage/*Repository.ts` |
@@ -140,7 +140,7 @@ Cloudflare Pages Functions
 その上に薄いリポジトリ: `WorkRepository`（作品・ゴミ箱・`WorkSummary`）、`StructureRepository`、
 `PlotRepository`、`StagingRepository`（演出譜・`staging:<workId>:<episodeId>` の決定的 id）、`ProofreadRepository`（推敲の判断・`proofread:<workId>:<episodeId>`・読むとき Zod を通す・同期の列挙は `listRaw`）、`NameDismissalRepository`（推敲で外した語・`proofread-names:<workId>`・接頭辞を `proofread:` で始めない＝推敲の判断の復元で消えないため）、`ProofreadRulesRepository`（推敲の作品の決まり・`proofread-rules:<workId>`・COT-62）、
 `GameAssetRepository`（持ち込み背景・`gameasset:` プレフィクス・同期には載せない）、
-`IdeaRepository`、`ActivityRepository`。スナップショットは `snapshot/`。
+`IdeaRepository`、`ActivityRepository`。スナップショットは `snapshot/`。定期版の記録は `src/ui/store/periodic-snapshot.ts` と `periodic-snapshot.worker.ts` が同じ `SnapshotRepository` を使用。
 `src/core/storage/workMutationLock.ts` の `withWorkMutationLock` は作品単位のローカル書き込み排他（Web Locks / 同タブPromiseキュー）。`IdbStore` はtransaction完了を保存成功とする。
 
 > **罠**: IndexedDB からの直読みは Zod を通らないので、スキーマの `.default([])` が効かない

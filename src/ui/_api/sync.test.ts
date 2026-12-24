@@ -23,6 +23,11 @@ describe('作品の同期リクエスト', () => {
     expect(result?.ok).toBe(true)
     const init = fetchMock.mock.calls[0]?.[1]
     expect(init?.keepalive).toBe(keepalive)
-    expect(init?.body).toBe(body)
+    const sent = init?.body
+    if (keepalive) expect(sent).toBe(body)
+    else {
+      expect(sent).toBeInstanceOf(Blob)
+      expect(await new Response(sent).text()).toBe(body)
+    }
   })
 })

@@ -40,6 +40,22 @@ const makeService = () => {
 }
 
 describe('useAutoSync のトリガ', () => {
+  it('保存が続いても最初の未送信分から 20 秒で一度送る', () => {
+    const { store, emit } = makeStore()
+    const { service, reconcile } = makeService()
+    renderHook(() => useAutoSync(store, service, true))
+    reconcile.mockClear()
+    act(() => {
+      for (let i = 0; i < 20; i++) {
+        emit()
+        vi.advanceTimersByTime(1_000)
+      }
+    })
+    expect(reconcile).toHaveBeenCalledTimes(1)
+    act(() => vi.advanceTimersByTime(5_000))
+    expect(reconcile).toHaveBeenCalledTimes(1)
+  })
+
   it('マウント時に 1 回 完全 reconcile する（ログイン時の全体同期）', () => {
     const { store } = makeStore()
     const { service, reconcile } = makeService()
