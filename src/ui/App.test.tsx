@@ -14,6 +14,7 @@ import { WorkRepository } from '../core/storage/workRepository'
 import { App } from './App'
 import { ToastProvider } from './components/Toast/toast'
 import { reloadProofreadPrefs } from './hooks/use-proofread-prefs'
+import * as writingMode from './hooks/use-writing-mode'
 import { createEditorStore, type EditorStore } from './store/editorStore'
 
 const makeStore = (kv: KeyValueStore = new MemoryStore()): EditorStore => {
@@ -57,6 +58,42 @@ describe('App（エディタ結合：本文/プレビュー・自動保存・履
       expect(document.querySelector('.preview ruby rt')?.textContent).toBe('かんじ')
       expect(document.querySelector('.preview em.dots')?.textContent).toBe('重要')
     })
+  })
+
+  it('連続削除とカーソル移動で周辺 UI を描き直さず、本文・文字数・保存には最新の値を使う', async () => {
+    const store = makeStore()
+    await seedWorkEpisode(store)
+    const original = '行。\n'.repeat(1200) + '末尾'.repeat(100)
+    store.setDraft(original)
+    render(<App store={store} />)
+    const ta = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: '本文' })
+    act(() => ta.focus())
+    // 執筆画面で一度だけ呼ばれるフックで、周辺 UI の再描画を数える。
+    const renders = vi.spyOn(writingMode, 'useWritingMode')
+    vi.useFakeTimers()
+    try {
+      for (let i = 1; i <= 100; i++) {
+        ta.setSelectionRange(i, i)
+        fireEvent.select(ta)
+      }
+      for (let i = 1; i <= 100; i++) {
+        fireEvent.change(ta, { target: { value: original.slice(0, -i) } })
+      }
+      const latest = original.slice(0, -100)
+      expect(renders).not.toHaveBeenCalled()
+      expect(ta).toHaveValue(latest)
+      expect(store.getSnapshot().draft).toBe(latest)
+      expect(screen.getByText('1201段落 ・ 3700文字')).toBeInTheDocument()
+      expect(document.querySelector('.preview p:last-child')?.textContent).toBe('末尾'.repeat(100))
+      await act(() => vi.advanceTimersByTimeAsync(300))
+      expect(document.querySelector('.preview p:last-child')?.textContent).toBe('末尾'.repeat(50))
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+      expect(store.getSnapshot().status).toBe('saved')
+      expect(store.getSnapshot().draft).toBe(latest)
+    } finally {
+      renders.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
   it('プレビューの @参照は用語集に在れば解決リンク、無ければ未解決点線で描く', async () => {

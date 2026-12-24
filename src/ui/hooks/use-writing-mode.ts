@@ -68,8 +68,10 @@ export function useWritingMode(eligible: boolean, desktop = true) {
         event.keyCode === 229
       )
         return
-      if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return
+      // 通常入力で長いプレビューを含む文書全体を検索しない。
       if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return
+      if (event.code !== 'KeyF' && event.code !== 'KeyG') return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return
       if (event.code === 'KeyF') {
         event.preventDefault()
         toggleFocus()

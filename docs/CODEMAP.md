@@ -51,7 +51,8 @@ Cloudflare Pages Functions
 | 持ち込み素材のクラウド保管（有料・枚数上限）を変える | API は `functions/api/game-assets.ts`、上限と判定は `src/core/game/assets.ts`（`HOSTED_ASSET_LIMIT` `hostedAssetVerdict`）、配線は `src/ui/game/asset-hosting.ts`（下り取り込み）、管理 UI は `src/ui/components/StagingView/asset-manager.tsx` |
 | **運営テンプレ（背景・立ち絵・効果音・BGM）の目録・管理ページ・配信**を変える（D-GAME-TEMPLATE-CMS） | 目録と合流は `src/core/game/templates.ts`（`TemplateManifest` `mergeBackgroundCatalog` `mergeSpriteCatalog` `mergeSeCatalog` `mergeBgmCatalog` `parseTemplateFilename`＝**ファイル名がキー**（画像は kind bg/sprite・音声は `bgm-` で始まれば bgm、それ以外は se）・`applyTemplatePatch`・読み方は寛容＝読めない項目を落とす）。画面へ配るのは `src/ui/game/template-catalog.ts`（`useTemplateCatalog` `resolveTemplateBackgrounds`＝書き出し・投稿へ画像を持ち込み素材と同じ経路で渡す・`setTemplateCatalog`）。一覧の部品は `StagingView/template-picker.tsx`。管理ページは `src/ui/components/AdminTemplatesPage/`（`#/admin/templates`・staff だけ・`use-staff.ts`）。サーバは読み口 `functions/game-templates/[[path]].ts` と管理 API `functions/api/admin/templates.ts`、R2 のキーは `functions/api/_lib/templates-store.ts`（`_templates/`）。**stg で入れた素材を本番へ写す**のは `scripts/copy-templates.mjs`（`pnpm templates:copy-to-prod`・バケットが環境で別なため）。組み込み SVG（`presets.ts` `spritePresets.ts`）は画像が入るまでの控え。BGM は枠だけ組み込み（`bgmPresets.ts`・管理ページに「曲なし」の印で並び、同じ名前の mp3 を入れると埋まる） |
 | 集中モード・入力行を中央に保つ（COT-45） | `src/ui/hooks/use-writing-mode.ts`（端末設定・Alt+Shift+F で集中／Alt+Shift+G で行を中央に・全画面。集中・行を中央に・本文の縦書きは PC＝lg 以上だけで、スマホは横書き・通常表示に固定）、`use-typewriter-scroll.ts`（textareaの追従と可視領域）、`src/ui/components/WritingModeControls/`（ダッシュの右の入口・終了操作・`focus-toolbar.tsx`＝表示設定）、`EditorPane/notation-buttons.tsx`（共通の記法・ショートカット）、`App.tsx`・`AppShell/`・`EditorPane/`（周辺の表示切替）。仕様・検証は `docs/specs/COT-45/` |
-| プレビューのスクロール・入力位置への追従 | `src/ui/components/PreviewPane/preview-pane.tsx`（縦書きホイール・記法を除いたキャレット位置の照合）、`EditorPane/editor-pane.tsx` の `onCaretChange` → `App.tsx` の `previewPosition` |
+| 本文プレビューの段落更新 | `src/ui/components/PreviewPane/use-preview-html.ts` の `usePreviewHtml`（記法解析と HTML 生成、用語集変更時に再生成）、`preview-pane.tsx`（段落 DOM 差し替え） |
+| プレビューのスクロール・入力位置への追従 | `src/ui/components/PreviewPane/preview-pane.tsx`（縦書きホイール・記法を除いたキャレット位置の照合）、`EditorPane/editor-pane.tsx` の `onCaretChange` → `App.tsx` の `getPreviewPosition`・`followRef` → `PreviewPane` の `followCaret` |
 | エディタの入力・ショートカット・サジェスト | `src/ui/components/EditorPane/` |
 | 作品全体の検索・置換・一致への移動 | `src/core/search/workSearch.ts` + `src/ui/components/WorkSearchPanel/` + `src/ui/store/editorStore.ts`（この話の結果/個別置換は `src/ui/components/EditorPane/replace-panel.tsx`） |
 | 保存・自動保存・undo・開いている作品の状態 | `src/ui/store/editorStore.ts` |
@@ -189,7 +190,7 @@ Cloudflare Pages Functions
 | `src/ui/main.tsx` | フォント読込・`createRoot`・Provider 積み上げ |
 | `src/ui/notation-converter.tsx` | Viteの独立入口 `/notation-converter/`。ブラウザ内で原稿を変換し、任意で取り込みページ（`#/import`）に引き継ぐ |
 | `src/ui/Root.tsx` | **ハッシュルーティングの分岐点**（下表）。リポジトリ生成と会員判定の配線 |
-| `src/ui/App.tsx` | 執筆画面本体（`#/write`）。エディタ・プレビュー・用語集・履歴パネル・推敲画面への入口と「直す箇所」の統括。**約1,200行 / 最も密度が高い** |
+| `src/ui/App.tsx` | 執筆画面本体（`#/write`）。エディタ・プレビュー・用語集・履歴パネル・推敲画面への入口と「直す箇所」の統括。本文・文字数は `DraftEditor`・`DraftCounts` で即時更新、周辺の `Writer` はプレビューの表示用本文を受け取る。**約1,600行** |
 | `src/ui/store/editorStore.ts` | 自前ストア。`getSnapshot`/`subscribe`/`subscribePersist`（永続化を伴う変更だけ通知） + 作品・話・用語集・ゴミ箱・プロフィール、作品操作キュー・`workOperation`・`getSearchSources`・`replaceWorkMatches`・`navigateWorkMatch` |
 | `src/ui/store/createDefaultStore.ts` | 本番のリポジトリ配線（`createDefaultProofreadRepository` `createDefaultNameDismissalRepository` `createDefaultProofreadRulesRepository` ほか） |
 | `src/ui/hooks/use-editor-store.ts` | `useSyncExternalStore` の薄いラッパ |
@@ -280,7 +281,8 @@ Cloudflare Pages Functions
 | `game-font.ts` | `loadGameFont`（サウンドノベル zip 同梱用の明朝 woff2＋OFL 全文を fetch） |
 | `sePlayer.ts` | `playPresetSe`（合成SEのアプリ内試聴。レシピ解釈はプレイヤー側 `novelGamePlayer.ts` と揃える契約） |
 | `imageResizer.ts` | `coverToDataUrl` `thumbnailToDataUrl` `gameBgToDataUrl`（持ち込み背景＝長辺1280 WebP＋tone 3色） `gameSpriteToDataUrl`（立ち絵＝長辺1080・透過保持） |
-| `caretCoordinates.ts` | `getCaretCoordinates`（単発のキャレット座標） / `createCaretMeasurer`（横書きは段落DOM再利用、縦書きは右端基準の列座標・`measure`/`dispose`） |
+| `changedRange.ts` | `changedRange`（前後の一致を除いた段落の変更範囲。プレビューとキャレット計測で共用） |
+| `caretCoordinates.ts` | `getCaretCoordinates`（単発のキャレット座標） / `createCaretMeasurer`（縦横とも段落DOM再利用、縦書きは右端基準の列座標・`measure`/`dispose`） |
 | `focus-when-ready.ts` | `focusWhenReady`（見えてフォーカスを得るまで rAF で数フレーム focus() を試し直す・取り消し関数を返す。React Flow の未計測ノード＝visibility:hidden 向け。マインドマップが使用） |
 | `cover-tone.ts` | `coverTone` `COVER_TONES` |
 

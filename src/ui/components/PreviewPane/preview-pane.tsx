@@ -1,6 +1,7 @@
-import { memo, useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react'
 import { plainOffsetMap } from '@/core/parser/parseNotation'
 import { cn } from '@/lib/utils'
+import { changedRange } from '@/ui/_utils/changedRange'
 import { useVerticalWheel } from '@/ui/hooks/use-vertical-wheel'
 
 export type PreviewOrientation = 'horizontal' | 'vertical'
@@ -11,7 +12,8 @@ export interface PreviewPosition {
 }
 
 interface PreviewPaneProps {
-  position?: PreviewPosition | null
+  ref?: Ref<() => void>
+  getPosition?: () => PreviewPosition | null
   followActive?: boolean
   /** 単一 HTML 文字列（既存呼び出し・テスト互換）。`htmlParts` 指定時はそちらを優先する。 */
   html?: string
@@ -46,7 +48,8 @@ export const PreviewPane = memo(function PreviewPane({
   htmlParts,
   onRefClick,
   orientation = 'vertical',
-  position,
+  ref,
+  getPosition,
   followActive = true,
 }: PreviewPaneProps) {
   const vertical = orientation === 'vertical'
@@ -70,34 +73,18 @@ export const PreviewPane = memo(function PreviewPane({
         applied.interactive === interactiveRefs &&
         article.childNodes.length === applied.parts.length
       ) {
-        const prev = applied.parts
-        let start = 0
-        while (
-          start < prev.length &&
-          start < htmlParts.length &&
-          prev[start] === htmlParts[start]
-        ) {
-          start++
+        const { start, end, nextEnd } = changedRange(applied.parts, htmlParts)
+        for (let i = end - 1; i >= start; i--) {
+          article.childNodes[i]?.remove()
         }
-        let prevEnd = prev.length - 1
-        let nextEnd = htmlParts.length - 1
-        while (prevEnd >= start && nextEnd >= start && prev[prevEnd] === htmlParts[nextEnd]) {
-          prevEnd--
-          nextEnd--
-        }
-        if (start <= prevEnd || start <= nextEnd) {
-          for (let i = prevEnd; i >= start; i--) {
-            article.childNodes[i]?.remove()
+        if (start < nextEnd) {
+          const sliceHtml = htmlParts.slice(start, nextEnd).join('')
+          const tpl = article.ownerDocument.createElement('template')
+          tpl.innerHTML = sliceHtml
+          if (interactiveRefs && sliceHtml.includes('data-ref-name')) {
+            decorateRefs(tpl.content)
           }
-          if (start <= nextEnd) {
-            const sliceHtml = htmlParts.slice(start, nextEnd + 1).join('')
-            const tpl = article.ownerDocument.createElement('template')
-            tpl.innerHTML = sliceHtml
-            if (interactiveRefs && sliceHtml.includes('data-ref-name')) {
-              decorateRefs(tpl.content)
-            }
-            article.insertBefore(tpl.content, article.childNodes[start] ?? null)
-          }
+          article.insertBefore(tpl.content, article.childNodes[start] ?? null)
         }
       } else {
         const fullHtml = htmlParts.join('')
@@ -125,64 +112,30 @@ export const PreviewPane = memo(function PreviewPane({
     appliedRef.current = { mode: 'html', html: fullHtml, interactive: interactiveRefs }
   }, [html, htmlParts, interactiveRefs])
 
-  // パーサの1行＝1段落。記法の記号・ルビの読みを除いてキャレットの表示位置を探す。
-  // 手動スクロールは監視せず、本文の操作・組み方向の変更・再表示だけで追従する。
-  // biome-ignore lint/correctness/useExhaustiveDependencies: html/htmlParts の更新後に DOM の位置を測る
+  // 打鍵・選択通知をフレーム内でまとめる。本文の反映待ちや非表示中は計測しない。
+  const scheduleRef = useRef<(() => void) | null>(null)
+  useImperativeHandle(ref, () => () => scheduleRef.current?.(), [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 段落 DOM の差し替え後にも追従する
   useLayoutEffect(() => {
-    if (!position || !followActive) return
     const article = articleRef.current
     const scroller = vertical ? article : containerRef.current
-    if (!article || !scroller) return
-    let blockIndex = 0
-    let lineStart = 0
-    for (
-      let idx = position.value.indexOf('\n');
-      idx !== -1 && idx < position.offset;
-      idx = position.value.indexOf('\n', idx + 1)
-    ) {
-      blockIndex++
-      lineStart = idx + 1
+    if (!article || !scroller || !followActive || !getPosition) return
+    let frame: number | null = null
+    const schedule = () => {
+      if (frame !== null || !getPosition()) return
+      frame = requestAnimationFrame(() => {
+        frame = null
+        const position = getPosition()
+        if (position) followCaret(article, scroller, vertical, position)
+      })
     }
-    const nextNewline = position.value.indexOf('\n', lineStart)
-    const line =
-      nextNewline === -1
-        ? position.value.slice(lineStart)
-        : position.value.slice(lineStart, nextNewline)
-    const rawOffset = position.offset - lineStart
-    const { sourceOf } = plainOffsetMap(line)
-    const next = sourceOf.findIndex((offset) => offset !== null && offset >= rawOffset)
-    let remaining = next < 0 ? sourceOf.length : next
-    const paragraph = article.children[blockIndex]
-    if (!paragraph) return
-    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT, {
-      acceptNode: (node) =>
-        node.parentElement?.closest('rt, rp') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-    })
-    let node = walker.nextNode()
-    let rect = paragraph.getBoundingClientRect()
-    while (node) {
-      const length = node.textContent?.length ?? 0
-      if (remaining <= length) {
-        const range = document.createRange()
-        // 末尾でも直前の文字を測り、折返し・縦書きで空の Range に依存しない。
-        const start = Math.max(0, Math.min(remaining, length - 1))
-        range.setStart(node, start)
-        range.setEnd(node, Math.min(length, start + 1))
-        rect = range.getBoundingClientRect()
-        break
-      }
-      remaining -= length
-      node = walker.nextNode()
+    scheduleRef.current = schedule
+    schedule()
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      scheduleRef.current = null
     }
-    if (rect.width === 0 && rect.height === 0) return
-    const viewport = scroller.getBoundingClientRect()
-    const delta = vertical
-      ? (rect.left + rect.right - viewport.left - viewport.right) / 2
-      : (rect.top + rect.bottom - viewport.top - viewport.bottom) / 2
-    if (Math.abs(delta) < 1) return
-    if (vertical) scroller.scrollLeft += delta
-    else scroller.scrollTop += delta
-  }, [html, htmlParts, position, vertical, followActive])
+  }, [html, htmlParts, getPosition, vertical, followActive])
 
   // .ref のクリック／Enter・Space を name 付きで onRefClick へ委譲する（委譲先は article 固定）。
   useEffect(() => {
@@ -228,3 +181,62 @@ export const PreviewPane = memo(function PreviewPane({
     </div>
   )
 })
+
+// パーサの1行＝1段落。記法の記号・ルビの読みを除いてキャレットの表示位置を探す。
+function followCaret(
+  article: HTMLElement,
+  scroller: HTMLElement,
+  vertical: boolean,
+  position: PreviewPosition,
+) {
+  let blockIndex = 0
+  let lineStart = 0
+  for (
+    let idx = position.value.indexOf('\n');
+    idx !== -1 && idx < position.offset;
+    idx = position.value.indexOf('\n', idx + 1)
+  ) {
+    blockIndex++
+    lineStart = idx + 1
+  }
+  const nextNewline = position.value.indexOf('\n', lineStart)
+  const line =
+    nextNewline === -1
+      ? position.value.slice(lineStart)
+      : position.value.slice(lineStart, nextNewline)
+  const rawOffset = position.offset - lineStart
+  const { sourceOf } = plainOffsetMap(line)
+  const next = sourceOf.findIndex((offset) => offset !== null && offset >= rawOffset)
+  let remaining = next < 0 ? sourceOf.length : next
+  const paragraph = article.children[blockIndex]
+  if (!paragraph) return
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) =>
+      node.parentElement?.closest('rt, rp') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  })
+  let node = walker.nextNode()
+  let rect: DOMRect | undefined
+  while (node) {
+    const length = node.textContent?.length ?? 0
+    if (remaining <= length) {
+      const range = document.createRange()
+      // 末尾でも直前の文字を測り、折返し・縦書きで空の Range に依存しない。
+      const start = Math.max(0, Math.min(remaining, length - 1))
+      range.setStart(node, start)
+      range.setEnd(node, Math.min(length, start + 1))
+      rect = range.getBoundingClientRect()
+      break
+    }
+    remaining -= length
+    node = walker.nextNode()
+  }
+  rect ??= paragraph.getBoundingClientRect()
+  if (rect.width === 0 && rect.height === 0) return
+  const viewport = scroller.getBoundingClientRect()
+  const delta = vertical
+    ? (rect.left + rect.right - viewport.left - viewport.right) / 2
+    : (rect.top + rect.bottom - viewport.top - viewport.bottom) / 2
+  if (Math.abs(delta) < 1) return
+  if (vertical) scroller.scrollLeft += delta
+  else scroller.scrollTop += delta
+}

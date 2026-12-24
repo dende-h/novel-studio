@@ -1,6 +1,8 @@
 import { BookMarked, Milestone, Plus, Replace } from 'lucide-react'
 import {
+  type ComponentProps,
   lazy,
+  memo,
   Suspense,
   useCallback,
   useEffect,
@@ -8,9 +10,9 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import { localDateKey } from '@/core/activity'
-import { blocksToHtmlList } from '@/core/exporter/toHtml'
 import { findAppearances, resolvedNameSet, resolveRef } from '@/core/glossary'
 import { parseEpisodeBody } from '@/core/parser/parseNotation'
 import { reconcileBlockIds } from '@/core/parser/reconcileBlockIds'
@@ -44,6 +46,7 @@ import { HistoryPanel } from '@/ui/components/HistoryPanel/history-panel'
 import { LiveDiff } from '@/ui/components/HistoryPanel/live-diff'
 import { PlotPeek } from '@/ui/components/PlotPeek/plot-peek'
 import { PreviewPane, type PreviewPosition } from '@/ui/components/PreviewPane/preview-pane'
+import { usePreviewHtml } from '@/ui/components/PreviewPane/use-preview-html'
 import { ResizeHandle } from '@/ui/components/ResizeHandle/resize-handle'
 import { SHEET_PRESETS } from '@/ui/components/ScriptSheet/script-sheet'
 import { ScriptSheetView } from '@/ui/components/ScriptSheet/script-sheet-view'
@@ -69,7 +72,7 @@ import { type ProofreadRecordRepo, useProofreadRecord } from '@/ui/hooks/use-pro
 import type { ProofreadRulesRepo } from '@/ui/hooks/use-proofread-rules'
 import { useWritingMode } from '@/ui/hooks/use-writing-mode'
 import { SNAPSHOT_MIN_INTERVAL_MS } from '@/ui/store/createDefaultStore'
-import type { EditorStore } from '@/ui/store/editorStore'
+import type { EditorState, EditorStore } from '@/ui/store/editorStore'
 
 interface AppProps {
   store: EditorStore
@@ -127,7 +130,6 @@ const ProofreadView = lazy(() => import('@/ui/components/ProofreadView/proofread
 const AUTOSAVE_DELAY_MS = 1000
 
 const EMPTY_GLOSSARY: GlossaryEntry[] = []
-const EMPTY_HTML_PARTS: readonly string[] = []
 
 function countParagraphs(text: string): number {
   if (text === '') return 0
@@ -172,7 +174,77 @@ function ScreenFailure({ retry }: { retry: () => void }) {
 }
 
 /** 原稿エディタ（サイドバー＋ツールバー＋本文／プレビュー＋用語集パネル／履歴）。 */
-export function App({
+export function App(props: AppProps) {
+  const { store } = props
+  const state = useEditorStore(store)
+  const { show } = useToast()
+  useAutosave(
+    state.draft,
+    state.dirty && state.workOperation === 'idle',
+    () => {
+      void store
+        .save()
+        .catch(() => show('保存できませんでした。下書きは残っています。本文を確認してください'))
+    },
+    AUTOSAVE_DELAY_MS,
+  )
+
+  // 本文の入力は即時。連続削除中・長文編集中の組版・DOM測定はまとめて行う。
+  // 短文の通常入力では state 更新の二度描画を避けるため、直前コミット値を基準に即座に反映する。
+  const [, setRenderTick] = useState(0)
+  const committedRef = useRef({ episode: state.currentEpisodeId, text: state.draft })
+  const pendingSince = useRef<number | null>(null)
+  const committed = committedRef.current
+  const immediateDisplay =
+    committed.episode !== state.currentEpisodeId ||
+    committed.text === state.draft ||
+    (state.draft.length < 3000 && state.draft.length >= committed.text.length)
+  const displayText = immediateDisplay ? state.draft : committed.text
+  useLayoutEffect(() => {
+    committedRef.current = { episode: state.currentEpisodeId, text: displayText }
+  }, [state.currentEpisodeId, displayText])
+  useEffect(() => {
+    if (displayText === state.draft) {
+      pendingSince.current = null
+      return
+    }
+    const update = () => {
+      pendingSince.current = null
+      committedRef.current = { episode: state.currentEpisodeId, text: state.draft }
+      setRenderTick((t) => t + 1)
+    }
+    // 長押し中も最大250msごとに編集中の原稿へ追従させる。
+    pendingSince.current ??= performance.now()
+    const timer = setTimeout(
+      update,
+      Math.min(85, Math.max(0, 250 - (performance.now() - pendingSince.current))),
+    )
+    return () => clearTimeout(timer)
+  }, [state.draft, state.currentEpisodeId, displayText])
+
+  // 下書きだけが変わった間、周辺 UI はプレビューの更新時にまとめて描く。
+  const { draft, ...rest } = state
+  return <Writer {...props} {...rest} displayText={displayText} />
+}
+
+function DraftEditor({
+  store,
+  ...props
+}: { store: EditorStore } & Omit<ComponentProps<typeof EditorPane>, 'value'>) {
+  const { draft } = useEditorStore(store)
+  return <EditorPane {...props} value={draft} />
+}
+
+function DraftCounts({ store }: { store: EditorStore }) {
+  const { draft } = useEditorStore(store)
+  return (
+    <>
+      {countParagraphs(draft)}段落 ・ {draft.length}文字
+    </>
+  )
+}
+
+const Writer = memo(function Writer({
   store,
   onExit,
   onNavigatePublish,
@@ -194,8 +266,9 @@ export function App({
   proofreadRulesRepo,
   canUseStructure,
   ideaRepo,
-}: AppProps) {
-  const state = useEditorStore(store)
+  displayText,
+  ...state
+}: AppProps & Omit<EditorState, 'draft'> & { displayText: string }) {
   const { show } = useToast()
   // プロフィールの編集はアプリに 1 つ（Root が持つ）。ここは開く口を叩くだけ。
   const openProfile = useOpenProfile()
@@ -209,16 +282,12 @@ export function App({
   const [activeScreen, setActiveScreen] = useState<
     'episodes' | 'glossary' | 'outline' | 'mindmap' | 'chart' | 'plot' | 'staging' | 'proofread'
   >(initialScreen)
-  const [previewPosition, setPreviewPosition] = useState<PreviewPosition | null>(null)
+  // キャレット移動だけでは執筆画面を再描画しない。プレビューの再表示にも最新位置を使う。
   const latestCaretRef = useRef<PreviewPosition | null>(null)
-  const displayTextRef = useRef(state.draft)
+  const followRef = useRef<(() => void) | null>(null)
   const onCaretChange = useCallback((value: string, offset: number) => {
-    const next = { value, offset }
-    latestCaretRef.current = next
-    // 連続削除・長文入力で displayText が間引かれている間は state 更新を省き、
-    // displayText が追いついたタイミングでまとめて追従させる（不要な App 再描画を削減）。
-    if (value !== displayTextRef.current) return
-    setPreviewPosition((prev) => (prev?.value === value && prev.offset === offset ? prev : next))
+    latestCaretRef.current = { value, offset }
+    followRef.current?.()
   }, [])
   const onDraftChange = useCallback((v: string) => store.setDraft(v), [store])
   const onCreateGlossaryEntry = useCallback(
@@ -262,11 +331,15 @@ export function App({
     setRatio: setEditorRatio,
     resetRatio: resetEditorRatio,
   } = useEditorRatio()
+  // 置換・取り込みでは編集中の原文と一致を確認するため、表示待ちの本文も購読する。
+  const panelDraft = useSyncExternalStore(store.subscribe, () =>
+    replaceOpen || importDraft ? store.getSnapshot().draft : null,
+  )
   const searchButtonRef = useRef<HTMLButtonElement>(null)
   // biome-ignore lint/correctness/useExhaustiveDependencies: ストアの検索元は本文・話の更新時に再取得する
   const searchSources = useMemo(
     () => (replaceOpen ? store.getSearchSources() : []),
-    [store, replaceOpen, state.work, state.draft, state.currentEpisodeId],
+    [store, replaceOpen, state.work, panelDraft, state.currentEpisodeId],
   )
   const closeSearch = () => {
     setReplaceOpen(false)
@@ -329,11 +402,11 @@ export function App({
   const [diffOpen, setDiffOpen] = useState(false)
   const [baseline, setBaseline] = useState({
     episode: state.currentEpisodeId,
-    text: state.draft,
+    text: displayText,
     id: null as string | null,
   })
   if (baseline.episode !== state.currentEpisodeId)
-    setBaseline({ episode: state.currentEpisodeId, text: state.draft, id: null })
+    setBaseline({ episode: state.currentEpisodeId, text: displayText, id: null })
   const versions = useMemo(
     () =>
       state.snapshots.filter(
@@ -344,39 +417,6 @@ export function App({
   const selectVersion = useCallback((id: string) => setBaseline((prev) => ({ ...prev, id })), [])
   const selected =
     baseline.id === '' ? undefined : (versions.find((v) => v.id === baseline.id) ?? versions[0])
-  // 本文の入力は即時。連続削除中・長文編集中の組版・DOM測定はまとめて行う。
-  // 短文の通常入力では state 更新の二度描画を避けるため、直前コミット値を基準に即座に反映する。
-  const [, setRenderTick] = useState(0)
-  const committedRef = useRef({ episode: state.currentEpisodeId, text: state.draft })
-  const pendingSince = useRef<number | null>(null)
-  const committed = committedRef.current
-  const immediateDisplay =
-    committed.episode !== state.currentEpisodeId ||
-    committed.text === state.draft ||
-    (state.draft.length < 3000 && state.draft.length >= committed.text.length)
-  const displayText = immediateDisplay ? state.draft : committed.text
-  displayTextRef.current = displayText
-  useLayoutEffect(() => {
-    committedRef.current = { episode: state.currentEpisodeId, text: displayText }
-  }, [state.currentEpisodeId, displayText])
-  useEffect(() => {
-    if (displayText === state.draft) {
-      pendingSince.current = null
-      return
-    }
-    const update = () => {
-      pendingSince.current = null
-      committedRef.current = { episode: state.currentEpisodeId, text: state.draft }
-      setRenderTick((t) => t + 1)
-    }
-    // 長押し中も最大250msごとに編集中の原稿へ追従させる。
-    pendingSince.current ??= performance.now()
-    const timer = setTimeout(
-      update,
-      Math.min(85, Math.max(0, 250 - (performance.now() - pendingSince.current))),
-    )
-    return () => clearTimeout(timer)
-  }, [state.draft, state.currentEpisodeId, displayText])
   const writingMode = useWritingMode(
     Boolean(state.currentEpisodeId && activeScreen === 'episodes'),
     !narrow,
@@ -390,43 +430,31 @@ export function App({
     episode?.id,
   )
   const hasFixDecision = Boolean(proofreadRecord?.decisions.some((d) => d.verdict === 'fix'))
+  const scriptPreview = visiblePreview && work?.format === 'script'
   const parsed = useMemo(
-    () => (visiblePreview || plotPanelOpen || hasFixDecision ? parseEpisodeBody(displayText) : []),
-    [displayText, visiblePreview, plotPanelOpen, hasFixDecision],
+    () => (scriptPreview || plotPanelOpen || hasFixDecision ? parseEpisodeBody(displayText) : null),
+    [displayText, scriptPreview, plotPanelOpen, hasFixDecision],
   )
   const workChars = useMemo(() => (work ? countWorkChars(work) : 0), [work])
-  const previewHtmlParts = useMemo(
-    () =>
-      visiblePreview && work?.format !== 'script'
-        ? blocksToHtmlList(parsed, resolvedNames, true)
-        : EMPTY_HTML_PARTS,
-    [parsed, resolvedNames, visiblePreview, work?.format],
+  const previewHtmlParts = usePreviewHtml(
+    visiblePreview && !scriptPreview ? displayText : null,
+    resolvedNames,
+    parsed,
   )
   // 脚本は HTML ではなく原稿用紙（20字×20行など）に組む。縦横の切替は用紙の型の切替になる。
   const sheetPreset = SHEET_PRESETS[orientation]
   const scriptPages = useMemo(
     () =>
-      visiblePreview && work?.format === 'script'
+      scriptPreview && parsed
         ? paginate(layoutScriptBlocks(parsed, sheetPreset), sheetPreset)
         : null,
-    [parsed, visiblePreview, work?.format, sheetPreset],
+    [parsed, scriptPreview, sheetPreset],
   )
   // 「この話のプロット」の進捗（実字数）。プレビューと同じ正本パーサで数える。
   const draftChars = useMemo(
-    () => (plotPanelOpen ? countEpisodeChars({ id: '', title: '', blocks: parsed }) : 0),
+    () => (plotPanelOpen && parsed ? countEpisodeChars({ id: '', title: '', blocks: parsed }) : 0),
     [parsed, plotPanelOpen],
   )
-  useAutosave(
-    state.draft,
-    state.dirty && state.workOperation === 'idle',
-    () => {
-      void store
-        .save()
-        .catch(() => show('保存できませんでした。下書きは残っています。本文を確認してください'))
-    },
-    AUTOSAVE_DELAY_MS,
-  )
-
   const onEpisodes = activeScreen === 'episodes'
   const lastAuto = state.snapshots.find((s) => !s.origin || s.origin === 'edit')?.at
   const workId = work?.id
@@ -487,20 +515,22 @@ export function App({
     return () => window.removeEventListener('keydown', shortcut)
   }, [episode, onEpisodes, saveVersion])
   const currentDraft =
-    work && episode
+    work && episode && panelDraft !== null
       ? {
           workId: work.id,
           episodeId: episode.id,
-          draft: state.draft,
+          draft: panelDraft,
           title: episode.title,
         }
       : null
-  const canUndoImport =
-    currentDraft &&
-    undoImport &&
-    currentDraft.workId === undoImport.draft.workId &&
-    currentDraft.episodeId === undoImport.draft.episodeId &&
-    currentDraft.draft === undoImport.imported
+  const canUndoImport = useSyncExternalStore(store.subscribe, () =>
+    Boolean(
+      undoImport &&
+        work?.id === undoImport.draft.workId &&
+        episode?.id === undoImport.draft.episodeId &&
+        store.getSnapshot().draft === undoImport.imported,
+    ),
+  )
   const undoBodyImport = async () => {
     if (!canUndoImport || !undoImport) return
     try {
@@ -557,7 +587,7 @@ export function App({
   // 執筆画面の「直す箇所」（COT-40）：推敲画面で「直す」と決めた判断のうち、まだ直っていないもの。
   // 下書きを id 付きの段落に読み直して（保存の reconcile と同じ）照合するので、保存を待たずに件数が減る。
   const draftBlocks = useMemo(
-    () => (hasFixDecision && episode ? reconcileBlockIds(episode.blocks, parsed) : []),
+    () => (hasFixDecision && episode && parsed ? reconcileBlockIds(episode.blocks, parsed) : []),
     [hasFixDecision, episode, parsed],
   )
   const fixes = useMemo(
@@ -575,7 +605,8 @@ export function App({
   useEffect(() => {
     if (!pendingFix || activeScreen !== 'episodes') return
     if (state.currentEpisodeId !== pendingFix.episodeId || !episode || !editorRef.current) return
-    const blocks = reconcileBlockIds(episode.blocks, parseEpisodeBody(state.draft))
+    const { draft } = store.getSnapshot()
+    const blocks = reconcileBlockIds(episode.blocks, parseEpisodeBody(draft))
     const [fix] = openFixes(
       {
         workId: work?.id ?? '',
@@ -586,7 +617,7 @@ export function App({
       blocks,
     )
     setPendingFix(null)
-    if (fix) selectFix(locateFix(fix, state.draft))
+    if (fix) selectFix(locateFix(fix, draft))
   })
 
   const getAppearances = useCallback(
@@ -704,11 +735,12 @@ export function App({
   const handlePublish = useCallback(() => {
     void openPublishRef.current()
   }, [])
-  const currentDraftRef = useRef(currentDraft)
-  currentDraftRef.current = currentDraft
   const handleImportBody = useCallback(() => {
-    if (currentDraftRef.current) setImportDraft(currentDraftRef.current)
-  }, [])
+    const { work, currentEpisodeId, draft } = store.getSnapshot()
+    const episode = work?.episodes.find((e) => e.id === currentEpisodeId)
+    if (work && episode)
+      setImportDraft({ workId: work.id, episodeId: episode.id, draft, title: episode.title })
+  }, [store])
   const undoBodyImportRef = useRef(undoBodyImport)
   undoBodyImportRef.current = undoBodyImport
   const handleUndoBodyImport = useCallback(() => {
@@ -724,16 +756,10 @@ export function App({
     setGlossaryPanelOpen(false)
     setPlotPanelOpen(false)
   }, [])
-  const effectivePreviewPosition =
-    latestCaretRef.current?.value === displayText
-      ? latestCaretRef.current
-      : previewPosition?.value === displayText
-        ? previewPosition
-        : null
-
-  // ステータスバー用の段落数・文字数（旧 EditorPane のチップから移設）。
-  const paragraphCount = countParagraphs(state.draft)
-  const charCount = state.draft.length
+  const getPreviewPosition = useCallback(() => {
+    const position = latestCaretRef.current
+    return position?.value === displayText ? position : null
+  }, [displayText])
 
   const sideNavEpisodes = useMemo(
     () => work?.episodes.map((e) => ({ id: e.id, title: e.title })) ?? [],
@@ -800,7 +826,7 @@ export function App({
         saveStatus={saveStatusProp}
         onExport={onNavigateExport ? handleExport : undefined}
         onPullMcpUpdate={onPullMcpUpdate}
-        onImportBody={onEpisodes && currentDraft ? handleImportBody : undefined}
+        onImportBody={onEpisodes && episode ? handleImportBody : undefined}
         onUndoBodyImport={onEpisodes && canUndoImport ? handleUndoBodyImport : undefined}
         onPublish={isPublishAvailable && work && onNavigatePublish ? handlePublish : undefined}
         onToggleHistory={episode && onEpisodes ? handleToggleHistory : undefined}
@@ -1153,7 +1179,7 @@ export function App({
                     <FixListButton
                       fixes={fixes}
                       blocks={draftBlocks}
-                      onJump={(fix) => selectFix(locateFix(fix, state.draft))}
+                      onJump={(fix) => selectFix(locateFix(fix, store.getSnapshot().draft))}
                       onRemove={(decision) => {
                         if (proofreadRecord)
                           void saveProofread(undecide(proofreadRecord, decision, Date.now()))
@@ -1270,25 +1296,25 @@ export function App({
                       </fieldset>
                     </div>
                   ) : null}
-                  <EditorPane
+                  <DraftEditor
+                    store={store}
                     ref={editorRef}
                     focusMode={focusMode}
                     vertical={writingMode.vertical}
                     typewriter={writingMode.typewriter}
                     readOnly={state.workOperation !== 'idle'}
                     scriptMode={work?.format === 'script'}
-                    value={state.draft}
                     onChange={onDraftChange}
                     onCaretChange={onCaretChange}
                     glossary={work?.glossary ?? EMPTY_GLOSSARY}
                     onCreateEntry={onCreateGlossaryEntry}
                   />
-                  {replaceOpen ? (
+                  {replaceOpen && panelDraft !== null ? (
                     <div hidden={focusMode} className={focusMode ? 'hidden' : 'contents'}>
                       <WorkSearchPanel
                         sources={searchSources}
                         busy={state.workOperation !== 'idle'}
-                        value={state.draft}
+                        value={panelDraft}
                         onApply={async (next, count, keepOpen = false) => {
                           if (keepOpen) store.setDraft(next)
                           else if (work) {
@@ -1297,7 +1323,7 @@ export function App({
                               await store.applyImportedBody({
                                 workId: work.id,
                                 episodeId: episode.id,
-                                expected: state.draft,
+                                expected: panelDraft,
                                 body: next,
                               })
                               setReplaceOpen(false)
@@ -1434,7 +1460,8 @@ export function App({
                     ) : (
                       <PreviewPane
                         htmlParts={previewHtmlParts}
-                        position={effectivePreviewPosition}
+                        ref={followRef}
+                        getPosition={getPreviewPosition}
                         followActive={!focusMode && (!narrow || pane === 'preview')}
                         onRefClick={onRefClick}
                         orientation={orientation}
@@ -1456,7 +1483,7 @@ export function App({
                   自動保存 ON
                 </span>
                 <span className="font-sans text-[12px] text-on-surface-variant tabular-nums">
-                  {paragraphCount}段落 ・ {charCount}文字
+                  <DraftCounts store={store} />
                   {todayNet !== null
                     ? ` ・ 今日 ${todayNet >= 0 ? '+' : ''}${todayNet.toLocaleString('ja-JP')}字`
                     : ''}
@@ -1609,4 +1636,4 @@ export function App({
       </AppShell>
     </div>
   )
-}
+})

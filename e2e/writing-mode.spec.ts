@@ -238,6 +238,33 @@ test('縦書き入力は同じ本文を保持し、集中時は全幅で列を�
   await expect.poll(() => caretError(ta)).toBeLessThanOrEqual(1)
 })
 
+test('縦書きで改行と削除を繰り返しても計測用の段落を再利用し、解除時に破棄する', async ({ page }) => {
+  const ta = await openWriter(page)
+  const text = Array.from({ length: 300 }, (_, i) => `第${i}段落の本文。`).join('\n')
+  await ta.fill(text)
+  await page.getByRole('group', { name: '本文の組み方向' }).getByRole('button', { name: '縦書き', exact: true }).click()
+  const toggle = page.getByRole('button', { name: '入力行を中央に保つ', exact: true })
+  await toggle.click()
+  const pos = text.indexOf('第150段落')
+  await placeCaret(ta, pos)
+  const mirror = page.locator('body > div[aria-hidden="true"]').filter({ hasText: '第299段落' })
+  await expect(mirror).toHaveCount(1)
+  const tail = await mirror.locator(':scope > div').last().elementHandle()
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Enter')
+    await expect(mirror.locator(':scope > div')).toHaveCount(301)
+    await page.keyboard.press('Backspace')
+    await expect(mirror.locator(':scope > div')).toHaveCount(300)
+  }
+  await expect(ta).toHaveValue(text)
+  expect(await tail.evaluate((el) => el.isConnected && el.textContent)).toBe('第299段落の本文。')
+  await placeCaret(ta, text.length)
+  await expect.poll(() => ta.evaluate((el) => Math.abs(el.scrollWidth - el.clientWidth + el.scrollLeft))).toBeLessThan(32)
+  await toggle.click()
+  await expect(mirror).toHaveCount(0)
+  expect(await tail.evaluate((el) => el.isConnected)).toBe(false)
+})
+
 test('プレビューはホイールで横に読め、入力位置へ縦横とも追従する', async ({ page }) => {
   const ta = await openWriter(page)
   const text = Array.from({ length: 60 }, (_, i) => `段落${i}。${'漢字《かんじ》と《《強調》》の文章。'.repeat(i === 40 ? 80 : 12)}`).join('\n')
