@@ -217,6 +217,7 @@ export interface WorkMeta {
 export interface EditorStoreDeps {
   repo: WorkRepository
   snapshotRepo: SnapshotRepository
+  checkCurrentWork?: (work: Work) => Promise<boolean | null>
   recordPeriodic?: (
     work: Work,
     at: number,
@@ -317,6 +318,7 @@ function blocksEqual(a: Block[], b: Block[]): boolean {
 export function createEditorStore({
   repo,
   snapshotRepo,
+  checkCurrentWork,
   recordPeriodic,
   profileRepo,
   activityRepo,
@@ -423,8 +425,10 @@ export function createEditorStore({
     ) {
       throw new Error('本文が変わりました。検索し直してください')
     }
-    const persisted = await repo.getWork(workId)
-    if (!persisted || JSON.stringify(persisted) !== JSON.stringify(WorkSchema.parse(state.work))) {
+    const work = state.work
+    // 検索元の検査を伴わない保存は別スレッドで照合できる。失敗しても照合自体は省略しない。
+    const checked = sources ? null : await checkCurrentWork?.(work)
+    if (!(checked ?? (await repo.matchesWork(work)))) {
       throw new Error('本文が変わりました。検索し直してください')
     }
   }
@@ -731,6 +735,10 @@ export function createEditorStore({
         ...state.work,
         episodes: state.work.episodes.map((e) => (e.id === ep.id ? updatedEpisode : e)),
         updatedAt: now(),
+      }
+      // 再パースと保存時の検証・複製を別タスクに分け、間に入力を処理できるようにする。
+      if (checkCurrentWork && globalThis.document?.visibilityState === 'visible') {
+        await globalThis.scheduler?.yield?.()
       }
       await repo.saveWork(work)
       emitPersist()

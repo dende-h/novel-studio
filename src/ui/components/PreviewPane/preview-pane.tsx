@@ -1,8 +1,8 @@
 import { memo, type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react'
-import { plainOffsetMap } from '@/core/parser/parseNotation'
 import { cn } from '@/lib/utils'
 import { changedRange } from '@/ui/_utils/changedRange'
 import { useVerticalWheel } from '@/ui/hooks/use-vertical-wheel'
+import { createPreviewLocator } from './preview-position'
 
 export type PreviewOrientation = 'horizontal' | 'vertical'
 
@@ -59,6 +59,12 @@ export const PreviewPane = memo(function PreviewPane({
   const appliedRef = useRef<AppliedPreview | null>(null)
 
   useVerticalWheel(articleRef, vertical)
+
+  // 英数字が初めて現れた時の明朝体の切替で本文全体が再配置されるのを避ける。
+  // プレビューを開く時に欧文サブセットだけ先に読み込む。オフライン時は通常の代替字体を使う。
+  useEffect(() => {
+    void document.fonts?.load('15px "Noto Serif JP Variable"', 'A').catch(() => {})
+  }, [])
 
   // 段落配列が渡されたときは前後一致の差分だけを差し替え、未変更の段落 DOM を保つ
   // （outerHTML シリアライズを使わない純 JS 文字列比較なので、改行挿入・削除でも 1〜2 段落のみ更新）。
@@ -120,13 +126,14 @@ export const PreviewPane = memo(function PreviewPane({
     const article = articleRef.current
     const scroller = vertical ? article : containerRef.current
     if (!article || !scroller || !followActive || !getPosition) return
+    const locate = createPreviewLocator()
     let frame: number | null = null
     const schedule = () => {
       if (frame !== null || !getPosition()) return
       frame = requestAnimationFrame(() => {
         frame = null
         const position = getPosition()
-        if (position) followCaret(article, scroller, vertical, position)
+        if (position) followCaret(article, scroller, vertical, locate(position))
       })
     }
     scheduleRef.current = schedule
@@ -187,27 +194,9 @@ function followCaret(
   article: HTMLElement,
   scroller: HTMLElement,
   vertical: boolean,
-  position: PreviewPosition,
+  { blockIndex, charIndex }: { blockIndex: number; charIndex: number },
 ) {
-  let blockIndex = 0
-  let lineStart = 0
-  for (
-    let idx = position.value.indexOf('\n');
-    idx !== -1 && idx < position.offset;
-    idx = position.value.indexOf('\n', idx + 1)
-  ) {
-    blockIndex++
-    lineStart = idx + 1
-  }
-  const nextNewline = position.value.indexOf('\n', lineStart)
-  const line =
-    nextNewline === -1
-      ? position.value.slice(lineStart)
-      : position.value.slice(lineStart, nextNewline)
-  const rawOffset = position.offset - lineStart
-  const { sourceOf } = plainOffsetMap(line)
-  const next = sourceOf.findIndex((offset) => offset !== null && offset >= rawOffset)
-  let remaining = next < 0 ? sourceOf.length : next
+  let remaining = charIndex
   const paragraph = article.children[blockIndex]
   if (!paragraph) return
   const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT, {

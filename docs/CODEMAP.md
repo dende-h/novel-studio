@@ -52,10 +52,10 @@ Cloudflare Pages Functions
 | **運営テンプレ（背景・立ち絵・効果音・BGM）の目録・管理ページ・配信**を変える（D-GAME-TEMPLATE-CMS） | 目録と合流は `src/core/game/templates.ts`（`TemplateManifest` `mergeBackgroundCatalog` `mergeSpriteCatalog` `mergeSeCatalog` `mergeBgmCatalog` `parseTemplateFilename`＝**ファイル名がキー**（画像は kind bg/sprite・音声は `bgm-` で始まれば bgm、それ以外は se）・`applyTemplatePatch`・読み方は寛容＝読めない項目を落とす）。画面へ配るのは `src/ui/game/template-catalog.ts`（`useTemplateCatalog` `resolveTemplateBackgrounds`＝書き出し・投稿へ画像を持ち込み素材と同じ経路で渡す・`setTemplateCatalog`）。一覧の部品は `StagingView/template-picker.tsx`。管理ページは `src/ui/components/AdminTemplatesPage/`（`#/admin/templates`・staff だけ・`use-staff.ts`）。サーバは読み口 `functions/game-templates/[[path]].ts` と管理 API `functions/api/admin/templates.ts`、R2 のキーは `functions/api/_lib/templates-store.ts`（`_templates/`）。**stg で入れた素材を本番へ写す**のは `scripts/copy-templates.mjs`（`pnpm templates:copy-to-prod`・バケットが環境で別なため）。組み込み SVG（`presets.ts` `spritePresets.ts`）は画像が入るまでの控え。BGM は枠だけ組み込み（`bgmPresets.ts`・管理ページに「曲なし」の印で並び、同じ名前の mp3 を入れると埋まる） |
 | 集中モード・入力行を中央に保つ（COT-45） | `src/ui/hooks/use-writing-mode.ts`（端末設定・Alt+Shift+F で集中／Alt+Shift+G で行を中央に・全画面。集中・行を中央に・本文の縦書きは PC＝lg 以上だけで、スマホは横書き・通常表示に固定）、`use-typewriter-scroll.ts`（textareaの追従と可視領域）、`src/ui/components/WritingModeControls/`（ダッシュの右の入口・終了操作・`focus-toolbar.tsx`＝表示設定）、`EditorPane/notation-buttons.tsx`（共通の記法・ショートカット）、`App.tsx`・`AppShell/`・`EditorPane/`（周辺の表示切替）。仕様・検証は `docs/specs/COT-45/` |
 | 本文プレビューの段落更新 | `src/ui/components/PreviewPane/use-preview-html.ts` の `usePreviewHtml`（記法解析と HTML 生成、用語集変更時に再生成）、`preview-pane.tsx`（段落 DOM 差し替え） |
-| プレビューのスクロール・入力位置への追従 | `src/ui/components/PreviewPane/preview-pane.tsx`（縦書きホイール・記法を除いたキャレット位置の照合）、`EditorPane/editor-pane.tsx` の `onCaretChange` → `App.tsx` の `getPreviewPosition`・`followRef` → `PreviewPane` の `followCaret` |
+| プレビューのスクロール・入力位置への追従 | `src/ui/components/PreviewPane/preview-pane.tsx`（縦書きホイール・表示位置の追従）＋同階層の `preview-position.ts`（段落ごとの記法とキャレット位置の照合）、`EditorPane/editor-pane.tsx` の `onCaretChange` → `App.tsx` の `getPreviewPosition`・`followRef` → `PreviewPane` の `followCaret` |
 | エディタの入力・ショートカット・サジェスト | `src/ui/components/EditorPane/`（`editor-pane.tsx` は入力欄と本文に差があるときだけ、選択位置の復元前に反映） |
 | 作品全体の検索・置換・一致への移動 | `src/core/search/workSearch.ts` + `src/ui/components/WorkSearchPanel/` + `src/ui/store/editorStore.ts`（この話の結果/個別置換は `src/ui/components/EditorPane/replace-panel.tsx`） |
-| 保存・自動保存・undo・開いている作品の状態 | `src/ui/store/editorStore.ts` |
+| 保存・自動保存・undo・開いている作品の状態 | `src/ui/store/editorStore.ts`、保存前の正本照合は同階層の `check-current-work.ts`・`check-current-work.worker.ts` |
 | データの永続化・スキーマ移行 | `src/core/storage/*Repository.ts` |
 | 用語集（`@`参照の解決先・**コトノハ-grove- へ送られる**）の挙動 | `src/core/glossary/index.ts` + `src/ui/components/GlossaryView/` |
 | 用語集の**「対話」**（一問一答で項目を育てる・D-DLG-*）を変える：質問セット・公開の既定・進み具合・MCP の `dialog` | 質問の正本と純ロジックは `src/core/glossary/dialog.ts`（`BASE_QUESTIONS` `DEEP_QUESTIONS` `DIALOG_KINDS`・`applyDialogPatch`＝MCP と画面が共用するパッチ規則・`dialogToPlainText` `questionsToPlainText`）、ボットの台本は `dialogSession.ts`（`beginSession` `submitAnswer` `skipQuestion` `pickQuestion` `runChip`）。画面は `GlossaryView/dialog-pane.tsx`（会話ログ＋入力欄・答えるたびに保存）と `dialog-note-section.tsx`（フォーム側の「対話ノート」＝行ごとに直せる・見出しで畳める＝畳んでも先頭の数行とボタンは見え下端を薄くする・畳んだ状態は localStorage `ns-glossary-note-open`）。答えの器は `GlossaryEntry.dialog`（公開バンドルからは落とす＝`publish.ts` の `toBundleGlossary`）。質問を足す・消すときは `DIALOG_VERSION` を上げ、鍵は消さない |
@@ -137,7 +137,7 @@ Cloudflare Pages Functions
 
 ### 永続化（`storage/`）
 `KeyValueStore`（`src/core/storage/types.ts`）を `IdbStore`（本番）と `MemoryStore`（テスト）が実装。
-その上に薄いリポジトリ: `WorkRepository`（作品・ゴミ箱・`WorkSummary`）、`StructureRepository`、
+その上に薄いリポジトリ: `WorkRepository`（作品・ゴミ箱・`WorkSummary`・正本照合 `matchesWork`）、`StructureRepository`、
 `PlotRepository`、`StagingRepository`（演出譜・`staging:<workId>:<episodeId>` の決定的 id）、`ProofreadRepository`（推敲の判断・`proofread:<workId>:<episodeId>`・読むとき Zod を通す・同期の列挙は `listRaw`）、`NameDismissalRepository`（推敲で外した語・`proofread-names:<workId>`・接頭辞を `proofread:` で始めない＝推敲の判断の復元で消えないため）、`ProofreadRulesRepository`（推敲の作品の決まり・`proofread-rules:<workId>`・COT-62）、
 `GameAssetRepository`（持ち込み背景・`gameasset:` プレフィクス・同期には載せない）、
 `IdeaRepository`、`ActivityRepository`。スナップショットは `snapshot/`。定期版の記録は `src/ui/store/periodic-snapshot.ts` と `periodic-snapshot.worker.ts` が同じ `SnapshotRepository` を使用。

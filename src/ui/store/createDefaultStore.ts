@@ -11,6 +11,7 @@ import { ProofreadRulesRepository } from '../../core/storage/proofreadRulesRepos
 import { StagingRepository } from '../../core/storage/stagingRepository'
 import { StructureRepository } from '../../core/storage/structureRepository'
 import { WorkRepository } from '../../core/storage/workRepository'
+import { createWorkChecker } from './check-current-work'
 import { createEditorStore, type EditorStore } from './editorStore'
 import { recordInWorker } from './periodic-snapshot'
 
@@ -30,6 +31,7 @@ export function createDefaultStore(): EditorStore {
   return createEditorStore({
     repo,
     snapshotRepo,
+    checkCurrentWork: createWorkChecker(),
     recordPeriodic: recordInWorker,
     profileRepo,
     activityRepo,
