@@ -26,8 +26,10 @@ function timeoutSignal(ms: number): { signal?: AbortSignal } {
  * タブを閉じる直前の送信を生き残らせる keepalive。ブラウザ仕様で本文 64KiB までの
  * 制限があるため、小さい本文のときだけ付ける（大きい作品は通常の送信＝次回起動時に再送）。
  */
-function keepaliveIf(bodyBytes: number): { keepalive?: boolean } {
-  return bodyBytes < 60_000 ? { keepalive: true } : {}
+function keepaliveIf(body: string): { keepalive?: boolean } {
+  // 上限は UTF-16 の文字列長ではなく送信バイト数。大きな原稿は再エンコードを省く。
+  if (body.length >= 60_000) return {}
+  return new TextEncoder().encode(body).byteLength < 60_000 ? { keepalive: true } : {}
 }
 
 async function authHeader(getToken: GetToken): Promise<Record<string, string> | null> {
@@ -126,7 +128,7 @@ export async function putSyncWork(
         'x-trashed-at': String(opts.trashedAt),
       },
       body: plaintext,
-      ...keepaliveIf(plaintext.length),
+      ...keepaliveIf(plaintext),
       ...timeoutSignal(TRANSFER_TIMEOUT_MS),
     })
     if (res.status === 409) {
@@ -160,7 +162,7 @@ export async function patchSyncWork(
       method: 'PATCH',
       headers: { ...headers, 'content-type': 'application/json' },
       body: payload,
-      ...keepaliveIf(payload.length),
+      ...keepaliveIf(payload),
       ...timeoutSignal(DEFAULT_TIMEOUT_MS),
     })
     if (res.status === 409) {
@@ -192,7 +194,7 @@ export async function postSyncActivity(
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
       body: payload,
-      ...keepaliveIf(payload.length),
+      ...keepaliveIf(payload),
       ...timeoutSignal(DEFAULT_TIMEOUT_MS),
     })
     if (!res.ok) return null

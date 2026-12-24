@@ -296,7 +296,7 @@ Cloudflare Pages Functions
 | `_utils/` | 純関数（`caretCoordinates` `focus-when-ready` `imageResizer` `exporters` `download` `format` `clipboard` `cover-tone` `audioMeta`＝音声ファイルの data URL 化と長さ計測・`sePlayer`＝効果音の試聴・`bgmPlayer`＝BGM の試聴（Web Audio・ループ区間つき・トグルで 1 曲だけ）） |
 | `hooks/` | React ライフサイクル依存のみ（`use-autosave` `use-auto-sync` `use-auto-backup` `use-live-snapshot` `use-preferences` `use-proofread-prefs` `use-proofread-record` `use-name-dismissals` `use-proofread-rules` `use-morph-analyzer` `use-narrow` `use-keyboard-inset` `use-pen-name` `use-mcp-update-context` `use-pane-sizes` `use-staff`＝運営か・`enabled` のときだけ `/api/board/me` を見る 等） |
 | `sync/` | 同期クライアント。`src/ui/sync/sync-service.ts` が本体（約1,200行・rawハッシュキャッシュ＋上限付き並列実行）・`sync-gate` `sync-status` `sync-touch` |
-| `src/ui/backup/backup-service.ts` | クラウド全体バックアップの実行 |
+| `src/ui/backup/backup-service.ts` | クラウド全体バックアップの実行。端末の読み書きは同階層の `local-backup-io.ts`、AI 連携用の全作品の収集と直列化は `live-snapshot.ts`・`live-snapshot.worker.ts` |
 | `game/` | 持ち込み素材のクラウド保管の配線（`asset-hosting.ts`＝API 結線と下り取り込み `pullHostedAssets`。ローカルが正・上りは追加時と明示操作のみ）／運営テンプレの目録を画面へ配る `template-catalog.ts`（`useTemplateCatalog`＝アプリで1つの `useSyncExternalStore`・localStorage に控え、`templateBgSrc` `templateSpriteSrc`、`resolveTemplateBackgrounds` `resolveTemplateSes` `resolveTemplateBgms`＝演出譜が指す目録の実体を素材の形にして書き出し・投稿へ、`templateSpriteDataUrl`） |
 | `plot/` | プロットの表示ヘルパ（React 非依存・`beat-ui.ts` に `STATUS_UI` `LINE_PALETTE` `lineColorOf` `beatStripeColor` `plainOf` `fmtCount`）。プロット画面と執筆画面のパネルで色・表記を揃える |
 | `board/` | 掲示板の表示ヘルパ（React 非依存・`board-ui.ts` に `KIND_UI`／`STATUS_UI` の色・`kindOrder`・`creatableKindOrder(role)`・抜粋。`src/ui/board/board-notifications-provider.tsx` に通知の購読とアカウント単位の未読状態） |
