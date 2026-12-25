@@ -125,3 +125,76 @@ createRoot(root).render(
     </ErrorBoundary>
   </StrictMode>,
 )
+
+// STG の明示したタブ限定。時刻と所要時間だけをブラウザ内で短時間照合する。
+if (
+  location.hostname === 'stg.novel-studio-b2m.pages.dev' &&
+  new URLSearchParams(location.search).get('frameProbe') === '1'
+) {
+  const recent = new Map<number, number>()
+  const frames: number[] = []
+  let total = 0
+  let last = 0
+  const log = (label: string, ...v: number[]) =>
+    console.info('frame-probe', label, ...v.map(Math.round))
+  function tick() {
+    const now = performance.now()
+    if (now - last > 2000) return
+    frames.push(now)
+    if (frames.length > 180) frames.shift()
+    requestAnimationFrame(tick)
+  }
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (!(e.target instanceof HTMLTextAreaElement) || !e.key.startsWith('Arrow')) return
+      const now = performance.now()
+      if (!last || now - last > 2000) requestAnimationFrame(tick)
+      const gap = now - last
+      last = now
+      recent.set(e.timeStamp, ++total)
+      if (recent.size > 256) recent.delete(recent.keys().next().value ?? -1)
+      if (gap > 38) log('n/gap/queue', total, gap, now - e.timeStamp)
+      if (total % 480 === 0) log('keys', total)
+    },
+    true,
+  )
+  for (const type of ['event', 'longtask', 'long-animation-frame']) {
+    if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        if (!total || entry.startTime + entry.duration < last - 2000) continue
+        if (type !== 'event') {
+          log(type, total, entry.startTime - last, entry.duration)
+          continue
+        }
+        if (entry.name !== 'keydown' && entry.name !== 'keyup') continue
+        const e = entry as PerformanceEventTiming & {
+          presentationTime?: number
+          renderStart?: number
+        }
+        const start = e.startTime
+        const frame = frames.find((t) => t >= e.processingEnd)
+        const visible = e.presentationTime || start + e.duration
+        const i =
+          recent.get(start) ??
+          Array.from(recent)
+            .reverse()
+            .find(([t]) => t <= start)?.[1] ??
+          0
+        log(
+          entry.name + '/n/duration/queue/handler/afterHandler/raf/render/present',
+          i,
+          e.duration,
+          e.processingStart - start,
+          e.processingEnd - e.processingStart,
+          visible - e.processingEnd,
+          frame ? frame - start : -1,
+          e.renderStart ? e.renderStart - start : -1,
+          e.presentationTime ? e.presentationTime - start : -1,
+        )
+      }
+    }).observe({ type, durationThreshold: 32 } as PerformanceObserverInit)
+  }
+  log('ready')
+}
