@@ -7,8 +7,12 @@ export function createPreviewLocator() {
   let start = 0
   let end = -1
   let offsets: (number | null)[] = []
-  return ({ value, offset }: { value: string; offset: number }) => {
-    if (text !== value || offset < start || offset > end) {
+  type Position = { value: string; offset: number }
+  const contains = ({ value, offset }: Position) =>
+    text === value && offset >= start && offset <= end
+  function locate(position: Position) {
+    const { value, offset } = position
+    if (!contains(position)) {
       text = value
       blockIndex = 0
       start = 0
@@ -35,4 +39,7 @@ export function createPreviewLocator() {
     }
     return { blockIndex, charIndex: lo }
   }
+  // 入力イベント中は範囲判定だけ行い、新しい段落の解析は描画フレームに残す。
+  locate.contains = contains
+  return locate
 }

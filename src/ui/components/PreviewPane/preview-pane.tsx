@@ -120,12 +120,15 @@ export const PreviewPane = memo(function PreviewPane({
 
   // 同じ表示位置を通り直すときに Range 計測を繰り返さない。手動スクロールでは
   // キャッシュの破棄だけを行い、次に本文のカーソルが動くまで読み位置を保つ。
-  const settledRef = useRef(new Set<number>())
+  const settledRef = useRef({ chars: new Set<number>(), wholeParagraph: false })
   const canFollow = followActive && Boolean(getPosition)
   useLayoutEffect(() => {
     const scroller = vertical ? articleRef.current : containerRef.current
     if (!scroller || !canFollow) return
-    const invalidate = () => settledRef.current.clear()
+    const invalidate = () => {
+      settledRef.current.chars.clear()
+      settledRef.current.wholeParagraph = false
+    }
     const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(invalidate)
     resize?.observe(scroller)
     scroller.addEventListener('scroll', invalidate)
@@ -146,28 +149,40 @@ export const PreviewPane = memo(function PreviewPane({
     const scroller = vertical ? article : containerRef.current
     if (!article || !scroller || !followActive || !getPosition) return
     const locate = createPreviewLocator()
+    const measure = createCharacterMeasurer()
     const settled = settledRef.current
-    settled.clear()
-    let block = -1
+    settled.chars.clear()
+    settled.wholeParagraph = false
     let frame: number | null = null
     const schedule = () => {
-      if (frame !== null || !getPosition()) return
+      if (frame !== null) return
+      const current = getPosition()
+      if (!current) return
+      // 確定済みの表示位置なら、DOM に触れず追従用のフレーム予約自体を省く。
+      if (
+        locate.contains(current) &&
+        (settled.wholeParagraph || settled.chars.has(locate(current).charIndex))
+      )
+        return
       frame = requestAnimationFrame(() => {
         frame = null
         const position = getPosition()
         if (!position) return
-        const target = locate(position)
-        if (block !== target.blockIndex) {
-          block = target.blockIndex
-          settled.clear()
+        if (!locate.contains(position)) {
+          settled.chars.clear()
+          settled.wholeParagraph = false
         }
-        if (settled.has(target.charIndex)) return
-        if (followCaret(article, scroller, vertical, target)) {
+        const target = locate(position)
+        if (settled.wholeParagraph || settled.chars.has(target.charIndex)) return
+        const result = followCaret(article, scroller, vertical, target, measure)
+        if (result === 'paragraph') {
+          settled.wholeParagraph = true
+        } else if (result === 'character') {
           // 長時間の編集でも直近の1段落・最大64位置だけを保持する。
-          if (settled.size >= 64) settled.clear()
-          settled.add(target.charIndex)
+          if (settled.chars.size >= 64) settled.chars.clear()
+          settled.chars.add(target.charIndex)
         } else {
-          settled.clear()
+          settled.chars.clear()
         }
       })
     }
@@ -224,55 +239,88 @@ export const PreviewPane = memo(function PreviewPane({
   )
 })
 
+// ルビの多い段落では毎文字、先頭からすべてのテキストノードをたどると重い。
+// 現在の段落に限り直前のノードから前後に進む。座標そのものは保存しない。
+function createCharacterMeasurer() {
+  let walker: TreeWalker | undefined
+  let node: Node | null = null
+  let start = 0
+  return (paragraph: Element, index: number) => {
+    if (!walker || walker.root !== paragraph || !node) {
+      walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT, {
+        acceptNode: (item) =>
+          item.parentElement?.closest('rt, rp')
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_ACCEPT,
+      })
+      node = walker.nextNode()
+      start = 0
+    }
+    // 境界では従来どおり前のノードの末尾を測る。往復しても同じ文字を選ぶ。
+    while (node && index <= start && start > 0) {
+      node = walker.previousNode()
+      start -= node?.textContent?.length ?? 0
+    }
+    while (node) {
+      const length = node.textContent?.length ?? 0
+      if (index <= start + length) {
+        const range = document.createRange()
+        const offset = Math.max(0, Math.min(index - start, length - 1))
+        range.setStart(node, offset)
+        range.setEnd(node, Math.min(length, offset + 1))
+        return range.getBoundingClientRect()
+      }
+      start += length
+      node = walker.nextNode()
+    }
+    return paragraph.getBoundingClientRect()
+  }
+}
+
 // パーサの1行＝1段落。記法の記号・ルビの読みを除いてキャレットの表示位置を探す。
-// 既に中央またはスクロール端で動かせない場合だけ true を返す。
+// 追従が不要だと確認できた範囲を返す。スクロールした場合は再計測する。
 function followCaret(
   article: HTMLElement,
   scroller: HTMLElement,
   vertical: boolean,
   { blockIndex, charIndex }: { blockIndex: number; charIndex: number },
+  measure: ReturnType<typeof createCharacterMeasurer>,
 ) {
-  let remaining = charIndex
   const paragraph = article.children[blockIndex]
   if (!paragraph) return
-  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) =>
-      node.parentElement?.closest('rt, rp') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-  })
-  let node = walker.nextNode()
-  let rect: DOMRect | undefined
-  while (node) {
-    const length = node.textContent?.length ?? 0
-    if (remaining <= length) {
-      const range = document.createRange()
-      // 末尾でも直前の文字を測り、折返し・縦書きで空の Range に依存しない。
-      const start = Math.max(0, Math.min(remaining, length - 1))
-      range.setStart(node, start)
-      range.setEnd(node, Math.min(length, start + 1))
-      rect = range.getBoundingClientRect()
-      break
-    }
-    remaining -= length
-    node = walker.nextNode()
-  }
-  rect ??= paragraph.getBoundingClientRect()
-  if (rect.width === 0 && rect.height === 0) return
   const viewport = scroller.getBoundingClientRect()
-  const delta = vertical
-    ? (rect.left + rect.right - viewport.left - viewport.right) / 2
-    : (rect.top + rect.bottom - viewport.top - viewport.bottom) / 2
-  if (Math.abs(delta) < 1) return true
-  // vertical-rl は右端が 0、左へ進むほど負になる。端を超える書き込みも避ける。
   const current = vertical ? scroller.scrollLeft : scroller.scrollTop
   const limit = vertical
     ? scroller.clientWidth - scroller.scrollWidth
     : scroller.scrollHeight - scroller.clientHeight
+  // スクロール端で段落全体が中央より外側なら、段落内のどの文字に移動しても
+  // 表示位置は変わらない。中央をまたぐ長い段落は従来どおり文字単位で調べる。
+  const atStart = Math.abs(current) <= 1
+  const atEnd = Math.abs(current - limit) <= 1
+  if (atStart || atEnd) {
+    const bounds = paragraph.getBoundingClientRect()
+    const center = vertical
+      ? (viewport.left + viewport.right) / 2
+      : (viewport.top + viewport.bottom) / 2
+    if (
+      (bounds.width || bounds.height) &&
+      ((atStart && (vertical ? bounds.left >= center : bounds.bottom <= center)) ||
+        (atEnd && (vertical ? bounds.right <= center : bounds.top >= center)))
+    )
+      return 'paragraph'
+  }
+  const rect = measure(paragraph, charIndex)
+  if (rect.width === 0 && rect.height === 0) return
+  const delta = vertical
+    ? (rect.left + rect.right - viewport.left - viewport.right) / 2
+    : (rect.top + rect.bottom - viewport.top - viewport.bottom) / 2
+  if (Math.abs(delta) < 1) return 'character'
+  // vertical-rl は右端が 0、左へ進むほど負になる。端を超える書き込みも避ける。
   const next = vertical
     ? Math.max(limit, Math.min(0, current + delta))
     : Math.min(limit, Math.max(0, current + delta))
   // scrollWidth と clientWidth は別々に丸められるため、実際の端と 1px ずれることがある。
-  if (Math.abs(current - next) <= 1) return true
+  if (Math.abs(current - next) <= 1) return 'character'
   if (vertical) scroller.scrollLeft = next
   else scroller.scrollTop = next
-  return false
 }

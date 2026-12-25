@@ -393,7 +393,7 @@ test('横書きで参照を通過中は本文を再取得せず、プレビュ�
   }
   const { reads, measurements } = await counts.jsonValue()
   expect(reads).toBe(0)
-  expect(measurements).toBeLessThanOrEqual(1)
+  expect(measurements).toBe(0)
   await preview.evaluate(el => { el.scrollLeft = 0 })
   await frame()
   expect(await left()).toBe(0)
@@ -401,6 +401,35 @@ test('横書きで参照を通過中は本文を再取得せず、プレビュ�
   await expect.poll(left).toBeLessThan(-100)
   expect((await counts.jsonValue()).measurements).toBeGreaterThan(measurements)
   expect(await ta.evaluate(el => (el as HTMLTextAreaElement).selectionStart)).toBe(text.length - 9)
+})
+
+test('ルビの多い段落を前後に移動しても対象の文字へ追従し、段落の探索をやり直さない', async ({ page }) => {
+  const ta = await openWriter(page)
+  const middle = '｜山道《やまみち》を進む。'.repeat(180)
+  const text = '前。\n' + middle + '《《目印》》' + middle + '《《終点》》\n後。'
+  await ta.fill(text)
+  const preview = page.locator('article.preview')
+  const marks = preview.locator('em')
+  await expect(marks).toHaveCount(2)
+  await page.evaluate(() => document.fonts.ready.then(() => {}))
+  const walks = await preview.evaluateHandle(article => {
+    const counter = { n: 0 }
+    const create = document.createTreeWalker.bind(document)
+    document.createTreeWalker = (root, ...args) => {
+      if (article.contains(root)) counter.n++
+      return create(root, ...args)
+    }
+    return counter
+  })
+  for (const i of [0, 1, 0, 1]) {
+    await placeCaret(ta, text.indexOf(i === 0 ? '目印' : '終点') + 1)
+    await expect.poll(() => marks.nth(i).evaluate(el => {
+      const viewport = el.closest('article')!.getBoundingClientRect()
+      const rect = el.getBoundingClientRect()
+      return rect.left >= viewport.left && rect.right <= viewport.right
+    })).toBe(true)
+  }
+  expect((await walks.jsonValue()).n).toBe(1)
 })
 
 test('プレビューはホイールで横に読め、入力位置へ縦横とも追従する', async ({ page }) => {
