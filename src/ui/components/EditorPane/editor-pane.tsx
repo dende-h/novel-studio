@@ -187,9 +187,9 @@ export function EditorPane({
     [position],
   )
 
-  const updateSuggestions = (el: HTMLTextAreaElement, before: string) => {
+  const updateSuggestions = (el: HTMLTextAreaElement, text: string, before: string) => {
     if (composingRef.current || readOnly || (!glossary.length && !onCreateEntry)) return
-    const input = typedReference(el.value, el.selectionStart, before, suggest?.start)
+    const input = typedReference(text, el.selectionStart, before, suggest?.start)
     if (input) showSuggestions(el, input)
     else if (suggest) setSuggest(null)
   }
@@ -328,10 +328,13 @@ export function EditorPane({
     [applyNotation, vertical],
   )
 
+  // 選択だけの変化では textarea から原稿全体を読み直さない。入力・IME 確定・
+  // 外部からの書き込み時に、DOM に反映済みの本文だけを更新する。
+  const inputText = useRef(value)
   const notifyCaret = useCallback(
     (el: HTMLTextAreaElement, force = false) => {
       if (composingRef.current) return
-      const text = el.value
+      const text = inputText.current
       const offset = el.selectionStart
       const prev = lastCaretRef.current
       if (!force && prev?.value === text && prev.offset === offset) return
@@ -346,24 +349,18 @@ export function EditorPane({
   useLayoutEffect(() => {
     const el = taRef.current
     if (focusMode || !el || !onCaretChange) return
-    const notify = () => {
-      if (composingRef.current) return
-      const text = el.value
-      const offset = el.selectionStart
-      const prev = lastCaretRef.current
-      if (prev?.value === text && prev.offset === offset) return
-      lastCaretRef.current = { value: text, offset }
-      onCaretChange(text, offset)
-    }
+    const notify = () => notifyCaret(el)
     el.addEventListener('select', notify)
     return () => el.removeEventListener('select', notify)
-  }, [onCaretChange, focusMode])
+  }, [onCaretChange, focusMode, notifyCaret])
 
   // ブラウザ自身の編集は反映済み。話の切替・復元・記法挿入など外からの変更だけ
   // 選択位置の復元より前に書き込む。毎打鍵で defaultValue に原稿全体を複製しない。
   useLayoutEffect(() => {
     const el = taRef.current
-    if (el && el.value !== value) {
+    if (!el) return
+    inputText.current = value
+    if (el.value !== value) {
       el.value = value
       setSuggest(null)
     }
@@ -392,10 +389,8 @@ export function EditorPane({
     previousFocus.current = focusMode
     const el = taRef.current
     if (!leaving || !el || composingRef.current || !onCaretChange) return
-    const offset = el.selectionStart
-    lastCaretRef.current = { value: el.value, offset }
-    onCaretChange(el.value, offset)
-  }, [focusMode, onCaretChange])
+    notifyCaret(el, true)
+  }, [focusMode, onCaretChange, notifyCaret])
 
   useTypewriterScroll(taRef, {
     enabled: typewriter,
@@ -520,8 +515,10 @@ export function EditorPane({
         className="editor min-h-0 min-w-0 w-full flex-1 resize-none border-none bg-surface-container-lowest px-9 py-7 text-on-surface leading-[2.1] outline-none placeholder:text-on-surface-variant/40"
         readOnly={readOnly}
         onChange={(e) => {
-          updateSuggestions(e.currentTarget, value)
-          onChange(e.target.value)
+          const text = e.currentTarget.value
+          inputText.current = text
+          updateSuggestions(e.currentTarget, text, value)
+          onChange(text)
           notifyCaret(e.currentTarget)
         }}
         onPointerDown={() => {
@@ -557,7 +554,8 @@ export function EditorPane({
         }}
         onCompositionEnd={(e) => {
           composingRef.current = false
-          updateSuggestions(e.currentTarget, beforeComposition.current)
+          inputText.current = e.currentTarget.value
+          updateSuggestions(e.currentTarget, inputText.current, beforeComposition.current)
           beforeComposition.current = ''
           notifyCaret(e.currentTarget, true)
         }}

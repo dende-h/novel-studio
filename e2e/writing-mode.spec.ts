@@ -361,6 +361,48 @@ for (const direction of ['縦書き', '横書き'] as const) {
   })
 }
 
+test('横書きで参照を通過中は本文を再取得せず、プレビューの手動スクロール後だけ再追従する', async ({ page }) => {
+  const ta = await openWriter(page)
+  await page.getByRole('group', { name: '本文の組み方向' }).getByRole('button', { name: '横書き', exact: true }).click()
+  const preview = page.locator('article.preview')
+  const text = '雨が降っている。\n'.repeat(300) + '城の前で[[試験用の長い王都の門番長]]'
+  await ta.fill(text)
+  await ta.press('Control+End')
+  const left = () => preview.evaluate(el => el.scrollLeft)
+  const frame = () => page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  await expect.poll(left).toBeLessThan(-100)
+  await page.evaluate(() => document.fonts.ready.then(() => {}))
+  await frame()
+  const counts = await ta.evaluateHandle(el => {
+    const count = { reads: 0, measurements: 0 }
+    const value = Object.getOwnPropertyDescriptor(el, 'value') ?? Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!
+    Object.defineProperty(el, 'value', { ...value, get() {
+      count.reads++
+      return value.get!.call(this)
+    } })
+    const rect = Range.prototype.getBoundingClientRect
+    Range.prototype.getBoundingClientRect = function () {
+      if (this.startContainer.parentElement?.closest('article.preview')) count.measurements++
+      return rect.call(this)
+    }
+    return count
+  })
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press('ArrowLeft')
+    await frame()
+  }
+  const { reads, measurements } = await counts.jsonValue()
+  expect(reads).toBe(0)
+  expect(measurements).toBeLessThanOrEqual(1)
+  await preview.evaluate(el => { el.scrollLeft = 0 })
+  await frame()
+  expect(await left()).toBe(0)
+  await page.keyboard.press('ArrowLeft')
+  await expect.poll(left).toBeLessThan(-100)
+  expect((await counts.jsonValue()).measurements).toBeGreaterThan(measurements)
+  expect(await ta.evaluate(el => (el as HTMLTextAreaElement).selectionStart)).toBe(text.length - 9)
+})
+
 test('プレビューはホイールで横に読め、入力位置へ縦横とも追従する', async ({ page }) => {
   const ta = await openWriter(page)
   const text = Array.from({ length: 60 }, (_, i) => `段落${i}。${'漢字《かんじ》と《《強調》》の文章。'.repeat(i === 40 ? 80 : 12)}`).join('\n')

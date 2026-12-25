@@ -118,6 +118,25 @@ export const PreviewPane = memo(function PreviewPane({
     appliedRef.current = { mode: 'html', html: fullHtml, interactive: interactiveRefs }
   }, [html, htmlParts, interactiveRefs])
 
+  // 同じ表示位置を通り直すときに Range 計測を繰り返さない。手動スクロールでは
+  // キャッシュの破棄だけを行い、次に本文のカーソルが動くまで読み位置を保つ。
+  const settledRef = useRef(new Set<number>())
+  const canFollow = followActive && Boolean(getPosition)
+  useLayoutEffect(() => {
+    const scroller = vertical ? articleRef.current : containerRef.current
+    if (!scroller || !canFollow) return
+    const invalidate = () => settledRef.current.clear()
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(invalidate)
+    resize?.observe(scroller)
+    scroller.addEventListener('scroll', invalidate)
+    document.fonts?.addEventListener('loadingdone', invalidate)
+    return () => {
+      resize?.disconnect()
+      scroller.removeEventListener('scroll', invalidate)
+      document.fonts?.removeEventListener('loadingdone', invalidate)
+    }
+  }, [vertical, canFollow])
+
   // 打鍵・選択通知をフレーム内でまとめる。本文の反映待ちや非表示中は計測しない。
   const scheduleRef = useRef<(() => void) | null>(null)
   useImperativeHandle(ref, () => () => scheduleRef.current?.(), [])
@@ -127,13 +146,29 @@ export const PreviewPane = memo(function PreviewPane({
     const scroller = vertical ? article : containerRef.current
     if (!article || !scroller || !followActive || !getPosition) return
     const locate = createPreviewLocator()
+    const settled = settledRef.current
+    settled.clear()
+    let block = -1
     let frame: number | null = null
     const schedule = () => {
       if (frame !== null || !getPosition()) return
       frame = requestAnimationFrame(() => {
         frame = null
         const position = getPosition()
-        if (position) followCaret(article, scroller, vertical, locate(position))
+        if (!position) return
+        const target = locate(position)
+        if (block !== target.blockIndex) {
+          block = target.blockIndex
+          settled.clear()
+        }
+        if (settled.has(target.charIndex)) return
+        if (followCaret(article, scroller, vertical, target)) {
+          // 長時間の編集でも直近の1段落・最大64位置だけを保持する。
+          if (settled.size >= 64) settled.clear()
+          settled.add(target.charIndex)
+        } else {
+          settled.clear()
+        }
       })
     }
     scheduleRef.current = schedule
@@ -142,7 +177,7 @@ export const PreviewPane = memo(function PreviewPane({
       if (frame !== null) cancelAnimationFrame(frame)
       scheduleRef.current = null
     }
-  }, [html, htmlParts, getPosition, vertical, followActive])
+  }, [html, htmlParts, interactiveRefs, getPosition, vertical, followActive])
 
   // .ref のクリック／Enter・Space を name 付きで onRefClick へ委譲する（委譲先は article 固定）。
   useEffect(() => {
@@ -190,6 +225,7 @@ export const PreviewPane = memo(function PreviewPane({
 })
 
 // パーサの1行＝1段落。記法の記号・ルビの読みを除いてキャレットの表示位置を探す。
+// 既に中央またはスクロール端で動かせない場合だけ true を返す。
 function followCaret(
   article: HTMLElement,
   scroller: HTMLElement,
@@ -225,7 +261,18 @@ function followCaret(
   const delta = vertical
     ? (rect.left + rect.right - viewport.left - viewport.right) / 2
     : (rect.top + rect.bottom - viewport.top - viewport.bottom) / 2
-  if (Math.abs(delta) < 1) return
-  if (vertical) scroller.scrollLeft += delta
-  else scroller.scrollTop += delta
+  if (Math.abs(delta) < 1) return true
+  // vertical-rl は右端が 0、左へ進むほど負になる。端を超える書き込みも避ける。
+  const current = vertical ? scroller.scrollLeft : scroller.scrollTop
+  const limit = vertical
+    ? scroller.clientWidth - scroller.scrollWidth
+    : scroller.scrollHeight - scroller.clientHeight
+  const next = vertical
+    ? Math.max(limit, Math.min(0, current + delta))
+    : Math.min(limit, Math.max(0, current + delta))
+  // scrollWidth と clientWidth は別々に丸められるため、実際の端と 1px ずれることがある。
+  if (Math.abs(current - next) <= 1) return true
+  if (vertical) scroller.scrollLeft = next
+  else scroller.scrollTop = next
+  return false
 }
