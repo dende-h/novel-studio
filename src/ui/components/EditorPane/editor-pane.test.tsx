@@ -39,6 +39,47 @@ describe('EditorPane（Presentational）', () => {
     expect(props.onCaretChange).toHaveBeenLastCalledWith(props.value, 3)
   })
 
+  it('横書きの単独左右キーだけ移動前の処理を省き、移動後の位置を通知する', () => {
+    const onCaretChange = vi.fn()
+    const onKeyDown = vi.fn()
+    const view = (vertical = false) => (
+      <EditorPane
+        value="夜の街"
+        onChange={vi.fn()}
+        onCaretChange={onCaretChange}
+        vertical={vertical}
+      />
+    )
+    const { container, rerender } = render(view())
+    container.addEventListener('keydown', onKeyDown)
+    const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '本文' })
+    ta.focus()
+    expect(fireEvent.keyDown(ta, { key: 'ArrowLeft' })).toBe(true)
+    expect(onKeyDown).not.toHaveBeenCalled()
+    ta.setSelectionRange(2, 2)
+    fireEvent.keyUp(ta, { key: 'ArrowLeft' })
+    expect(onCaretChange).toHaveBeenLastCalledWith('夜の街', 2)
+    for (const flags of [
+      { shiftKey: true },
+      { ctrlKey: true },
+      { altKey: true },
+      { metaKey: true },
+      { repeat: true },
+      { keyCode: 229 },
+    ]) {
+      onKeyDown.mockClear()
+      fireEvent.keyDown(ta, { key: 'ArrowRight', ...flags })
+      expect(onKeyDown).toHaveBeenCalledOnce()
+    }
+    fireEvent.compositionStart(ta)
+    fireEvent.keyDown(ta, { key: 'ArrowRight' })
+    expect(onKeyDown).toHaveBeenCalledTimes(2)
+    fireEvent.compositionEnd(ta)
+    rerender(view(true))
+    fireEvent.keyDown(ta, { key: 'ArrowLeft' })
+    expect(onKeyDown).toHaveBeenCalledTimes(3)
+  })
+
   it('入力で onChange に新しい値を渡す', () => {
     const onChange = vi.fn()
     render(<EditorPane value="" onChange={onChange} />)

@@ -344,6 +344,33 @@ export function EditorPane({
     [onCaretChange, focusMode],
   )
 
+  // React は keydown と keyup の両方で選択範囲を読む。長文で負荷になるため、
+  // 本文の単発の左右移動は、移動前の keydown だけを textarea 内で完結させる。
+  // 既定動作と移動後の keyup / select は残す。長押しでは途中の位置も通知する。
+  const plainNavigation = !vertical && !readOnly && !scriptMode && !suggest
+  useLayoutEffect(() => {
+    const el = taRef.current
+    if (!el || !plainNavigation) return
+    const handleArrow = (event: KeyboardEvent) => {
+      if (
+        (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+        !event.repeat &&
+        !event.shiftKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.defaultPrevented &&
+        !composingRef.current &&
+        !event.isComposing &&
+        event.keyCode !== 229
+      ) {
+        event.stopPropagation()
+      }
+    }
+    el.addEventListener('keydown', handleArrow)
+    return () => el.removeEventListener('keydown', handleArrow)
+  }, [plainNavigation])
+
   // setSelectionRange（記法挿入・検索からの移動）も拾う。React の onSelect は
   // ネイティブ select イベントだけでは発火しないため、同じ textarea で購読する。
   useLayoutEffect(() => {
