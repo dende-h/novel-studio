@@ -72,6 +72,12 @@ export interface EditorState {
   profileAccountId: string | undefined
 }
 
+export interface SearchReplacementChange {
+  episodeId: string
+  before: string
+  after: string
+}
+
 export interface EditorStore {
   getSearchSources(): SearchSource[]
   replaceWorkMatches(input: {
@@ -81,6 +87,10 @@ export interface EditorStore {
     replacement: string
     target: SearchMatch | 'all'
   }): Promise<{ count: number; committed: boolean; warning?: string }>
+  restoreWorkReplacements(input: {
+    workId: string
+    changes: readonly SearchReplacementChange[]
+  }): Promise<{ committed: boolean; warning?: string }>
   navigateWorkMatch(input: {
     workId: string
     sources: readonly SearchSource[]
@@ -477,6 +487,55 @@ export function createEditorStore({
           count,
           committed: true,
           warning: '置換は保存しました。履歴や一覧の表示を更新できませんでした',
+        }
+      }
+    },
+    async restoreWorkReplacements(input) {
+      await assertFresh(input.workId)
+      if (!input.changes.length || !state.work) return { committed: false }
+      const old = state.work
+      const changeMap = new Map(input.changes.map((c) => [c.episodeId, c]))
+      for (const change of input.changes) {
+        const ep = old.episodes.find((e) => e.id === change.episodeId)
+        if (!ep) throw new Error('本文が変わったため元に戻せませんでした')
+        const currentText =
+          ep.id === state.currentEpisodeId ? state.draft : blocksToNotation(ep.blocks)
+        if (
+          currentText !== change.after &&
+          blocksToNotation(parseEpisodeBody(currentText)) !==
+            blocksToNotation(parseEpisodeBody(change.after))
+        ) {
+          throw new Error('本文が変わったため元に戻せませんでした')
+        }
+      }
+      const restored: Work = {
+        ...old,
+        updatedAt: Math.max(now(), (old.updatedAt ?? 0) + 1),
+        episodes: old.episodes.map((e) => {
+          const change = changeMap.get(e.id)
+          return change
+            ? { ...e, blocks: reconcileBlockIds(e.blocks, parseEpisodeBody(change.before)) }
+            : e
+        }),
+      }
+      await repo.saveWork(restored)
+      emitPersist()
+      const currentChange = state.currentEpisodeId
+        ? changeMap.get(state.currentEpisodeId)
+        : undefined
+      set(
+        currentChange
+          ? { work: restored, draft: currentChange.before, dirty: false, status: 'saved' }
+          : { work: restored },
+      )
+      try {
+        await activityRepo.record(countWorkChars(restored) - countWorkChars(old), now())
+        await refreshList()
+        return { committed: true }
+      } catch {
+        return {
+          committed: true,
+          warning: '元に戻して保存しました。履歴や一覧の表示を更新できませんでした',
         }
       }
     },
@@ -1204,6 +1263,7 @@ export function createEditorStore({
     'renameGlossaryEntry',
     'deleteGlossaryEntry',
     'replaceWorkMatches',
+    'restoreWorkReplacements',
     'navigateWorkMatch',
   ] as const
   for (const name of serialized) {
@@ -1215,7 +1275,9 @@ export function createEditorStore({
           return Promise.reject(new Error('処理が終わるまでお待ちください'))
         }
         const operation =
-          name === 'replaceWorkMatches' || name === 'applyImportedBody'
+          name === 'replaceWorkMatches' ||
+          name === 'restoreWorkReplacements' ||
+          name === 'applyImportedBody'
             ? 'replacing'
             : name === 'navigateWorkMatch'
               ? 'navigating'

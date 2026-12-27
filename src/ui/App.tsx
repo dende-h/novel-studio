@@ -1312,13 +1312,16 @@ const Writer = memo(function Writer({
                   {replaceOpen && panelDraft !== null ? (
                     <div hidden={focusMode} className={focusMode ? 'hidden' : 'contents'}>
                       <WorkSearchPanel
+                        key={work?.id ?? 'none'}
                         sources={searchSources}
+                        episodeId={episode.id}
                         busy={state.workOperation !== 'idle'}
                         value={panelDraft}
                         onApply={async (next, count, keepOpen = false) => {
                           if (keepOpen) store.setDraft(next)
                           else if (work) {
                             // 全置換も本文の取り込みと同じく、退避成功後に書き換える。
+                            // モーダルを閉じるまで Undo できるよう開いたままにする。
                             try {
                               await store.applyImportedBody({
                                 workId: work.id,
@@ -1326,17 +1329,23 @@ const Writer = memo(function Writer({
                                 expected: panelDraft,
                                 body: next,
                               })
-                              setReplaceOpen(false)
                             } catch {
                               show('一括置換できませんでした。本文を確認してもう一度お試しください')
-                              return
+                              return false
                             }
                           }
                           show(`${count}件を置換しました`)
+                          return true
+                        }}
+                        onJump={(match) => {
+                          setPane('editor')
+                          requestAnimationFrame(() =>
+                            editorRef.current?.selectRange(match.start, match.end),
+                          )
                         }}
                         onClose={closeSearch}
                         onReplace={async (sources, query, replacement, target) => {
-                          if (!work) return
+                          if (!work) return false
                           const result = await store.replaceWorkMatches({
                             workId: work.id,
                             sources,
@@ -1346,6 +1355,29 @@ const Writer = memo(function Writer({
                           })
                           if (result.committed)
                             show(result.warning ?? `${result.count}件を置換しました`)
+                          return result.committed
+                        }}
+                        onUndo={async (entry) => {
+                          if (!work) return false
+                          if (
+                            entry.mode === 'draft' &&
+                            entry.changes.length === 1 &&
+                            entry.changes[0]?.episodeId === episode.id
+                          ) {
+                            const [change] = entry.changes
+                            if (store.getSnapshot().draft !== change.after) {
+                              throw new Error('本文が変わったため元に戻せませんでした')
+                            }
+                            store.setDraft(change.before)
+                            show('置換を元に戻しました')
+                            return true
+                          }
+                          const result = await store.restoreWorkReplacements({
+                            workId: work.id,
+                            changes: entry.changes,
+                          })
+                          if (result.committed) show(result.warning ?? '置換を元に戻しました')
+                          return result.committed
                         }}
                         onNavigate={async (sources, query, match) => {
                           if (!work) return
@@ -1356,7 +1388,6 @@ const Writer = memo(function Writer({
                             match,
                           })
                           setPane('editor')
-                          if (narrow) setReplaceOpen(false)
                           requestAnimationFrame(() =>
                             editorRef.current?.selectRange(range.start, range.end),
                           )

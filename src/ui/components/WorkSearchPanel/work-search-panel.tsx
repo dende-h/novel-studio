@@ -1,32 +1,52 @@
-import { useEffect, useId, useMemo, useState } from 'react'
-import { type SearchMatch, type SearchSource, searchWork } from '@/core/search/workSearch'
+import { Undo2 } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  planReplacement,
+  type SearchMatch,
+  type SearchSource,
+  searchWork,
+} from '@/core/search/workSearch'
+import { cn } from '@/lib/utils'
 import { ConfirmDialog } from '@/ui/components/ConfirmDialog/confirm-dialog'
 import { ReplacePanel } from '@/ui/components/EditorPane/replace-panel'
 import { Button } from '@/ui/components/ui/button'
 import { Input } from '@/ui/components/ui/input'
+import type { SearchReplacementChange } from '@/ui/store/editorStore'
+
+export interface SearchUndoEntry {
+  mode: 'draft' | 'persisted'
+  count: number
+  changes: SearchReplacementChange[]
+}
 
 interface Props {
   sources: readonly SearchSource[]
+  episodeId?: string
   value: string
   busy: boolean
-  onApply: (next: string, count: number, keepOpen?: boolean) => void
+  onApply: (next: string, count: number, keepOpen?: boolean) => unknown
+  onJump?: (match: SearchMatch) => void
   onNavigate: (sources: readonly SearchSource[], query: string, match: SearchMatch) => Promise<void>
   onReplace: (
     sources: readonly SearchSource[],
     query: string,
     replacement: string,
     target: SearchMatch | 'all',
-  ) => Promise<void>
+  ) => Promise<unknown>
+  onUndo?: (entry: SearchUndoEntry) => unknown
   onClose: () => void
 }
 
 export function WorkSearchPanel({
   sources,
+  episodeId = 'current',
   value,
   busy,
   onApply,
+  onJump,
   onNavigate,
   onReplace,
+  onUndo,
   onClose,
 }: Props) {
   const titleId = useId()
@@ -40,13 +60,19 @@ export function WorkSearchPanel({
     matches: SearchMatch[]
   } | null>(null)
   const [visible, setVisible] = useState(100)
+  const [selectedIndex, setSelectedIndex] = useState(0)
+  const [undoStack, setUndoStack] = useState<SearchUndoEntry[]>([])
   const [error, setError] = useState('')
   const [confirmation, setConfirmation] = useState<typeof result>(null)
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const pendingFocusRef = useRef<number | null>(null)
   const sourceKey = JSON.stringify(sources)
   const currentKey = result ? JSON.stringify(result.sources) : null
   const stale = !result || result.query !== query || sourceKey !== currentKey || composing
   const matches = result?.matches ?? []
   const replaceable = matches.filter((match) => !match.isReference)
+  const activeIndex = matches.length === 0 ? -1 : Math.min(selectedIndex, matches.length - 1)
+  const selectedMatch = activeIndex >= 0 ? (matches[activeIndex] ?? null) : null
   const titles = useMemo(() => new Map(sources.map((s) => [s.episodeId, s.title])), [sources])
   const canReplace =
     !busy &&
@@ -54,6 +80,7 @@ export function WorkSearchPanel({
     replaceable.length > 0 &&
     query !== replacement &&
     !/[\r\n]/.test(query + replacement)
+  const canReplaceSelected = canReplace && selectedMatch !== null && !selectedMatch.isReference
 
   useEffect(() => {
     if (composing) return
@@ -64,19 +91,97 @@ export function WorkSearchPanel({
     return () => clearTimeout(timer)
   }, [sources, query, composing])
 
-  const perform = async (operation: () => Promise<void>, navigating = false) => {
+  useEffect(() => {
+    const index = pendingFocusRef.current
+    if (index === null || index >= visible) return
+    pendingFocusRef.current = null
+    const el = itemRefs.current[index]
+    el?.focus()
+    if (typeof el?.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
+  }, [visible])
+
+  const focusMatch = (index: number) => {
+    setSelectedIndex(index)
+    if (index >= visible) {
+      pendingFocusRef.current = index
+      setVisible((n) => Math.max(n + 100, index + 1))
+      return
+    }
+    const el = itemRefs.current[index]
+    el?.focus()
+    if (typeof el?.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
+  }
+
+  const perform = async (
+    operation: () => Promise<void>,
+    mode: 'replace' | 'navigate' | 'undo' = 'replace',
+  ) => {
     setError('')
     try {
       await operation()
     } catch (e) {
       const message = e instanceof Error ? e.message : ''
       setError(
-        message === '本文が変わりました。検索し直してください'
+        message === '本文が変わりました。検索し直してください' ||
+          message === '本文が変わったため元に戻せませんでした'
           ? message
-          : navigating
+          : mode === 'navigate'
             ? '保存できませんでした。本文を確認して、もう一度お試しください'
-            : '置換できませんでした。本文は変更していません。もう一度お試しください',
+            : mode === 'undo'
+              ? '元に戻せませんでした。本文を確認して、もう一度お試しください'
+              : '置換できませんでした。本文は変更していません。もう一度お試しください',
       )
+    }
+  }
+
+  const runWorkReplace = (
+    targetResult: NonNullable<typeof result>,
+    target: SearchMatch | 'all',
+  ) => {
+    void perform(async () => {
+      const plans = planReplacement(targetResult.sources, targetResult.query, replacement, target)
+      const ok = await onReplace(targetResult.sources, targetResult.query, replacement, target)
+      if (ok === false || plans.length === 0) return
+      setUndoStack((prev) => [
+        ...prev,
+        {
+          mode: 'persisted',
+          count: plans.reduce((n, p) => n + p.count, 0),
+          changes: plans.map((p) => ({
+            episodeId: p.episodeId,
+            before: p.before,
+            after: p.after,
+          })),
+        },
+      ])
+    }, 'replace')
+  }
+
+  const handleUndo = () => {
+    const entry = undoStack.at(-1)
+    if (!entry || busy) return
+    void perform(async () => {
+      if (onUndo) {
+        const ok = await onUndo(entry)
+        if (ok === false) return
+      } else if (entry.mode === 'draft' && entry.changes.length === 1 && entry.changes[0]) {
+        const ok = await onApply(entry.changes[0].before, entry.count, true)
+        if (ok === false) return
+      }
+      setUndoStack((prev) => prev.slice(0, -1))
+    }, 'undo')
+  }
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (
+      e.key === 'ArrowDown' &&
+      !composing &&
+      !e.nativeEvent.isComposing &&
+      !stale &&
+      matches.length > 0
+    ) {
+      e.preventDefault()
+      focusMatch(Math.max(0, activeIndex))
     }
   }
 
@@ -118,8 +223,33 @@ export function WorkSearchPanel({
           作品全体
         </Button>
       </fieldset>
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : null}
       {scope === 'episode' ? (
-        <ReplacePanel embedded value={value} onApply={onApply} onClose={onClose} disabled={busy} />
+        <ReplacePanel
+          embedded
+          value={value}
+          onApply={onApply}
+          onJump={onJump}
+          onRecordUndo={(entry) => {
+            setError('')
+            setUndoStack((prev) => [
+              ...prev,
+              {
+                mode: entry.mode,
+                count: entry.count,
+                changes: [{ episodeId, before: entry.before, after: entry.after }],
+              },
+            ])
+          }}
+          canUndo={undoStack.length > 0}
+          onUndo={handleUndo}
+          onClose={onClose}
+          disabled={busy}
+        />
       ) : (
         <>
           <Input
@@ -128,9 +258,13 @@ export function WorkSearchPanel({
             value={query}
             disabled={busy}
             className="min-h-11"
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setSelectedIndex(0)
+            }}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
+            onKeyDown={handleInputKeyDown}
           />
           <Input
             aria-label="置換後の語"
@@ -139,6 +273,9 @@ export function WorkSearchPanel({
             disabled={busy}
             className="min-h-11"
             onChange={(e) => setReplacement(e.target.value)}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
+            onKeyDown={handleInputKeyDown}
           />
           <p className="text-xs text-on-surface-variant">ルビや参照の記法も検索します</p>
           <p className="text-xs text-on-surface-variant">用語集の参照は置換しません</p>
@@ -158,70 +295,108 @@ export function WorkSearchPanel({
           {!stale && matches.some((match) => match.isReference) ? (
             <p className="text-xs text-on-surface-variant">{replaceable.length}件を置換できます</p>
           ) : null}
-          {error ? (
-            <p role="alert" className="text-xs text-destructive">
-              {error}
-            </p>
-          ) : null}
           <p className="text-xs text-on-surface-variant">空行も1段落として数えます</p>
-          <div className="min-h-0 overflow-y-auto">
-            {matches.slice(0, visible).map((match) => (
-              <div
-                key={`${match.episodeId}-${match.start}`}
-                className="border-outline-variant/30 border-b py-2"
-              >
-                <button
-                  type="button"
-                  disabled={busy || stale}
-                  className="w-full py-1 text-left text-xs disabled:opacity-50"
-                  onClick={() => {
-                    if (result)
-                      void perform(() => onNavigate(result.sources, result.query, match), true)
-                  }}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {matches.slice(0, visible).map((match, index) => {
+              const selected = index === activeIndex
+              return (
+                <div
+                  key={`${match.episodeId}-${match.start}`}
+                  className="border-outline-variant/30 border-b py-1"
                 >
-                  <span className="block font-medium">
-                    {titles.get(match.episodeId)}・{match.line}段落目
-                  </span>
-                  <span className="block break-all">
-                    {match.excerpt.slice(0, match.excerptMatchStart)}
-                    <mark>
-                      {match.excerpt.slice(match.excerptMatchStart, match.excerptMatchEnd)}
-                    </mark>
-                    {match.excerpt.slice(match.excerptMatchEnd)}
-                  </span>
-                </button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={!canReplace || match.isReference}
-                  onClick={() => {
-                    if (result)
-                      void perform(() =>
-                        onReplace(result.sources, result.query, replacement, match),
-                      )
-                  }}
-                >
-                  この1件を置換
-                </Button>
-                {match.isReference ? (
-                  <p className="text-xs text-on-surface-variant">用語集の参照・置換対象外</p>
-                ) : null}
-              </div>
-            ))}
+                  <button
+                    ref={(el) => {
+                      itemRefs.current[index] = el
+                    }}
+                    type="button"
+                    disabled={busy || stale}
+                    aria-current={selected ? 'true' : undefined}
+                    data-search-match=""
+                    data-selected={selected ? 'true' : undefined}
+                    className={cn(
+                      'w-full rounded-md px-2 py-1.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:opacity-50',
+                      selected
+                        ? 'bg-primary/10 ring-1 ring-primary/40 ring-inset'
+                        : 'hover:bg-surface-container-low',
+                    )}
+                    onFocus={() => setSelectedIndex(index)}
+                    onClick={() => {
+                      setSelectedIndex(index)
+                      if (result)
+                        void perform(
+                          () => onNavigate(result.sources, result.query, match),
+                          'navigate',
+                        )
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowDown') {
+                        e.preventDefault()
+                        if (index < matches.length - 1) focusMatch(index + 1)
+                      } else if (e.key === 'ArrowUp') {
+                        e.preventDefault()
+                        if (index > 0) focusMatch(index - 1)
+                      }
+                    }}
+                  >
+                    <span className="block font-medium">
+                      {titles.get(match.episodeId)}・{match.line}段落目
+                    </span>
+                    <span className="block break-all">
+                      {match.excerpt.slice(0, match.excerptMatchStart)}
+                      <mark>
+                        {match.excerpt.slice(match.excerptMatchStart, match.excerptMatchEnd)}
+                      </mark>
+                      {match.excerpt.slice(match.excerptMatchEnd)}
+                    </span>
+                    {match.isReference ? (
+                      <span className="mt-0.5 block text-xs text-on-surface-variant">
+                        用語集の参照・置換対象外
+                      </span>
+                    ) : null}
+                  </button>
+                </div>
+              )
+            })}
             {matches.length > visible ? (
               <Button variant="ghost" size="sm" onClick={() => setVisible((n) => n + 100)}>
                 さらに表示
               </Button>
             ) : null}
           </div>
-          <Button
-            size="sm"
-            className="shrink-0"
-            disabled={!canReplace}
-            onClick={() => setConfirmation(result)}
-          >
-            すべて置換
-          </Button>
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            {undoStack.length > 0 ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="mr-auto gap-1"
+                disabled={busy}
+                onClick={handleUndo}
+              >
+                <Undo2 className="size-3.5" aria-hidden="true" />
+                元に戻す
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!canReplaceSelected}
+              onClick={() => {
+                if (result && selectedMatch) runWorkReplace(result, selectedMatch)
+              }}
+            >
+              この1件を置換
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!canReplace}
+              onClick={() => setConfirmation(result)}
+            >
+              すべて置換
+            </Button>
+          </div>
         </>
       )}
       <ConfirmDialog
@@ -243,10 +418,7 @@ export function WorkSearchPanel({
           </>
         }
         onConfirm={() => {
-          if (confirmation)
-            void perform(() =>
-              onReplace(confirmation.sources, confirmation.query, replacement, 'all'),
-            )
+          if (confirmation) runWorkReplace(confirmation, 'all')
         }}
       />
     </section>

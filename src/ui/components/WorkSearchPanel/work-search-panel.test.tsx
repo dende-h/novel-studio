@@ -10,20 +10,25 @@ const sources: [
   { episodeId: 'two', title: '第二話', text: '猫' },
 ]
 const setup = (textSources: import('@/core/search/workSearch').SearchSource[] = sources) => {
-  const onReplace = vi.fn().mockResolvedValue(undefined)
+  const onReplace = vi.fn().mockResolvedValue(true)
   const onNavigate = vi.fn().mockResolvedValue(undefined)
-  const onApply = vi.fn()
+  const onJump = vi.fn()
+  const onApply = vi.fn().mockReturnValue(true)
+  const onUndo = vi.fn().mockResolvedValue(true)
   const props = {
     sources: textSources,
+    episodeId: 'one',
     value: '猫と猫',
     busy: false,
     onApply,
+    onJump,
     onReplace,
     onNavigate,
+    onUndo,
     onClose: vi.fn(),
   }
   const view = render(<WorkSearchPanel {...props} />)
-  return { ...view, props, onReplace, onNavigate, onApply }
+  return { ...view, props, onReplace, onNavigate, onJump, onApply, onUndo }
 }
 const search = async () => {
   fireEvent.click(screen.getByRole('button', { name: '作品全体' }))
@@ -33,15 +38,83 @@ const search = async () => {
 }
 
 describe('WorkSearchPanel', () => {
-  it('この話は従来どおり下書きへ即時適用する', () => {
-    const { onApply } = setup()
+  it('この話は下書きへ即時適用し、フッターの元に戻すで全置換を戻せる', async () => {
+    const { onApply, onUndo, props } = setup()
     fireEvent.change(screen.getByLabelText('検索する語'), { target: { value: '猫' } })
     fireEvent.change(screen.getByLabelText('置換後の語'), { target: { value: '$&' } })
     fireEvent.click(screen.getByRole('button', { name: 'すべて置換' }))
     expect(onApply).toHaveBeenCalledWith('$&と$&', 2)
+    expect(props.onClose).not.toHaveBeenCalled()
+    const undo = screen.getByRole('button', { name: '元に戻す' })
+    fireEvent.click(undo)
+    await waitFor(() =>
+      expect(onUndo).toHaveBeenCalledWith({
+        mode: 'persisted',
+        count: 2,
+        changes: [{ episodeId: 'one', before: '猫と猫', after: '$&と$&' }],
+      }),
+    )
+    await waitFor(() => expect(screen.queryByRole('button', { name: '元に戻す' })).toBeNull())
   })
-  it('全話結果から移動と1件置換をそれぞれ操作する', async () => {
-    const { onReplace, onNavigate } = setup()
+  it('この話の結果をクリックするとカーソル移動し、Tab/矢印で選んで1件置換・Undoできる', async () => {
+    const { onJump, onApply, onUndo, props, rerender } = setup()
+    fireEvent.change(screen.getByLabelText('検索する語'), { target: { value: '猫' } })
+    fireEvent.change(screen.getByLabelText('置換後の語'), { target: { value: '犬' } })
+    const items = screen.getAllByRole('button', { name: /1段落目/ })
+    expect(items).toHaveLength(2)
+    expect(items[0]).toHaveAttribute('data-selected', 'true')
+
+    // 矢印キーで2件目を選び、クリックでカーソルを飛ばす（モーダルは閉じない）
+    fireEvent.keyDown(items[0] as HTMLElement, { key: 'ArrowDown' })
+    expect(items[1]).toHaveAttribute('data-selected', 'true')
+    fireEvent.click(items[1] as HTMLElement)
+    expect(onJump).toHaveBeenCalledWith(expect.objectContaining({ start: 2, end: 3 }))
+    expect(props.onClose).not.toHaveBeenCalled()
+
+    // フッターの「この1件を置換」は選んでいる2件目を置換する
+    expect(screen.getAllByRole('button', { name: 'この1件を置換' })).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'この1件を置換' }))
+    expect(onApply).toHaveBeenLastCalledWith('猫と犬', 1, true)
+    expect(props.onClose).not.toHaveBeenCalled()
+
+    rerender(<WorkSearchPanel {...props} value="猫と犬" />)
+    expect(screen.getByLabelText('検索する語')).toHaveValue('猫')
+    expect(screen.getByLabelText('置換後の語')).toHaveValue('犬')
+    expect(screen.getAllByRole('button', { name: /1段落目/ })).toHaveLength(1)
+
+    // 残りの1件も置換すると、2回連続で Undo できる
+    fireEvent.click(screen.getByRole('button', { name: 'この1件を置換' }))
+    expect(onApply).toHaveBeenLastCalledWith('犬と犬', 1, true)
+
+    fireEvent.click(screen.getByRole('button', { name: '元に戻す' }))
+    await waitFor(() =>
+      expect(onUndo).toHaveBeenNthCalledWith(1, {
+        mode: 'draft',
+        count: 1,
+        changes: [{ episodeId: 'one', before: '猫と犬', after: '犬と犬' }],
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: '元に戻す' }))
+    await waitFor(() =>
+      expect(onUndo).toHaveBeenNthCalledWith(2, {
+        mode: 'draft',
+        count: 1,
+        changes: [{ episodeId: 'one', before: '猫と猫', after: '猫と犬' }],
+      }),
+    )
+    await waitFor(() => expect(screen.queryByRole('button', { name: '元に戻す' })).toBeNull())
+  })
+  it('フォーカス移動（Tab相当）と矢印キーで検索結果を選べる', () => {
+    setup()
+    fireEvent.change(screen.getByLabelText('検索する語'), { target: { value: '猫' } })
+    const items = screen.getAllByRole('button', { name: /1段落目/ })
+    fireEvent.focus(items[1] as HTMLElement)
+    expect(items[1]).toHaveAttribute('data-selected', 'true')
+    fireEvent.keyDown(items[1] as HTMLElement, { key: 'ArrowUp' })
+    expect(items[0]).toHaveAttribute('data-selected', 'true')
+  })
+  it('全話結果から移動と選択中の1件置換・Undoをそれぞれ操作する', async () => {
+    const { onReplace, onNavigate, onUndo } = setup()
     await search()
     fireEvent.click(screen.getByRole('button', { name: /第二話・1段落目/ }))
     await waitFor(() =>
@@ -51,7 +124,10 @@ describe('WorkSearchPanel', () => {
         expect.objectContaining({ episodeId: 'two', start: 0 }),
       ),
     )
-    fireEvent.click(screen.getAllByRole('button', { name: 'この1件を置換' })[1] as HTMLElement)
+    // 第一話の2件目を選んでフッターの「この1件を置換」を押す
+    const firstEpItems = screen.getAllByRole('button', { name: /第一話・1段落目/ })
+    fireEvent.focus(firstEpItems[1] as HTMLElement)
+    fireEvent.click(screen.getByRole('button', { name: 'この1件を置換' }))
     await waitFor(() =>
       expect(onReplace).toHaveBeenCalledWith(
         sources,
@@ -60,26 +136,46 @@ describe('WorkSearchPanel', () => {
         expect.objectContaining({ episodeId: 'one', start: 2 }),
       ),
     )
+    const undo = await screen.findByRole('button', { name: '元に戻す' })
+    fireEvent.click(undo)
+    await waitFor(() =>
+      expect(onUndo).toHaveBeenCalledWith({
+        mode: 'persisted',
+        count: 1,
+        changes: [{ episodeId: 'one', before: '猫と猫', after: '猫と犬' }],
+      }),
+    )
   })
-  it('全置換は確認し、キャンセルでは何も保存しない', async () => {
-    const { onReplace } = setup()
+  it('全置換は確認し、キャンセルでは何も保存せず、確定後はすべて元に戻せる', async () => {
+    const { onReplace, onUndo } = setup()
     await search()
     fireEvent.click(screen.getByRole('button', { name: 'すべて置換' }))
     expect(screen.getByText('3件を置換しますか？')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'キャンセル' }))
     expect(onReplace).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: '元に戻す' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'すべて置換' }))
     fireEvent.click(screen.getByRole('button', { name: /^置換$/ }))
     await waitFor(() => expect(onReplace).toHaveBeenCalledWith(sources, '猫', '犬', 'all'))
+    const undo = await screen.findByRole('button', { name: '元に戻す' })
+    fireEvent.click(undo)
+    await waitFor(() =>
+      expect(onUndo).toHaveBeenCalledWith({
+        mode: 'persisted',
+        count: 3,
+        changes: [
+          { episodeId: 'one', before: '猫と猫', after: '犬と犬' },
+          { episodeId: 'two', before: '猫', after: '犬' },
+        ],
+      }),
+    )
   })
   it('検索元更新後のdebounce中は古い結果を操作できない', async () => {
     const { rerender, props } = setup()
     await search()
     rerender(<WorkSearchPanel {...props} sources={[{ ...sources[0], text: '犬' }]} />)
     expect(screen.getByRole('button', { name: 'すべて置換' })).toBeDisabled()
-    expect(
-      screen.getAllByRole('button', { name: 'この1件を置換' })[0] as HTMLElement,
-    ).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'この1件を置換' })).toBeDisabled()
     await screen.findByText('見つかりませんでした')
   })
   it('IME中は検索せず確定後に件数を表示する', async () => {
@@ -100,16 +196,17 @@ describe('WorkSearchPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '作品全体' }))
     fireEvent.change(screen.getByLabelText('検索する語'), { target: { value: '猫' } })
     await screen.findByText('201件・1話')
-    expect(screen.getAllByRole('button', { name: 'この1件を置換' })).toHaveLength(100)
+    expect(screen.getAllByRole('button', { name: /第一話・1段落目/ })).toHaveLength(100)
     fireEvent.click(screen.getByRole('button', { name: 'さらに表示' }))
-    expect(screen.getAllByRole('button', { name: 'この1件を置換' })).toHaveLength(200)
+    expect(screen.getAllByRole('button', { name: /第一話・1段落目/ })).toHaveLength(200)
   })
   it('保存失敗を表示し同じ語と処理中の置換を止める', async () => {
     const { onReplace, props, rerender } = setup()
     onReplace.mockRejectedValue(new Error('本文は変更していません。もう一度お試しください'))
     await search()
-    fireEvent.click(screen.getAllByRole('button', { name: 'この1件を置換' })[0] as HTMLElement)
+    fireEvent.click(screen.getByRole('button', { name: 'この1件を置換' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('本文は変更していません')
+    expect(screen.queryByRole('button', { name: '元に戻す' })).toBeNull()
     fireEvent.change(screen.getByLabelText('置換後の語'), { target: { value: '猫' } })
     expect(screen.getByRole('button', { name: 'すべて置換' })).toBeDisabled()
     rerender(<WorkSearchPanel {...props} busy />)
@@ -123,11 +220,15 @@ describe('WorkSearchPanel', () => {
     await search()
     expect(screen.getAllByText('用語集の参照・置換対象外')).toHaveLength(2)
     expect(screen.getByText('1件を置換できます')).toBeInTheDocument()
-    const buttons = screen.getAllByRole('button', { name: 'この1件を置換' })
-    expect(buttons[0]).toBeEnabled()
-    expect(buttons[1]).toBeDisabled()
-    expect(buttons[2]).toBeDisabled()
+    const oneButton = screen.getByRole('button', { name: 'この1件を置換' })
+    // 先頭は通常本文なので1件置換できる
+    expect(oneButton).toBeEnabled()
+    // 参照の結果を選ぶと1件置換が無効になり、移動はできる
+    const refItems = screen.getAllByRole('button', { name: /用語集の参照・置換対象外/ })
+    fireEvent.focus(refItems[0] as HTMLElement)
+    expect(oneButton).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: /第二話・1段落目/ }))
+    expect(oneButton).toBeDisabled()
     await waitFor(() =>
       expect(onNavigate).toHaveBeenCalledWith(
         expect.any(Array),
@@ -158,30 +259,21 @@ describe('WorkSearchPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'すべて置換' }))
     expect(onApply).toHaveBeenCalledWith('猫] [[猫]]', 1)
   })
-  it('この話の選んだ一致だけを置換し、パネルと入力を保って次を選べる', () => {
-    const { onApply, props, rerender } = setup()
-    fireEvent.change(screen.getByLabelText('検索する語'), { target: { value: '猫' } })
-    fireEvent.change(screen.getByLabelText('置換後の語'), { target: { value: '犬' } })
-    fireEvent.click(screen.getAllByRole('button', { name: 'この1件を置換' })[1] as HTMLElement)
-    expect(onApply).toHaveBeenLastCalledWith('猫と犬', 1, true)
-    expect(props.onClose).not.toHaveBeenCalled()
-    rerender(<WorkSearchPanel {...props} value="猫と犬" />)
-    expect(screen.getByLabelText('検索する語')).toHaveValue('猫')
-    expect(screen.getByLabelText('置換後の語')).toHaveValue('犬')
-    expect(screen.getAllByRole('button', { name: 'この1件を置換' })).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: 'この1件を置換' }))
-    expect(onApply).toHaveBeenLastCalledWith('犬と犬', 1, true)
-  })
   it('この話の個別結果も参照・同じ語・処理中は置換できない', () => {
     const { props, rerender } = setup()
     rerender(<WorkSearchPanel {...props} value="猫 [[猫]]" />)
     fireEvent.change(screen.getByLabelText('検索する語'), { target: { value: '猫' } })
     fireEvent.change(screen.getByLabelText('置換後の語'), { target: { value: '犬' } })
-    expect(screen.getAllByRole('button', { name: 'この1件を置換' })[0]).toBeEnabled()
-    expect(screen.getAllByRole('button', { name: 'この1件を置換' })[1]).toBeDisabled()
+    const items = screen.getAllByRole('button', { name: /1段落目/ })
+    const oneButton = screen.getByRole('button', { name: 'この1件を置換' })
+    expect(oneButton).toBeEnabled()
+    fireEvent.focus(items[1] as HTMLElement)
+    expect(oneButton).toBeDisabled()
+    fireEvent.focus(items[0] as HTMLElement)
+    expect(oneButton).toBeEnabled()
     fireEvent.change(screen.getByLabelText('置換後の語'), { target: { value: '猫' } })
-    expect(screen.getAllByRole('button', { name: 'この1件を置換' })[0]).toBeDisabled()
+    expect(oneButton).toBeDisabled()
     rerender(<WorkSearchPanel {...props} value="猫 [[猫]]" busy />)
-    expect(screen.getAllByRole('button', { name: 'この1件を置換' })[0]).toBeDisabled()
+    expect(oneButton).toBeDisabled()
   })
 })
