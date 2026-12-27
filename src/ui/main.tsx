@@ -114,123 +114,14 @@ try {
   sessionStorage.removeItem('ns-boot-retry')
 } catch {}
 
-const probe =
-  location.hostname === 'stg.novel-studio-b2m.pages.dev'
-    ? new URLSearchParams(location.search).get('keyTiming')
-    : null
-if (probe === 'plain') {
-  // 比較対象のダミー本文。React・認証・同期は起動しない。
-  const t = document.createElement('textarea')
-  t.className = 'editor w-[600px] h-[510px] px-9 py-7 leading-[2.1]'
-  t.setAttribute('aria-label', '検証用テキスト')
-  t.spellcheck = false
-  t.value =
-    ('　雨が止んで、夜空にはきれいな月が浮かんでいた。'.repeat(2) + '\n')
-      .repeat(759)
-      .padEnd(37325, 'あ') + '[[試験用の長い王都の門番長]]'
-  root.replaceChildren(t)
-} else
-  createRoot(root).render(
-    <StrictMode>
-      <ErrorBoundary fallback={(retry) => <StartupFailure retry={retry} />}>
-        <AuthProvider>
-          <ToastProvider>
-            <Root store={store} />
-          </ToastProvider>
-        </AuthProvider>
-      </ErrorBoundary>
-    </StrictMode>,
-  )
-
-// STG の計測用タブ限定。原稿・キーの内容を読まず時刻のみを記録する。
-if (probe === '1' || probe === 'plain') {
-  let count = 0
-  let down = 0
-  let received = 0
-  let previousUp = 0
-  let maxQueue = 0
-  let maxPair = 0
-  const log = (label: string, ...numbers: number[]) =>
-    console.info('keycheck', label, ...numbers.map(Math.round))
-  const origin = performance.timeOrigin
-  document.addEventListener(
-    'keydown',
-    (e) => {
-      if (!(e.target instanceof HTMLTextAreaElement) || !e.key.startsWith('Arrow')) return
-      count++
-      down = e.timeStamp
-      received = performance.now()
-      maxQueue = Math.max(maxQueue, received - down)
-    },
-    true,
-  )
-  document.addEventListener(
-    'keyup',
-    (e) => {
-      if (!down || !(e.target instanceof HTMLTextAreaElement) || !e.key.startsWith('Arrow')) return
-      const end = performance.now()
-      const gap = down - previousUp
-      if (gap > 24 || end - down > 16 || count % 480 === 0)
-        log('pair', count, origin + down, received - down, e.timeStamp - down, end - down, gap)
-      maxPair = Math.max(maxPair, end - down)
-      if (count % 480 === 0) {
-        log('maxQueue/maxPair', count, maxQueue, maxPair)
-        maxPair = maxQueue = 0
-      }
-      previousUp = end
-      down = 0
-    },
-    true,
-  )
-  for (const type of ['event', 'longtask', 'long-animation-frame']) {
-    if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue
-    new PerformanceObserver((list) => {
-      for (const entry of list.getEntries()) {
-        if (!count || entry.startTime - previousUp > 1000) continue
-        if (type === 'long-animation-frame') {
-          const f = entry as PerformanceEntry & {
-            renderStart: number
-            styleAndLayoutStart: number
-            scripts: { duration: number; sourceURL: string; forcedStyleAndLayoutDuration: number }[]
-          }
-          const scripts = f.scripts ?? []
-          log(
-            'frame',
-            count,
-            origin + entry.startTime,
-            entry.duration,
-            f.renderStart - entry.startTime,
-            f.styleAndLayoutStart - entry.startTime,
-            scripts.length,
-            scripts.reduce((a, s) => a + s.duration, 0),
-            scripts.reduce((a, s) => a + (s.sourceURL?.includes('/assets/') ? s.duration : 0), 0),
-            scripts.reduce((a, s) => a + s.forcedStyleAndLayoutDuration, 0),
-          )
-        } else if (type !== 'event') log(type, count, origin + entry.startTime, entry.duration)
-        else if (entry.name === 'keydown' || entry.name === 'keyup') {
-          const timing = entry as PerformanceEventTiming
-          log(
-            entry.name,
-            count,
-            origin + timing.startTime,
-            timing.duration,
-            timing.processingStart - timing.startTime,
-            timing.processingEnd - timing.processingStart,
-          )
-        }
-      }
-    }).observe({ type, durationThreshold: 40 } as PerformanceObserverInit)
-  }
-  new PerformanceObserver((list) => {
-    for (const e of list.getEntries()) {
-      if (!count || e.startTime - previousUp > 2000) continue
-      const kind = e.name.includes('/api/sync/')
-        ? 'sync'
-        : e.name.includes('/api/backup')
-          ? 'backup'
-          : 'other'
-      log(kind, count, origin + e.startTime, e.duration)
-    }
-  }).observe({ type: 'resource' })
-  log('ready', Date.now(), origin + performance.now())
-}
+createRoot(root).render(
+  <StrictMode>
+    <ErrorBoundary fallback={(retry) => <StartupFailure retry={retry} />}>
+      <AuthProvider>
+        <ToastProvider>
+          <Root store={store} />
+        </ToastProvider>
+      </AuthProvider>
+    </ErrorBoundary>
+  </StrictMode>,
+)
