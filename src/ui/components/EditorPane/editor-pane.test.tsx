@@ -39,9 +39,10 @@ describe('EditorPane（Presentational）', () => {
     expect(props.onCaretChange).toHaveBeenLastCalledWith(props.value, 3)
   })
 
-  it('横書きの単独左右キーだけ移動前の処理を省き、移動後の位置を通知する', () => {
+  it('横書きの単独左右キーは移動後の始点だけを読み、通常のキー操作は妨げない', () => {
     const onCaretChange = vi.fn()
     const onKeyDown = vi.fn()
+    const onKeyUp = vi.fn()
     const view = (vertical = false) => (
       <EditorPane
         value="夜の街"
@@ -52,13 +53,24 @@ describe('EditorPane（Presentational）', () => {
     )
     const { container, rerender } = render(view())
     container.addEventListener('keydown', onKeyDown)
+    container.addEventListener('keyup', onKeyUp)
     const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '本文' })
     ta.focus()
     expect(fireEvent.keyDown(ta, { key: 'ArrowLeft' })).toBe(true)
     expect(onKeyDown).not.toHaveBeenCalled()
     ta.setSelectionRange(2, 2)
-    fireEvent.keyUp(ta, { key: 'ArrowLeft' })
-    expect(onCaretChange).toHaveBeenLastCalledWith('夜の街', 2)
+    const start = vi.spyOn(ta, 'selectionStart', 'get')
+    const end = vi.spyOn(ta, 'selectionEnd', 'get')
+    expect(fireEvent.keyUp(ta, { key: 'ArrowLeft' })).toBe(true)
+    expect(start).toHaveBeenCalledOnce()
+    expect(end).not.toHaveBeenCalled()
+    start.mockRestore()
+    end.mockRestore()
+    expect(onKeyUp).not.toHaveBeenCalled()
+    expect(onCaretChange).toHaveBeenCalledExactlyOnceWith('夜の街', 2)
+    ta.setSelectionRange(3, 3)
+    fireEvent.click(ta)
+    expect(onCaretChange).toHaveBeenLastCalledWith('夜の街', 3)
     for (const flags of [
       { shiftKey: true },
       { ctrlKey: true },
@@ -67,9 +79,13 @@ describe('EditorPane（Presentational）', () => {
       { repeat: true },
       { keyCode: 229 },
     ]) {
+      fireEvent.keyDown(ta, { key: 'ArrowRight' })
       onKeyDown.mockClear()
+      onKeyUp.mockClear()
       fireEvent.keyDown(ta, { key: 'ArrowRight', ...flags })
+      fireEvent.keyUp(ta, { key: 'ArrowRight' })
       expect(onKeyDown).toHaveBeenCalledOnce()
+      expect(onKeyUp).toHaveBeenCalledOnce()
     }
     fireEvent.compositionStart(ta)
     fireEvent.keyDown(ta, { key: 'ArrowRight' })
@@ -78,6 +94,23 @@ describe('EditorPane（Presentational）', () => {
     rerender(view(true))
     fireEvent.keyDown(ta, { key: 'ArrowLeft' })
     expect(onKeyDown).toHaveBeenCalledTimes(3)
+  })
+
+  it('単独の左右移動の途中でフォーカスやIMEが変わったらキーを離す処理を横取りしない', () => {
+    const { container } = render(<EditorPane value="星空" onChange={vi.fn()} />)
+    const ta = screen.getByRole('textbox', { name: '本文' })
+    const onKeyUp = vi.fn()
+    container.addEventListener('keyup', onKeyUp)
+    ta.focus()
+    fireEvent.keyDown(ta, { key: 'ArrowLeft' })
+    ta.blur()
+    ta.focus()
+    fireEvent.keyUp(ta, { key: 'ArrowLeft' })
+    fireEvent.keyDown(ta, { key: 'ArrowRight' })
+    fireEvent.compositionStart(ta)
+    fireEvent.compositionEnd(ta)
+    fireEvent.keyUp(ta, { key: 'ArrowRight' })
+    expect(onKeyUp).toHaveBeenCalledTimes(2)
   })
 
   it('入力で onChange に新しい値を渡す', () => {

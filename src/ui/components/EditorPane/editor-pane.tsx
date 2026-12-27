@@ -344,32 +344,52 @@ export function EditorPane({
     [onCaretChange, focusMode],
   )
 
-  // React は keydown と keyup の両方で選択範囲を読む。長文で負荷になるため、
-  // 本文の単発の左右移動は、移動前の keydown だけを textarea 内で完結させる。
-  // 既定動作と移動後の keyup / select は残す。長押しでは途中の位置も通知する。
+  // React の onSelect は keydown / keyup の両方で選択の両端を読む。
+  // 横書きの単発の左右移動だけはブラウザに任せ、離した時に始点だけを通知する。
   const plainNavigation = !vertical && !readOnly && !scriptMode && !suggest
   useLayoutEffect(() => {
     const el = taRef.current
     if (!el || !plainNavigation) return
+    let pending: string | undefined
+    const reset = () => {
+      pending = undefined
+    }
     const handleArrow = (event: KeyboardEvent) => {
+      const paired = event.key === pending
+      reset()
       if (
-        (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
-        !event.repeat &&
-        !event.shiftKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !event.metaKey &&
-        !event.defaultPrevented &&
-        !composingRef.current &&
-        !event.isComposing &&
-        event.keyCode !== 229
-      ) {
-        event.stopPropagation()
+        (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') ||
+        event.repeat ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.defaultPrevented ||
+        composingRef.current ||
+        event.isComposing ||
+        event.keyCode === 229
+      )
+        return
+      if (event.type === 'keydown') {
+        pending = event.key
+      } else {
+        // 長押し・修飾キー・フォーカス移動を挟んだ場合は通常の onSelect に任せる。
+        if (!paired) return
+        if (!focusMode && onCaretChange) notifyCaret(el)
       }
+      event.stopPropagation()
     }
     el.addEventListener('keydown', handleArrow)
-    return () => el.removeEventListener('keydown', handleArrow)
-  }, [plainNavigation])
+    el.addEventListener('keyup', handleArrow)
+    el.addEventListener('blur', reset)
+    el.addEventListener('compositionstart', reset)
+    return () => {
+      el.removeEventListener('keydown', handleArrow)
+      el.removeEventListener('keyup', handleArrow)
+      el.removeEventListener('blur', reset)
+      el.removeEventListener('compositionstart', reset)
+    }
+  }, [plainNavigation, focusMode, onCaretChange, notifyCaret])
 
   // setSelectionRange（記法挿入・検索からの移動）も拾う。React の onSelect は
   // ネイティブ select イベントだけでは発火しないため、同じ textarea で購読する。
@@ -551,6 +571,8 @@ export function EditorPane({
         onPointerDown={() => {
           if (suggest) setSuggest(null)
         }}
+        // 左右移動の直前と同じ位置を再クリックすると React が onSelect を省く場合がある。
+        onClick={plainNavigation && !focusMode ? (e) => notifyCaret(e.currentTarget) : undefined}
         onSelect={
           focusMode && !suggest
             ? undefined

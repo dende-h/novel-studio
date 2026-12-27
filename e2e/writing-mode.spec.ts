@@ -374,7 +374,14 @@ test('横書きで参照を通過中は本文を再取得せず、プレビュ�
   await page.evaluate(() => document.fonts.ready.then(() => {}))
   await frame()
   const counts = await ta.evaluateHandle(el => {
-    const count = { reads: 0, measurements: 0 }
+    const count = { reads: 0, measurements: 0, starts: 0, ends: 0 }
+    for (const [key, counter] of [['selectionStart', 'starts'], ['selectionEnd', 'ends']] as const) {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, key)!
+      Object.defineProperty(el, key, { ...descriptor, get() {
+        count[counter]++
+        return descriptor.get!.call(this)
+      } })
+    }
     const value = Object.getOwnPropertyDescriptor(el, 'value') ?? Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!
     Object.defineProperty(el, 'value', { ...value, get() {
       count.reads++
@@ -391,7 +398,9 @@ test('横書きで参照を通過中は本文を再取得せず、プレビュ�
     await page.keyboard.press('ArrowLeft')
     await frame()
   }
-  const { reads, measurements } = await counts.jsonValue()
+  const { reads, measurements, starts, ends } = await counts.jsonValue()
+  expect(starts).toBe(8)
+  expect(ends).toBe(0)
   expect(reads).toBe(0)
   expect(measurements).toBe(0)
   await preview.evaluate(el => { el.scrollLeft = 0 })
