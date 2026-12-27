@@ -204,6 +204,23 @@ describe('EditorPane（@ サジェスト）', () => {
     expect(ta).toHaveValue('[[世界樹]]')
   })
 
+  it('@ のみ入力した一覧にも別名が出て、選ぶと [[別名]] が挿入される', () => {
+    const yggd: GlossaryEntry = {
+      id: 'y',
+      name: 'ユグドラシル',
+      aliases: ['世界樹'],
+      reading: 'ゆぐどらしる',
+      createdAt: 0,
+      updatedAt: 0,
+    }
+    render(<Harness glossary={[yggd]} />)
+    const ta = screen.getByRole('textbox', { name: '本文' })
+    type(ta, '@')
+    expect(screen.getByRole('option', { name: /^ユグドラシル/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('option', { name: /^世界樹/ }))
+    expect(ta).toHaveValue('[[世界樹]]')
+  })
+
   it('Tab→ArrowDown→Enter で 2 番目の候補を挿入する', () => {
     // 読み「あ」<「い」で並びを固定（アリス→アラン）。@ のみで全件を読み順に列挙。
     render(<Harness glossary={[g('アリス', 'あ'), g('アラン', 'い')]} />)

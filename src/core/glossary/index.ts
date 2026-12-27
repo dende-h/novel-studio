@@ -246,10 +246,11 @@ export interface RefSuggestion {
 
 /**
  * @ サジェスト候補（D-GLOS-SUGGEST-ORDER=一致度順・前方一致優先）。正式名だけでなく、
- * query に一致する別名も **それぞれ独立した候補** として出す。別名候補を選ぶと本文にはその別名表記が
+ * 別名も **それぞれ独立した候補** として出す。別名候補を選ぶと本文にはその別名表記が
  * 入る（例: 別名「世界樹」を選ぶと `[[世界樹]]` が入り、resolveRef が別名解決するので用語集に正しく紐づく）。
- * 正式名候補は name/reading の一致で出す。同ランクは五十音（別名は表記、正式名は reading→name）で
- * タイブレーク。空 query は正式名のみを五十音順。
+ * - 空 query: 五十音順の各項目の直下に、その項目の別名を並べる。
+ * - 非空 query: 直接一致（前方一致 → 部分一致）を先に出し、正式名や読みが一致した項目の別名も
+ *   続けて候補に含める。同ランクは五十音（別名は表記、正式名は reading→name）でタイブレーク。
  *
  * 既定では件数を絞らない（一致する用語集項目はすべて返す）。8 件で打ち切っていた頃は
  * 「9 件目以降が選べない・空 query で用語集全体を辿れない」状態だった。長い一覧は
@@ -262,36 +263,65 @@ export function suggestRefs(
 ): RefSuggestion[] {
   const q = query.trim().toLowerCase()
   if (q === '') {
-    return sortEntries(entries)
-      .slice(0, limit)
-      .map((entry) => ({ entry, name: entry.name, isAlias: false }))
-  }
-
-  const items: RefSuggestion[] = []
-  for (const entry of entries) {
-    // 正式名 or 読みが一致 → 正式名の候補。
-    if (entry.name.toLowerCase().includes(q) || (entry.reading ?? '').toLowerCase().includes(q)) {
+    const items: RefSuggestion[] = []
+    for (const entry of sortEntries(entries)) {
+      const seen = new Set<string>()
+      const main = entry.name.trim()
+      if (main !== '') seen.add(main)
       items.push({ entry, name: entry.name, isAlias: false })
+      for (const alias of entry.aliases) {
+        const trimmed = alias.trim()
+        if (trimmed === '' || seen.has(trimmed)) continue
+        seen.add(trimmed)
+        items.push({ entry, name: alias, isAlias: true })
+      }
     }
-    // 一致する別名はそれぞれ独立候補に（本文はこの別名表記で入る）。
+    return items.slice(0, limit)
+  }
+
+  const items: { it: RefSuggestion; rank: number; i: number }[] = []
+  let seq = 0
+  for (const entry of entries) {
+    const nameLower = entry.name.toLowerCase()
+    const readingLower = (entry.reading ?? '').toLowerCase()
+    const entryMatched = nameLower.includes(q) || readingLower.includes(q)
+    const seen = new Set<string>()
+    const main = entry.name.trim()
+    if (main !== '') seen.add(main)
+
+    // 正式名 or 読みが一致 → 正式名の候補。
+    if (entryMatched) {
+      const starts = nameLower.startsWith(q) || readingLower.startsWith(q)
+      items.push({
+        it: { entry, name: entry.name, isAlias: false },
+        rank: starts ? 0 : 1,
+        i: seq++,
+      })
+    }
+    // 一致する別名、および正式名／読みが一致した項目の別名も独立候補に（本文はこの別名表記で入る）。
     for (const alias of entry.aliases) {
-      if (alias.toLowerCase().includes(q)) items.push({ entry, name: alias, isAlias: true })
+      const trimmed = alias.trim()
+      if (trimmed === '' || seen.has(trimmed)) continue
+      const aliasLower = alias.toLowerCase()
+      const aliasMatched = aliasLower.includes(q)
+      if (!aliasMatched && !entryMatched) continue
+      seen.add(trimmed)
+      const rank = aliasLower.startsWith(q) ? 0 : aliasMatched ? 1 : 2
+      items.push({
+        it: { entry, name: alias, isAlias: true },
+        rank,
+        i: seq++,
+      })
     }
   }
 
-  // 前方一致（正式名候補は reading も見る）を先に、部分一致のみを後に。
-  const startsWith = (it: RefSuggestion) =>
-    it.name.toLowerCase().startsWith(q) ||
-    (!it.isAlias && (it.entry.reading ?? '').toLowerCase().startsWith(q))
   // 五十音キー：別名は表記、正式名は reading→name（sortKey と同じ規則）。
   const key = (it: RefSuggestion) =>
     it.isAlias ? it.name : it.entry.reading?.trim() || it.entry.name
 
   return items
-    .map((it, i) => ({ it, i }))
     .sort((a, b) => {
-      const r = (startsWith(a.it) ? 0 : 1) - (startsWith(b.it) ? 0 : 1)
-      if (r !== 0) return r
+      if (a.rank !== b.rank) return a.rank - b.rank
       const ka = key(a.it)
       const kb = key(b.it)
       if (ka !== kb) return ka < kb ? -1 : 1
