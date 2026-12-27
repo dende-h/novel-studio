@@ -7,12 +7,12 @@ import {
   useRef,
   useState,
 } from 'react'
-import { PERSON_CATEGORY, resolveRef, shouldTriggerSuggest, suggestRefs } from '@/core/glossary'
+import { PERSON_CATEGORY, resolveRef, suggestRefs } from '@/core/glossary'
 import { needsRubyPipe, parseEpisodeBody } from '@/core/parser/parseNotation'
 import type { GlossaryEntry } from '@/core/schema'
 import { proofreadScript } from '@/core/script/proofread'
 import { cn } from '@/lib/utils'
-import { getCaretCoordinates } from '@/ui/_utils/caretCoordinates'
+import { createCaretMeasurer, getCaretCoordinates } from '@/ui/_utils/caretCoordinates'
 import { useKeyboardInset } from '@/ui/hooks/use-keyboard-inset'
 import { useIsNarrow } from '@/ui/hooks/use-narrow'
 import { useTypewriterScroll } from '@/ui/hooks/use-typewriter-scroll'
@@ -20,6 +20,7 @@ import { useVerticalWheel } from '@/ui/hooks/use-vertical-wheel'
 import { type NotationKind, notationForKey, notationItems } from './notation'
 import { NotationBar } from './notation-bar'
 import { ProofreadPanel } from './proofread-panel'
+import { type RefInput, referenceAt, typedReference } from './ref-input'
 import { RefSuggest } from './ref-suggest'
 import { RefSuggestBar } from './ref-suggest-bar'
 
@@ -47,19 +48,13 @@ interface EditorPaneProps {
   onCreateEntry?: (name: string) => Promise<GlossaryEntry> | GlossaryEntry
 }
 
-interface SuggestState {
-  /** value 内のトリガ開始インデックス（@/＠ なら @ の位置、[[ なら最初の [ の位置）。 */
-  at: number
-  /** トリガ文字列の長さ（@/＠=1、[[=2）。確定時の置換範囲とクエリ開始の算出に使う。 */
-  triggerLen: number
-  /** トリガ直後〜キャレットまでの絞り込み文字列。 */
-  query: string
-  /** ポップアップを重ねるキャレット直下の座標（要素内 px）。 */
-  top: number
+interface SuggestState extends RefInput {
+  caret: number
+  search: boolean
+  top?: number
+  bottom?: number
   left: number
 }
-
-const isTrigger = (ch: string) => ch === '@' || ch === '＠'
 
 /** 本文エディタ（素の textarea＋自前パーサ方式 A1）。WYSIWYG は IME 問題ゆえ不採用。 */
 export function EditorPane({
@@ -109,7 +104,11 @@ export function EditorPane({
   // 脚本では Tab を字下げに使うため、Esc の直後の Tab だけ標準のフォーカス移動に返す。
   const escapeTabRef = useRef(false)
   const [suggest, setSuggest] = useState<SuggestState | null>(null)
-  const [activeIndex, setActiveIndex] = useState(0)
+  // -1 は候補を見せるだけ。Tab を押すまで本文の矢印・改行を奪わない。
+  const [activeIndex, setActiveIndex] = useState(-1)
+  const beforeComposition = useRef('')
+  const searchRef = useRef<HTMLInputElement>(null)
+  const pendingSuggest = useRef(false)
   // 記法バー（狭幅）は書いている間だけ出す。閉じている時に画面下端へ残ると
   // 本文の末尾やプレビューを隠すため、フォーカスを持っているかで出し分ける。
   const [focused, setFocused] = useState(false)
@@ -130,81 +129,72 @@ export function EditorPane({
   const showCreate = useMemo(() => {
     if (!suggest || !onCreateEntry) return false
     const q = suggest.query.trim()
-    if (q === '') return false
+    if (q === '' || q.includes('[') || q.includes(']')) return false
     // 既存 entry と完全一致するクエリは作成不要（候補側に出る）。
     return resolveRef(q, glossary) === undefined
   }, [suggest, glossary, onCreateEntry])
   const total = candidates.length + (showCreate ? 1 : 0)
-  const open = suggest !== null && total > 0
+  const emptyHint = Boolean(suggest && onCreateEntry && !suggest.query && !glossary.length)
+  const open = suggest !== null && (total > 0 || emptyHint || suggest.search)
+  const selecting = activeIndex >= 0 && activeIndex < total
+  const searching = suggest?.search ?? false
+  useLayoutEffect(() => {
+    if (!searching) return
+    searchRef.current?.focus({ preventScroll: true })
+    searchRef.current?.select()
+  }, [searching])
 
-  // キャレット直前を走査して @ サジェストの開閉・絞り込みを更新する。
-  const refresh = useCallback(
-    (el: HTMLTextAreaElement) => {
-      // 補完源（辞書 or クイック作成）が無ければ何もしない。
-      if (glossary.length === 0 && !onCreateEntry) {
-        setSuggest(null)
-        return
-      }
-      const caret = el.selectionStart ?? 0
-      const text = el.value
-      // キャレットから後方へ走査し、空白/閉じ括弧を跨がない直近のトリガを探す。
-      // 主トリガ＝@/＠（1文字）、補助トリガ＝[[（2文字・正本記法そのもの）。
-      let at = -1
-      let triggerLen = 0
-      for (let i = caret - 1; i >= 0; i--) {
-        const ch = text[i] ?? ''
-        if (isTrigger(ch)) {
-          at = i
-          triggerLen = 1
-          break
-        }
-        // [[ 検出: 現在文字が [ かつ直前も [（先頭 [ を at に）。
-        if (ch === '[' && (text[i - 1] ?? '') === '[') {
-          at = i - 1
-          triggerLen = 2
-          break
-        }
-        // 区切り（空白・改行・] ＝ ref 閉じ）か 32 文字超で打ち切り。
-        if (/\s/u.test(ch) || ch === ']' || caret - i > 32) break
-      }
-      // @ はメール逃げ道ヒューリスティック判定、[[ は記法そのものなので常に発火。
-      if (at < 0 || (triggerLen === 1 && !shouldTriggerSuggest(text.slice(0, at + 1)))) {
-        setSuggest(null)
-        return
-      }
-      // getCaretCoordinates は textarea 自身のボーダーボックス基準。ポップアップは
-      // relative な親（ツールバー＋本文を含む root div）基準で absolute 配置されるため、
-      // textarea のコンテナ内オフセット（ツールバー高さぶん下／左端ぶん）を足して座標系を合わせる。
-      // これを省くとポップアップがツールバー高さぶん上にずれ、入力中の行に被ってしまう。
-      // 狭幅ではキャレット追従をやめて画面下端のバーに出すため、座標は要らない。
-      // getCaretCoordinates はミラー div の生成/破棄と getComputedStyle を毎打鍵で行うので、
-      // 使わないなら呼ばないこと自体がローエンド端末の体感改善になる。
-      const c = narrow ? null : getCaretCoordinates(el, at)
-      setSuggest({
-        at,
-        triggerLen,
-        query: text.slice(at + triggerLen, caret),
-        top: c ? el.offsetTop + c.top + c.height : 0,
-        left: c ? el.offsetLeft + c.left : 0,
-      })
-      setActiveIndex(0)
+  // 補完を続ける間だけ、位置計測に使う段落を再利用する。
+  const mirror = useRef<ReturnType<typeof createCaretMeasurer> | null>(null)
+  const releaseTimer = useRef<number | undefined>(undefined)
+  const releaseMirror = useCallback(() => {
+    window.clearTimeout(releaseTimer.current)
+    mirror.current?.dispose()
+    mirror.current = null
+  }, [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 組み方向や表示方式が変わるとミラーを作り直す
+  useLayoutEffect(() => releaseMirror, [narrow, vertical, releaseMirror])
+
+  const position = useCallback(
+    (el: HTMLTextAreaElement, at: number) => {
+      if (narrow) return { left: 0 }
+      mirror.current ??= createCaretMeasurer(el)
+      const c = mirror.current.measure(at)
+      window.clearTimeout(releaseTimer.current)
+      releaseTimer.current = window.setTimeout(releaseMirror, 2000)
+      // 縦書きでは入力中の列を避ける。下端に近ければ上へ開く。
+      const popupSize = 264 // 幅 16rem と余白、または検索欄・候補・操作案内の高さ
+      const x = vertical
+        ? c.left >= popupSize
+          ? c.left - popupSize
+          : c.left + (c.width ?? 0) + 8
+        : c.left
+      const left = el.offsetLeft + Math.max(0, Math.min(x, el.clientWidth - popupSize))
+      const below = el.offsetTop + c.top + c.height
+      return below + popupSize > el.clientHeight && c.top > popupSize
+        ? { left, bottom: el.clientHeight - c.top + 4, top: undefined }
+        : { left, top: below, bottom: undefined }
     },
-    [glossary.length, onCreateEntry, narrow],
+    [narrow, vertical, releaseMirror],
   )
 
-  /**
-   * value 内 [at, caret) の @クエリ／打ちかけ [[クエリ を [[名前]] に置換して挿入する。
-   *
-   * 記法ボタン（[[]] を空枠で置く）から書き始めた場合、キャレットの直後に閉じ `]]` が
-   * 残っている。これを置換範囲に含めないと `[[名前]]]]` になり ref が壊れるため、
-   * 枠の括弧は必ず一緒に飲み込む（PC のツールバー・スマホの記法バーで共通の経路）。
-   */
-  const insertRef = (at: number, triggerLen: number, caret: number, name: string) => {
-    const hasCloser = value.startsWith(']]', caret)
-    const end = hasCloser ? caret + 2 : caret
-    // 空枠の中で @ を打った形（[[@クエリ]]）は開き括弧側も置換範囲に含める。
-    const start =
-      triggerLen === 1 && hasCloser && at >= 2 && value.startsWith('[[', at - 2) ? at - 2 : at
+  const showSuggestions = useCallback(
+    (el: HTMLTextAreaElement, input: RefInput, search = false) => {
+      const caret = el.selectionStart
+      setActiveIndex(-1)
+      setSuggest({ ...input, search, caret, ...position(el, caret) })
+    },
+    [position],
+  )
+
+  const updateSuggestions = (el: HTMLTextAreaElement, text: string, before: string) => {
+    if (composingRef.current || readOnly || (!glossary.length && !onCreateEntry)) return
+    const input = typedReference(text, el.selectionStart, before, suggest?.start)
+    if (input) showSuggestions(el, input)
+    else if (suggest) setSuggest(null)
+  }
+
+  const insertRef = ({ start, end }: RefInput, name: string) => {
     const inserted = `[[${name}]]`
     pendingCaretRef.current = start + inserted.length
     onChange(value.slice(0, start) + inserted + value.slice(end))
@@ -223,6 +213,13 @@ export function EditorPane({
       let start = el.selectionStart ?? 0
       const end = el.selectionEnd ?? start
       const selected = value.slice(start, end)
+      if (kind === 'ref' && !selected && !narrow && (glossary.length || onCreateEntry)) {
+        const existing = referenceAt(value, start)
+        if (existing) {
+          showSuggestions(el, existing, true)
+          return
+        }
+      }
 
       let inserted: string
       let caret: number
@@ -283,7 +280,7 @@ export function EditorPane({
         caret = selected === '' ? start + 2 : start + inserted.length
       } else {
         inserted = `[[${selected}]]`
-        // 空で入れた場合はキャレットが [[ の直後に来るため、次の打鍵で @ サジェストが開く。
+        pendingSuggest.current = selected === '' && Boolean(glossary.length || onCreateEntry)
         caret = selected === '' ? start + 2 : start + inserted.length
       }
 
@@ -291,23 +288,22 @@ export function EditorPane({
       onChange(value.slice(0, start) + inserted + value.slice(end))
       setSuggest(null)
     },
-    [value, onChange, readOnly],
+    [value, onChange, readOnly, narrow, glossary.length, onCreateEntry, showSuggestions],
   )
 
   const commit = (index: number) => {
-    if (!suggest) return
-    const caret = suggest.at + suggest.triggerLen + suggest.query.length
+    if (!suggest || readOnly) return
     if (showCreate && index === candidates.length) {
       const name = suggest.query.trim()
       if (name === '') return
       // 作成は非同期でも構わない（name は確定済みなので即挿入できる）。
       // 失敗時は ref が未解決リンクになるだけなので握りつぶす。
       void Promise.resolve(onCreateEntry?.(name)).catch(() => {})
-      insertRef(suggest.at, suggest.triggerLen, caret, name)
+      insertRef(suggest, name)
       return
     }
     const item = candidates[index]
-    if (item) insertRef(suggest.at, suggest.triggerLen, caret, item.name)
+    if (item) insertRef(suggest, item.name)
   }
 
   // ツールバー（PC）から記法挿入を呼べるようにする。textarea の ref と選択範囲は
@@ -332,35 +328,90 @@ export function EditorPane({
     [applyNotation, vertical],
   )
 
+  // 選択だけの変化では textarea から原稿全体を読み直さない。入力・IME 確定・
+  // 外部からの書き込み時に、DOM に反映済みの本文だけを更新する。
+  const inputText = useRef(value)
   const notifyCaret = useCallback(
     (el: HTMLTextAreaElement, force = false) => {
       if (composingRef.current) return
+      const text = inputText.current
       const offset = el.selectionStart
       const prev = lastCaretRef.current
-      if (!force && prev?.value === el.value && prev.offset === offset) return
-      lastCaretRef.current = { value: el.value, offset }
-      refresh(el)
-      onCaretChange?.(el.value, offset)
+      if (!force && prev?.value === text && prev.offset === offset) return
+      lastCaretRef.current = { value: text, offset }
+      if (!focusMode) onCaretChange?.(text, offset)
     },
-    [refresh, onCaretChange],
+    [onCaretChange, focusMode],
   )
+
+  // React の onSelect は keydown / keyup の両方で選択の両端を読む。
+  // 横書きの単発の左右移動だけはブラウザに任せ、離した時に始点だけを通知する。
+  const plainNavigation = !vertical && !readOnly && !scriptMode && !suggest
+  useLayoutEffect(() => {
+    const el = taRef.current
+    if (!el || !plainNavigation) return
+    let pending: string | undefined
+    const reset = () => {
+      pending = undefined
+    }
+    const handleArrow = (event: KeyboardEvent) => {
+      const paired = event.key === pending
+      reset()
+      if (
+        (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') ||
+        event.repeat ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.defaultPrevented ||
+        composingRef.current ||
+        event.isComposing ||
+        event.keyCode === 229
+      )
+        return
+      if (event.type === 'keydown') {
+        pending = event.key
+      } else {
+        // 長押し・修飾キー・フォーカス移動を挟んだ場合は通常の onSelect に任せる。
+        if (!paired) return
+        if (!focusMode && onCaretChange) notifyCaret(el)
+      }
+      event.stopPropagation()
+    }
+    el.addEventListener('keydown', handleArrow)
+    el.addEventListener('keyup', handleArrow)
+    el.addEventListener('blur', reset)
+    el.addEventListener('compositionstart', reset)
+    return () => {
+      el.removeEventListener('keydown', handleArrow)
+      el.removeEventListener('keyup', handleArrow)
+      el.removeEventListener('blur', reset)
+      el.removeEventListener('compositionstart', reset)
+    }
+  }, [plainNavigation, focusMode, onCaretChange, notifyCaret])
 
   // setSelectionRange（記法挿入・検索からの移動）も拾う。React の onSelect は
   // ネイティブ select イベントだけでは発火しないため、同じ textarea で購読する。
   useLayoutEffect(() => {
     const el = taRef.current
-    if (!el || !onCaretChange) return
-    const notify = () => {
-      if (composingRef.current) return
-      const offset = el.selectionStart
-      const prev = lastCaretRef.current
-      if (prev?.value === el.value && prev.offset === offset) return
-      lastCaretRef.current = { value: el.value, offset }
-      onCaretChange(el.value, offset)
-    }
+    if (focusMode || !el || !onCaretChange) return
+    const notify = () => notifyCaret(el)
     el.addEventListener('select', notify)
     return () => el.removeEventListener('select', notify)
-  }, [onCaretChange])
+  }, [onCaretChange, focusMode, notifyCaret])
+
+  // ブラウザ自身の編集は反映済み。話の切替・復元・記法挿入など外からの変更だけ
+  // 選択位置の復元より前に書き込む。毎打鍵で defaultValue に原稿全体を複製しない。
+  useLayoutEffect(() => {
+    const el = taRef.current
+    if (!el) return
+    inputText.current = value
+    if (el.value !== value) {
+      el.value = value
+      setSuggest(null)
+    }
+  }, [value])
 
   // 挿入後にキャレットを [[名前]] の直後へ戻す。
   useLayoutEffect(() => {
@@ -371,8 +422,22 @@ export function EditorPane({
     if (el) {
       el.focus()
       el.setSelectionRange(pos, pos)
+      if (pendingSuggest.current) {
+        pendingSuggest.current = false
+        showSuggestions(el, { start: pos - 2, end: pos + 2, query: '' })
+      }
     }
   })
+
+  // 集中解除時だけ、上の選択復元を終えた位置にプレビューを合わせる。
+  const previousFocus = useRef(focusMode)
+  useLayoutEffect(() => {
+    const leaving = previousFocus.current && !focusMode
+    previousFocus.current = focusMode
+    const el = taRef.current
+    if (!leaving || !el || composingRef.current || !onCaretChange) return
+    notifyCaret(el, true)
+  }, [focusMode, onCaretChange, notifyCaret])
 
   useTypewriterScroll(taRef, {
     enabled: typewriter,
@@ -380,14 +445,43 @@ export function EditorPane({
     readOnly,
     value,
     layout: `${focusMode}:${narrow}:${open}:${vertical}`,
-    onScroll: refresh,
+    onScroll: (el) => {
+      if (open && suggest && !searching && !composingRef.current) {
+        setSuggest({ ...suggest, ...position(el, suggest.caret) })
+      }
+    },
   })
 
   useVerticalWheel(taRef, vertical)
 
+  // 入力欄と Ctrl+K の検索欄で共通。true のときだけキーを消費する。
+  const handleSuggestionKey = (e: React.KeyboardEvent) => {
+    if (!open) return false
+    const plain = !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey
+    if (e.key === 'Escape') {
+      setSuggest(null)
+      if (searching) taRef.current?.focus({ preventScroll: true })
+    } else if (!narrow && plain && e.key === 'Tab' && total) {
+      setActiveIndex(selecting ? (activeIndex + 1) % total : 0)
+    } else if (!narrow && plain && selecting && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+      setActiveIndex((activeIndex + (e.key === 'ArrowDown' ? 1 : -1) + total) % total)
+    } else if (!narrow && plain && selecting && e.key === 'Enter') {
+      commit(activeIndex)
+    } else {
+      if (e.key.startsWith('Arrow') || ['Home', 'End', 'PageUp', 'PageDown'].includes(e.key)) {
+        if (searching) setActiveIndex(-1)
+        else setSuggest(null)
+      }
+      return false
+    }
+    e.preventDefault()
+    return true
+  }
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (readOnly) return
-    const composing = composingRef.current || e.nativeEvent.isComposing
+    const composing =
+      composingRef.current || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229
     const escapedTab = escapeTabRef.current
     escapeTabRef.current = false
     // 記法のショートカットはサジェストの開閉に関係なく効かせたいので、下の早期 return より前で見る。
@@ -396,24 +490,37 @@ export function EditorPane({
       const kind = notationForKey(e, scriptMode)
       if (kind) {
         e.preventDefault()
-        applyNotation(kind)
+        const el = e.currentTarget
+        if (
+          kind === 'ref' &&
+          !narrow &&
+          el.selectionStart === el.selectionEnd &&
+          (glossary.length || onCreateEntry)
+        ) {
+          const caret = el.selectionStart
+          const input = suggest ??
+            referenceAt(value, caret) ?? { start: caret, end: caret, query: '' }
+          showSuggestions(el, input, true)
+        } else {
+          applyNotation(kind)
+        }
         return
       }
     }
+    if (!composing && handleSuggestionKey(e)) return
     // 脚本のト書き：Tab で3字下げ、Shift+Tab で解除、字下げした行の Enter は次の行も字下げる。
     // 字下げ行の Enter は空白だけの行でも継続する（Tab 直後に Enter しても字下げが消えない）。
     // ト書きが脚本の大半を占めるので、行ごとにボタンやショートカットを押さずに済ませる。
-    // PC でサジェストが開いている間は Tab / Enter を候補の確定に譲る（狭幅は Enter を改行に返す）。
     if (scriptMode && !composing && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.key === 'Escape' && !open) {
         // Tab を字下げに取るとキーボードだけでエディタから出られないので、Esc→Tab を逃げ道にする。
         escapeTabRef.current = true
-      } else if (e.key === 'Tab' && (!open || narrow)) {
+      } else if (e.key === 'Tab') {
         if (escapedTab) return
         e.preventDefault()
         applyNotation(e.shiftKey ? 'undirection' : 'direction')
         return
-      } else if (e.key === 'Enter' && !e.shiftKey && (!open || narrow)) {
+      } else if (e.key === 'Enter' && !e.shiftKey) {
         const el = e.currentTarget
         const start = el.selectionStart ?? 0
         const end = el.selectionEnd ?? start
@@ -433,35 +540,6 @@ export function EditorPane({
         }
       }
     }
-    if (!open || composing) return
-    if (narrow) {
-      // スマホ：確定はバーのタップのみ。ソフトキーボードに Tab は無く、Enter は
-      // 改行として使いたいので横取りしない（サジェスト表示中に改行できないのは致命的）。
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        setSuggest(null)
-      }
-      return
-    }
-    switch (e.key) {
-      case 'ArrowDown':
-        e.preventDefault()
-        setActiveIndex((i) => (i + 1) % total)
-        break
-      case 'ArrowUp':
-        e.preventDefault()
-        setActiveIndex((i) => (i - 1 + total) % total)
-        break
-      case 'Enter':
-      case 'Tab':
-        e.preventDefault()
-        commit(activeIndex)
-        break
-      case 'Escape':
-        e.preventDefault()
-        setSuggest(null)
-        break
-    }
   }
 
   return (
@@ -476,27 +554,58 @@ export function EditorPane({
       <textarea
         ref={taRef}
         aria-label="本文"
-        aria-controls={open ? listId : undefined}
+        aria-controls={open && !searching ? listId : undefined}
         // 狭幅のバーはハイライトの概念を持たない（確定はタップのみ）ので付けない。
-        aria-activedescendant={open && !narrow ? optionId(activeIndex) : undefined}
+        aria-activedescendant={
+          open && !narrow && !searching && selecting ? optionId(activeIndex) : undefined
+        }
         className="editor min-h-0 min-w-0 w-full flex-1 resize-none border-none bg-surface-container-lowest px-9 py-7 text-on-surface leading-[2.1] outline-none placeholder:text-on-surface-variant/40"
-        value={value}
         readOnly={readOnly}
         onChange={(e) => {
-          onChange(e.target.value)
+          const text = e.currentTarget.value
+          inputText.current = text
+          updateSuggestions(e.currentTarget, text, value)
+          onChange(text)
           notifyCaret(e.currentTarget)
         }}
-        onSelect={(e) => {
-          notifyCaret(e.currentTarget)
+        onPointerDown={() => {
+          if (suggest) setSuggest(null)
         }}
+        // 左右移動の直前と同じ位置を再クリックすると React が onSelect を省く場合がある。
+        onClick={plainNavigation && !focusMode ? (e) => notifyCaret(e.currentTarget) : undefined}
+        onSelect={
+          focusMode && !suggest
+            ? undefined
+            : (e) => {
+                const el = e.currentTarget
+                if (
+                  suggest &&
+                  !searching &&
+                  !composingRef.current &&
+                  (el.selectionStart !== suggest.caret || el.selectionEnd !== suggest.caret)
+                )
+                  setSuggest(null)
+                if (!focusMode) notifyCaret(el)
+              }
+        }
         onKeyDown={handleKeyDown}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onFocus={() => {
+          if (narrow) setFocused(true)
+        }}
+        onBlur={(e) => {
+          if (focused) setFocused(false)
+          if (suggest && (!e.relatedTarget || e.relatedTarget !== searchRef.current))
+            setSuggest(null)
+        }}
         onCompositionStart={() => {
+          beforeComposition.current = value
           composingRef.current = true
         }}
         onCompositionEnd={(e) => {
           composingRef.current = false
+          inputText.current = e.currentTarget.value
+          updateSuggestions(e.currentTarget, inputText.current, beforeComposition.current)
+          beforeComposition.current = ''
           notifyCaret(e.currentTarget, true)
         }}
         placeholder={
@@ -519,7 +628,7 @@ export function EditorPane({
       ) : null}
 
       {open && suggest ? (
-        narrow ? (
+        narrow && !searching ? (
           <RefSuggestBar
             candidates={candidates}
             query={suggest.query}
@@ -534,12 +643,46 @@ export function EditorPane({
             query={suggest.query}
             showCreate={showCreate}
             activeIndex={activeIndex}
+            header={
+              searching ? (
+                <input
+                  ref={searchRef}
+                  aria-label="用語を検索"
+                  aria-controls={listId}
+                  aria-activedescendant={selecting ? optionId(activeIndex) : undefined}
+                  className="w-full border-outline-variant/30 border-b px-3 py-2 text-sm outline-none"
+                  placeholder="名前・読み・別名で検索"
+                  value={suggest.query}
+                  onChange={(e) => {
+                    setActiveIndex(-1)
+                    setSuggest({ ...suggest, query: e.target.value })
+                  }}
+                  onBlur={() => setSuggest(null)}
+                  onKeyDown={(e) => {
+                    if (!e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229)
+                      handleSuggestionKey(e)
+                  }}
+                />
+              ) : null
+            }
+            hint={
+              emptyHint
+                ? '用語名を入力すると新規作成できます'
+                : !total
+                  ? '該当する用語がありません'
+                  : selecting
+                    ? '↑↓ で選択　Enter で確定　Esc で閉じる'
+                    : 'Tab で候補を選択　Esc で閉じる'
+            }
             top={suggest.top}
+            bottom={suggest.bottom}
             left={suggest.left}
             listId={listId}
             optionId={optionId}
             onCommit={commit}
-            onHover={setActiveIndex}
+            onHover={(i) => {
+              if (selecting) setActiveIndex(i)
+            }}
           />
         )
       ) : narrow && focused && !focusMode ? (

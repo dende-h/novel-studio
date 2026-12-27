@@ -42,6 +42,8 @@ import {
   type PutSyncResult,
 } from '@/ui/_api/sync'
 import { isSyncSuspended, syncEpoch } from '@/ui/sync/sync-gate'
+import { prepareWorkIndex } from './prepare-work-index'
+import { readWorkIndex, type WorkIndex } from './work-index'
 
 /**
  * アイテム単位の自動同期（reconcile ループ）。対象＝Work＋構造レイヤー＋ネタ帳（CAS 同期）と
@@ -151,6 +153,7 @@ const dedupeConflicts = (conflicts: ConflictInfo[]): ConflictInfo[] => [
 
 /** テストで差し替える I/O。既定実装は createDefaultSyncService が結線する。 */
 export interface SyncDeps {
+  prepareWorks?: typeof prepareWorkIndex
   repo: WorkRepository
   snapshotRepo: SnapshotRepository
   structures: StructureRepository
@@ -239,6 +242,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
   let activityRemoteDirty = true
   // 未変更アイテムの Zod 再検証を省くインメモリキャッシュ（raw の SHA-256 一致時のみ再利用）。
   const hashCache = new Map<string, CachedHash>()
+  let workCache: WorkIndex['cache'] = new Map()
 
   async function runOnce(depth: number): Promise<RunOutcome | null> {
     // 全置換（復元・AI の変更の取り込み）の最中は走り出さない。
@@ -252,9 +256,24 @@ export function createSyncService(deps: SyncDeps): SyncService {
     if (remote === null) return null
 
     const now = deps.now()
+    // 作品・設定件数が多いときに JSON.stringify / Zod 検証がメインスレッドを占有しないよう、
+    // ブラウザ実行時は 8ms を超えたらイベントループへ制御を戻して打鍵や描画を優先させる。
+    let sliceStart = typeof performance !== 'undefined' ? performance.now() : 0
+    const yieldIfNeeded = async () => {
+      if (typeof window === 'undefined' || typeof performance === 'undefined') return
+      if (performance.now() - sliceStart < 8) return
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      sliceStart = performance.now()
+    }
+
+    const loadWorks = async () => {
+      const request = { remote, previous: workCache }
+      return (
+        (await deps.prepareWorks?.(request)) ?? readWorkIndex(deps.repo, request, yieldIfNeeded)
+      )
+    }
     const [
-      rawWorks,
-      rawTrash,
+      works,
       bases,
       structures,
       ideaNotes,
@@ -265,12 +284,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
       ruleRows,
       profileRecord,
     ] = await Promise.all([
-      typeof deps.repo.listWorksRaw === 'function'
-        ? deps.repo.listWorksRaw()
-        : deps.repo.listWorksFull().then((list) => list.map((w) => ({ id: w.id, raw: w }))),
-      typeof deps.repo.listTrashRaw === 'function'
-        ? deps.repo.listTrashRaw()
-        : deps.repo.listTrashFull().then((list) => list.map((t) => ({ id: t.work.id, raw: t }))),
+      loadWorks(),
       deps.bases.list(),
       deps.structures.list(),
       deps.ideas.list(),
@@ -288,20 +302,10 @@ export function createSyncService(deps: SyncDeps): SyncService {
     // 逆に「ローカル欠落」として扱うと誤って purgeRemote が走るため、外して素通しする。
     // 未変更アイテムは raw JSON の SHA-256 が一致すれば Zod 検証を丸ごとスキップし、
     // push が必要になったときだけ lazyCanon で直列化する。
-    const canon = new Map<string, string>()
+    const { localWorks, localTrash, bodies: canon, maskedIds } = works
+    workCache = works.cache
     const lazyCanon = new Map<string, () => string>()
     const seenCacheKeys = new Set<string>()
-    const maskedIds = new Set<string>()
-
-    // 作品・設定件数が多いときに JSON.stringify / Zod 検証がメインスレッドを占有しないよう、
-    // ブラウザ実行時は 8ms を超えたらイベントループへ制御を戻して打鍵や描画を優先させる。
-    let sliceStart = typeof performance !== 'undefined' ? performance.now() : 0
-    const yieldIfNeeded = async () => {
-      if (typeof window === 'undefined' || typeof performance === 'undefined') return
-      if (performance.now() - sliceStart < 8) return
-      await new Promise<void>((resolve) => setTimeout(resolve, 0))
-      sliceStart = performance.now()
-    }
 
     const resolveCached = async (
       cacheKey: string,
@@ -327,49 +331,6 @@ export function createSyncService(deps: SyncDeps): SyncService {
       canon.set(syncId, str)
       hashCache.set(cacheKey, { rawDigest, canonicalHash, updatedAt, trashedAt })
       return { hash: canonicalHash, updatedAt, trashedAt }
-    }
-
-    const localWorks: Array<{ workId: string; updatedAt: number; hash: string }> = []
-    for (const { id, raw } of rawWorks) {
-      try {
-        const resolved = await resolveCached(`work:${id}`, id, raw, () => {
-          const parsed = WorkSchema.parse(raw)
-          if (parsed.id !== id) throw new Error('id mismatch')
-          return { str: JSON.stringify(parsed), updatedAt: parsed.updatedAt ?? 0 }
-        })
-        localWorks.push({ workId: id, updatedAt: resolved.updatedAt, hash: resolved.hash })
-      } catch {
-        maskedIds.add(id)
-      }
-    }
-    const localTrash: Array<{
-      workId: string
-      updatedAt: number
-      trashedAt: number
-      hash: string
-    }> = []
-    for (const { id, raw } of rawTrash) {
-      try {
-        const resolved = await resolveCached(`trash:${id}`, id, raw, () => {
-          const rec = raw as { work?: unknown; trashedAt?: unknown }
-          if (typeof rec?.trashedAt !== 'number') throw new Error('invalid trashedAt')
-          const parsed = WorkSchema.parse(rec.work)
-          if (parsed.id !== id) throw new Error('id mismatch')
-          return {
-            str: JSON.stringify(parsed),
-            updatedAt: parsed.updatedAt ?? 0,
-            trashedAt: rec.trashedAt,
-          }
-        })
-        localTrash.push({
-          workId: id,
-          updatedAt: resolved.updatedAt,
-          trashedAt: resolved.trashedAt ?? 0,
-          hash: resolved.hash,
-        })
-      } catch {
-        maskedIds.add(id)
-      }
     }
 
     // 構造レイヤー・ネタ帳も同じ CAS 同期に載せる（種別プレフィックス付き id・D-SYNC2-ITEMS）。
@@ -1174,6 +1135,7 @@ export function createDefaultSyncService(
   const store = new IdbStore('novel-studio')
   const activityRepo = new ActivityRepository(store)
   return createSyncService({
+    prepareWorks: prepareWorkIndex,
     repo: new WorkRepository(store),
     snapshotRepo: new SnapshotRepository(store),
     structures: new StructureRepository(store),

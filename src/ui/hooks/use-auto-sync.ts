@@ -119,19 +119,16 @@ export function useAutoSync(
       }
       run()
     }
+    // 打鍵ごとにタイマーを張り直さず、発火時に flush が下書きの状態を確認する。
+    // 短い静止と保存を繰り返しても、最初の未送信分からの上限を超えて延期しない。
     const schedule = () => {
       dirty.current = true
       dirtySince.current ??= Date.now()
       clear()
-      timer.current = setTimeout(() => flush(false), COALESCE_MS)
-    }
-    // 自動保存の直後にすぐ次の文を書き始めた場合は、打鍵の途中に同期を割り込ませず少し先送りする。
-    const deferIfTyping = () => {
-      if (!dirty.current || !isActivelyTyping()) return
-      const cap = remainingDeferMs()
-      if (cap <= 0) return
-      clear()
-      timer.current = setTimeout(() => flush(false), Math.min(COALESCE_MS, cap))
+      timer.current = setTimeout(
+        () => flush(false),
+        Math.max(0, Math.min(COALESCE_MS, remainingDeferMs())),
+      )
     }
     // フォアグラウンド復帰・focus・画面遷移＝「端末を切り替えた直後」の代表例。
     // バーストを張り直し、前回から間が空いていれば即 poll する（連打は 5 秒で間引く）。
@@ -163,8 +160,6 @@ export function useAutoSync(
     const unsub = store.subscribePersist
       ? store.subscribePersist(schedule)
       : store.subscribe(schedule)
-    // 永続化後の未送信分がある間に打鍵が再開されたときだけタイマーを後ろへ逃がす。
-    const unsubTyping = store.subscribePersist ? store.subscribe(deferIfTyping) : () => {}
     // 構造・ネタ帳の編集は store を通らないため、専用シグナル（sync-touch）でも coalesce を張る。
     const unsubTouch = subscribeSyncTouch(schedule)
     document.addEventListener('visibilitychange', onVisibility)
@@ -174,7 +169,6 @@ export function useAutoSync(
 
     return () => {
       unsub()
-      unsubTyping()
       unsubTouch()
       unsubSummary()
       unsubRunning()

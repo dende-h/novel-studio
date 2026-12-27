@@ -45,7 +45,7 @@ export async function createBackup(
  */
 export async function putLiveBackup(
   getToken: GetToken,
-  plaintext: string,
+  plaintext: string | Blob,
   opts: { force?: boolean; etag?: string } = {},
 ): Promise<'ok' | 'ai_edit_pending' | 'failed'> {
   const headers = await authHeader(getToken)

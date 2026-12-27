@@ -44,6 +44,11 @@ export function RefSuggestBar({
       className="fixed inset-x-0 z-40 flex gap-1.5 overflow-x-auto border-outline-variant/30 border-t bg-surface-container-lowest px-2 py-1.5 font-sans shadow-[0_-2px_12px_rgba(0,0,0,0.06)]"
       style={{ bottom: 'var(--ns-kb-inset, 0px)' }}
     >
+      {!candidates.length && !showCreate && (
+        <span className="self-center text-on-surface-variant text-sm">
+          用語名を入力すると新規作成できます
+        </span>
+      )}
       {candidates.map((item, i) => (
         <button
           key={`${item.entry.id}::${item.name}`}

@@ -86,23 +86,20 @@ export function useLiveSnapshot(
           sending.current = false
           if (active && rerunNeeded && dirty.current && !timer.current) {
             rerunNeeded = false
-            timer.current = setTimeout(() => flush(false), DEBOUNCE_MS)
+            schedule()
           }
         })
     }
+    // 打鍵ごとにタイマーを張り直さず、発火時に flush が下書きの状態を確認する。
+    // 短い静止と保存を繰り返しても、最初の未送信分からの上限を超えて延期しない。
     const schedule = () => {
       dirty.current = true
       dirtySince.current ??= Date.now()
       clear()
-      timer.current = setTimeout(() => flush(false), DEBOUNCE_MS)
-    }
-    // 全作品の収集・JSON 化は重いため、執筆再開中は送信タイマーを後ろへ逃がす。
-    const deferIfTyping = () => {
-      if (!dirty.current || !isActivelyTyping()) return
-      const cap = remainingDeferMs()
-      if (cap <= 0) return
-      clear()
-      timer.current = setTimeout(() => flush(false), Math.min(DEBOUNCE_MS, cap))
+      timer.current = setTimeout(
+        () => flush(false),
+        Math.max(0, Math.min(DEBOUNCE_MS, remainingDeferMs())),
+      )
     }
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') flush(true)
@@ -112,7 +109,6 @@ export function useLiveSnapshot(
     const unsub = store.subscribePersist
       ? store.subscribePersist(schedule)
       : store.subscribe(schedule)
-    const unsubTyping = store.subscribePersist ? store.subscribe(deferIfTyping) : () => {}
     // 構造・プロット・ネタ帳の編集は store を通らないので専用シグナルでも拾う。
     const unsubTouch = subscribeSyncTouch(schedule)
     document.addEventListener('visibilitychange', onVisibility)
@@ -121,7 +117,6 @@ export function useLiveSnapshot(
     return () => {
       active = false
       unsub()
-      unsubTyping()
       unsubTouch()
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pagehide', onPageHide)

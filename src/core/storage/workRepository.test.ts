@@ -39,6 +39,17 @@ describe('WorkRepository（対 MemoryStore）', () => {
     expect((await r.getWork('w1'))?.title).toBe('v2')
   })
 
+  it('matchesWork は同じ更新時刻でも本文・メタの変更と削除を検出する', async () => {
+    const r = repo()
+    const w = { ...work('w1', '初稿'), updatedAt: 123 }
+    await r.saveWork(w)
+    expect(await r.matchesWork(w)).toBe(true)
+    expect(await r.matchesWork({ ...w, episodes: [] })).toBe(false)
+    expect(await r.matchesWork({ ...w, title: '改題' })).toBe(false)
+    await r.deleteWork(w.id)
+    expect(await r.matchesWork(w)).toBe(false)
+  })
+
   it('listWorks は保存済み全件の要約(id,title,話数,文字数)', async () => {
     const r = repo()
     await r.saveWork(work('w1', 'A'))

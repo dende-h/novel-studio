@@ -1,18 +1,5 @@
 import { type BackupState, deserializeBackup, serializeBackup } from '@/core/backup'
 import { readBackupArchive } from '@/core/backup/archive'
-import { ProfileRepository } from '@/core/profile'
-import { ActivityRepository } from '@/core/storage/activityRepository'
-import { GameAssetRepository } from '@/core/storage/gameAssetRepository'
-import { IdbStore } from '@/core/storage/idbStore'
-import { IdeaRepository } from '@/core/storage/ideaRepository'
-import { NameDismissalRepository } from '@/core/storage/nameDismissalRepository'
-import { PlotRepository } from '@/core/storage/plotRepository'
-import { ProofreadRepository } from '@/core/storage/proofreadRepository'
-import { ProofreadRulesRepository } from '@/core/storage/proofreadRulesRepository'
-import { StagingRepository } from '@/core/storage/stagingRepository'
-import { StructureRepository } from '@/core/storage/structureRepository'
-import { WorkRepository } from '@/core/storage/workRepository'
-import { SyncBaseRepository } from '@/core/sync/syncBaseRepository'
 import {
   createBackup as apiCreate,
   deleteBackup as apiDelete,
@@ -24,13 +11,18 @@ import {
   type BackupSummary,
   type LiveMeta,
 } from '@/ui/_api/backup'
-import { withSyncSuspended } from '@/ui/sync/sync-gate'
+import { isSyncSuspended, syncEpoch } from '@/ui/sync/sync-gate'
+import { prepareLiveSnapshot } from './live-snapshot'
+import { createLocalBackupIO } from './local-backup-io'
 
 export type { BackupSummary, LiveMeta }
+export { createLocalBackupIO }
 
 /** バックアップ・サービスが必要とする I/O（テスト時に差し替え可能）。 */
 export interface BackupDeps {
   gather(): Promise<BackupState>
+  /** 表示中だけ全作品の収集・検証・JSON 化を Worker で行う。利用できない場合は null。 */
+  prepareLive?(): Promise<Blob | null>
   /** 全置換で現在のローカル状態を上書きする（不可逆・呼び出し前に安全退避済み）。 */
   replaceAll(state: BackupState): Promise<void>
   createRemote(plaintext: string): Promise<{ id: string; createdAt: number } | null>
@@ -39,7 +31,7 @@ export interface BackupDeps {
    * （サーバが拒否＝AI の成果を守る）。force は取り込み直後のリセット専用。
    */
   putLiveRemote(
-    plaintext: string,
+    plaintext: string | Blob,
     opts?: { force?: boolean; etag?: string },
   ): Promise<'ok' | 'ai_edit_pending' | 'failed'>
   /** ライブスナップショット（AI の書き込み反映先）を平文で取得。無ければ null。 */
@@ -115,12 +107,19 @@ export function createBackupService(deps: BackupDeps): BackupService {
       // 未取り込みの AI 編集があるときはサーバが拒否する（'ai_edit_pending'）。
       // 呼び出し側はそれを見て「AI の変更が待っています」と知らせる。
       try {
+        if (isSyncSuspended()) return 'failed'
+        const epoch = syncEpoch()
+        const prepared = await deps.prepareLive?.()
+        // 収集中に復元や AI 変更の取り込みが始まったら、古い版の送信を見送る。
+        if (epoch !== syncEpoch()) return 'failed'
+        if (prepared) return await deps.putLiveRemote(prepared)
         const snapshot = await deps.gather()
         // 全作品の収集直後に一度イベントループへ譲り、続けて走る JSON.stringify と合わせて
         // 長時間メインスレッドを塞がないようにする。
         if (typeof window !== 'undefined') {
           await new Promise<void>((resolve) => setTimeout(resolve, 0))
         }
+        if (epoch !== syncEpoch()) return 'failed'
         return await deps.putLiveRemote(serializeBackup(snapshot, deps.now()))
       } catch {
         return 'failed'
@@ -158,98 +157,12 @@ export function createBackupService(deps: BackupDeps): BackupService {
   }
 }
 
-/**
- * 課金に依存しないローカル I/O（gather＝全状態収集 / replaceAll＝全置換）。
- * IndexedDB('novel-studio') 上の Repository を束ねる。ローカル・クラウド双方の土台。
- */
-export function createLocalBackupIO(): Pick<BackupDeps, 'gather' | 'replaceAll'> {
-  const store = new IdbStore('novel-studio')
-  const repo = new WorkRepository(store)
-  const profileRepo = new ProfileRepository(store)
-  const activityRepo = new ActivityRepository(store)
-  const ideaRepo = new IdeaRepository(store)
-  const structureRepo = new StructureRepository(store)
-  const plotRepo = new PlotRepository(store)
-  const stagingRepo = new StagingRepository(store)
-  const proofreadRepo = new ProofreadRepository(store)
-  const nameDismissalRepo = new NameDismissalRepository(store)
-  const proofreadRulesRepo = new ProofreadRulesRepository(store)
-  const gameAssetRepo = new GameAssetRepository(store)
-  const syncBases = new SyncBaseRepository(store)
-  return {
-    gather: async () => {
-      const [
-        works,
-        trash,
-        profile,
-        activity,
-        ideas,
-        structures,
-        plots,
-        stagings,
-        proofreads,
-        nameDismissals,
-        proofreadRules,
-        gameAssets,
-      ] = await Promise.all([
-        repo.listWorksFull(),
-        repo.listTrashFull(),
-        profileRepo.get(),
-        activityRepo.list(),
-        ideaRepo.list(),
-        structureRepo.list(),
-        plotRepo.list(),
-        stagingRepo.list(),
-        proofreadRepo.list(),
-        nameDismissalRepo.list(),
-        proofreadRulesRepo.list(),
-        gameAssetRepo.list(),
-      ])
-      return {
-        works,
-        trash,
-        profile,
-        activity,
-        ideas,
-        structures,
-        plots,
-        stagings,
-        proofreads,
-        nameDismissals,
-        proofreadRules,
-        gameAssets,
-      }
-    },
-    // 全置換は自動同期と**排他**で行う（sync-gate）。同期は 5〜10 秒おきに走るので、
-    // 置換の最中に走っている reconcile が base を書き戻すと、base 全消しの意味が消えて
-    // 次の同期が「base はあるのにローカルに無い」＝削除済みと誤認し、サーバから purge
-    // してしまう（AI の変更の取り込み・クラウド復元・ファイル取り込みに共通の事故）。
-    replaceAll: (state) =>
-      withSyncSuspended(async () => {
-        await repo.replaceAll(state.works, state.trash)
-        await profileRepo.save(state.profile)
-        await activityRepo.replaceAll(state.activity)
-        await ideaRepo.replaceAll(state.ideas)
-        await structureRepo.replaceAll(state.structures)
-        await plotRepo.replaceAll(state.plots)
-        await stagingRepo.replaceAll(state.stagings)
-        await proofreadRepo.replaceAll(state.proofreads)
-        await nameDismissalRepo.replaceAll(state.nameDismissals)
-        await proofreadRulesRepo.replaceAll(state.proofreadRules)
-        await gameAssetRepo.replaceAll(state.gameAssets)
-        // 同期 base（最後に同期した点の記録）は復元後の実態と食い違うため全消しする。
-        // 消すとこの端末は「新品」として三方向差分に入り、復元で消えた作品を誤って
-        // リモート purge する事故（base 残留→ケース6誤爆）を防げる。
-        await syncBases.clearAll()
-      }),
-  }
-}
-
 /** 本番用：ローカル I/O と `/api/backup` を結線する（クラウドバックアップ・要ログイン）。 */
 export function createDefaultBackupService(getToken: () => Promise<string | null>): BackupService {
   const io = createLocalBackupIO()
   return createBackupService({
     gather: io.gather,
+    prepareLive: prepareLiveSnapshot,
     replaceAll: io.replaceAll,
     createRemote: (plaintext) => apiCreate(getToken, plaintext),
     putLiveRemote: (plaintext, opts) => apiPutLive(getToken, plaintext, opts),

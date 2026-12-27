@@ -1,3 +1,5 @@
+import { changedRange } from './changedRange'
+
 /**
  * textarea のキャレット位置のピクセル座標（要素内 top/left）を求める。
  * ミラー div に同じ字形・余白を複製し、キャレット直前までのテキストを流し込んで、
@@ -49,7 +51,7 @@ export function getCaretCoordinates(el: HTMLTextAreaElement, position: number): 
   if (!win) return { top: 0, left: 0, height: 0 }
   try {
     if (win.getComputedStyle(el).writingMode === 'vertical-rl') {
-      const measurer = createVerticalCaretMeasurer(el)
+      const measurer = createCaretMeasurer(el)
       try {
         return measurer.measure(position)
       } finally {
@@ -100,13 +102,13 @@ export function createCaretMeasurer(el: HTMLTextAreaElement): {
   measure: (position: number) => CaretCoordinates
   dispose: () => void
 } {
-  if (getComputedStyle(el).writingMode === 'vertical-rl') return createVerticalCaretMeasurer(el)
+  const vertical = getComputedStyle(el).writingMode === 'vertical-rl'
   const doc = el.ownerDocument
   const mirror = doc.createElement('div')
   mirror.setAttribute('aria-hidden', 'true')
   Object.assign(mirror.style, {
     position: 'fixed',
-    height: '0',
+    blockSize: '0',
     visibility: 'hidden',
     pointerEvents: 'none',
     whiteSpace: 'pre-wrap',
@@ -116,9 +118,10 @@ export function createCaretMeasurer(el: HTMLTextAreaElement): {
     top: '0',
   })
   const span = doc.createElement('span')
-  const nodes: HTMLDivElement[] = []
+  const nodes = mirror.children
+  let value: string | undefined
   let lines: string[] = []
-  let activeLine = -1
+  let activeText = ''
   let signature = ''
   doc.body.append(mirror)
 
@@ -127,50 +130,76 @@ export function createCaretMeasurer(el: HTMLTextAreaElement): {
       try {
         const computed = getComputedStyle(el)
         const lineHeight = Number.parseFloat(computed.lineHeight)
-        if (!Number.isFinite(lineHeight) || el.clientWidth <= 0)
-          return { top: 0, left: 0, height: 0 }
+        const inlineSize = vertical ? el.clientHeight : el.clientWidth
+        if (!Number.isFinite(lineHeight) || inlineSize <= 0) return { top: 0, left: 0, height: 0 }
         const values = MIRRORED.map((key) => computed[key as keyof CSSStyleDeclaration])
-        const nextSignature = `${values.join('|')}|${el.clientWidth}`
+        const nextSignature = `${values.join('|')}|${inlineSize}`
         if (signature !== nextSignature) {
-          for (const key of MIRRORED)
+          for (const key of MIRRORED) {
+            if (key === 'width') continue
             mirror.style.setProperty(
               key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`),
               String(computed[key as keyof CSSStyleDeclaration]),
             )
+          }
           mirror.style.boxSizing = 'border-box'
-          mirror.style.width = `${el.clientWidth + (Number.parseFloat(computed.borderLeftWidth) || 0) + (Number.parseFloat(computed.borderRightWidth) || 0)}px`
-          for (const node of nodes) node.style.minHeight = `${lineHeight}px`
+          const borders =
+            (Number.parseFloat(computed.borderInlineStartWidth) || 0) +
+            (Number.parseFloat(computed.borderInlineEndWidth) || 0)
+          mirror.style.inlineSize = `${inlineSize + borders}px`
+          mirror.style.setProperty('--caret-line', `${lineHeight}px`)
           signature = nextSignature
         }
-        const nextLines = el.value.split('\n')
-        const previousNode = nodes[activeLine]
-        if (previousNode) previousNode.textContent = lines[activeLine] ?? ''
-        const caret = Math.max(0, Math.min(el.value.length, position))
-        const before = el.value.slice(0, caret)
-        const index = before.split('\n').length - 1
-        for (let i = 0; i < nextLines.length; i++) {
-          const text = nextLines[i] ?? ''
-          let node = nodes[i]
-          if (!node) {
-            node = doc.createElement('div')
-            node.style.minHeight = `${lineHeight}px`
-            mirror.append(node)
-            nodes.push(node)
+
+        // 移動だけなら本文を分割し直さない。改行の増減でも末尾の同じ段落は再利用する。
+        const textValue = el.value
+        if (textValue !== value) {
+          const next = textValue.split('\n')
+          const { start, end, nextEnd } = changedRange(lines, next)
+          for (let i = end - 1; i >= nextEnd; i--) nodes[i]?.remove()
+          const anchor = nodes[end] ?? null
+          for (let i = end; i < nextEnd; i++) {
+            const node = doc.createElement('div')
+            node.style.minBlockSize = 'var(--caret-line)'
+            mirror.insertBefore(node, anchor)
           }
-          if (lines[i] !== text || i === activeLine) node.textContent = text
+          for (let i = start; i < nextEnd; i++) {
+            const node = nodes[i]
+            if (node) node.textContent = next[i] ?? ''
+          }
+          lines = next
+          value = textValue
         }
-        while (nodes.length > nextLines.length) nodes.pop()?.remove()
-        lines = nextLines
-        activeLine = index
+        const caret = Math.max(0, Math.min(textValue.length, position))
+        let index = 0
+        let column = caret
+        while (index < lines.length - 1 && column > (lines[index]?.length ?? 0)) {
+          column -= (lines[index]?.length ?? 0) + 1
+          index++
+        }
+        const previousNode = span.parentElement
+        if (previousNode && previousNode !== nodes[index]) {
+          // マーカーの前後はこの段落の本文。改行の挿入で添字が変わっても元の文字列を戻す。
+          previousNode.textContent = activeText
+        }
         const node = nodes[index]
         if (!node) return { top: 0, left: 0, height: 0 }
         const text = lines[index] ?? ''
-        const column = caret - (before.lastIndexOf('\n') + 1)
+        activeText = text
         node.textContent = text.slice(0, column)
         span.textContent = text.slice(column, column + 1) || '.'
         node.append(span, doc.createTextNode(text.slice(column + 1)))
         const box = span.getBoundingClientRect()
         const origin = mirror.getBoundingClientRect()
+        // 縦書きは右端からの距離を textarea の負の scrollLeft に対応させる。
+        if (vertical) {
+          return {
+            left: el.clientWidth + box.left - origin.right - el.scrollLeft,
+            top: box.top - origin.top - el.scrollTop,
+            width: lineHeight,
+            height: Number.parseFloat(computed.fontSize) || 0,
+          }
+        }
         return {
           top: box.top - origin.top - el.scrollTop,
           left: box.left - origin.left - el.scrollLeft,
@@ -178,57 +207,6 @@ export function createCaretMeasurer(el: HTMLTextAreaElement): {
         }
       } catch {
         return { top: 0, left: 0, height: 0 }
-      }
-    },
-    dispose: () => mirror.remove(),
-  }
-}
-
-/** 縦書きは高さで折り返し、右端からの距離をtextareaの負のscrollLeftへ対応させる。 */
-function createVerticalCaretMeasurer(el: HTMLTextAreaElement) {
-  const mirror = el.ownerDocument.createElement('div')
-  mirror.setAttribute('aria-hidden', 'true')
-  const before = el.ownerDocument.createTextNode('')
-  const caret = el.ownerDocument.createElement('span')
-  const after = el.ownerDocument.createTextNode('')
-  mirror.append(before, caret, after)
-  el.ownerDocument.body.append(mirror)
-  return {
-    measure(position: number): CaretCoordinates {
-      try {
-        const style = getComputedStyle(el)
-        for (const key of MIRRORED)
-          mirror.style.setProperty(
-            key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`),
-            String(style[key as keyof CSSStyleDeclaration]),
-          )
-        Object.assign(mirror.style, {
-          position: 'fixed',
-          visibility: 'hidden',
-          pointerEvents: 'none',
-          whiteSpace: 'pre-wrap',
-          overflowWrap: 'break-word',
-          left: '0',
-          top: '0',
-          boxSizing: 'border-box',
-          width: 'max-content',
-          minWidth: `${el.clientWidth}px`,
-          height: `${el.clientHeight}px`,
-        })
-        before.data = el.value.slice(0, position)
-        caret.textContent = el.value.slice(position, position + 1) || '.'
-        after.data = el.value.slice(position + 1)
-        const box = caret.getBoundingClientRect()
-        const origin = mirror.getBoundingClientRect()
-        const width = Number.parseFloat(style.lineHeight) || 0
-        return {
-          left: el.clientWidth + box.left - origin.right - el.scrollLeft,
-          top: box.top - origin.top - el.scrollTop,
-          width,
-          height: Number.parseFloat(style.fontSize) || 0,
-        }
-      } catch {
-        return { top: 0, left: 0, width: 0, height: 0 }
       }
     },
     dispose: () => mirror.remove(),

@@ -233,11 +233,17 @@ describe('shouldTriggerSuggest（@ サジェスト発火）', () => {
     expect(shouldTriggerSuggest('前文\n@')).toBe(true) // 改行直後＝行頭
   })
 
-  it('GTR2: 直前が文字/数字なら抑制（メール等の逃げ道）', () => {
+  it('GTR2: 直前が英数字なら抑制（メール等の逃げ道）', () => {
     expect(shouldTriggerSuggest('foo@')).toBe(false)
     expect(shouldTriggerSuggest('123@')).toBe(false)
-    expect(shouldTriggerSuggest('名前@')).toBe(false)
+    expect(shouldTriggerSuggest('ｆｏｏ＠')).toBe(false)
     expect(shouldTriggerSuggest('全角１２３@')).toBe(false) // 全角数字も数字
+  })
+
+  it('日本語のすぐ後ろで半角・全角とも呼び出せる', () => {
+    expect(shouldTriggerSuggest('名前@')).toBe(true)
+    expect(shouldTriggerSuggest('彼は＠')).toBe(true)
+    expect(shouldTriggerSuggest('カナ@')).toBe(true)
   })
 
   it('GTR3: 句読点・記号直後の @ はトリガ（D-GLOS-SUGGEST-TRIGGER=有効化）', () => {

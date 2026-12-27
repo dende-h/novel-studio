@@ -31,6 +31,22 @@ const makeService = () => {
 }
 
 describe('useLiveSnapshot', () => {
+  it('保存が続いても最初の未送信分から 30 秒で一度送る', () => {
+    const { store, emit } = makeStore()
+    const { service, pushLive } = makeService()
+    renderHook(() => useLiveSnapshot(store, service, true))
+    pushLive.mockClear()
+    act(() => {
+      for (let i = 0; i < 30; i++) {
+        emit()
+        vi.advanceTimersByTime(1_000)
+      }
+    })
+    expect(pushLive).toHaveBeenCalledTimes(1)
+    act(() => vi.advanceTimersByTime(5_000))
+    expect(pushLive).toHaveBeenCalledTimes(1)
+  })
+
   it('編集後、静止で 1 回だけ pushLive する（デバウンス）', () => {
     const { store, emit } = makeStore()
     const { service, pushLive } = makeService()

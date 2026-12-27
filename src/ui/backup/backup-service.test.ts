@@ -9,7 +9,7 @@ import { IdbStore } from '@/core/storage/idbStore'
 import { NameDismissalRepository } from '@/core/storage/nameDismissalRepository'
 import { ProofreadRepository } from '@/core/storage/proofreadRepository'
 import { ProofreadRulesRepository } from '@/core/storage/proofreadRulesRepository'
-import { isSyncSuspended, syncEpoch } from '@/ui/sync/sync-gate'
+import { isSyncSuspended, syncEpoch, withSyncSuspended } from '@/ui/sync/sync-gate'
 import {
   type BackupDeps,
   createBackupService,
@@ -82,8 +82,9 @@ function makeDeps(over: Partial<BackupDeps> = {}) {
       return { id, createdAt: created.length }
     },
     putLiveRemote: async (plaintext) => {
-      live.push(plaintext)
-      remote.set('live', plaintext)
+      const json = typeof plaintext === 'string' ? plaintext : await plaintext.text()
+      live.push(json)
+      remote.set('live', json)
       return 'ok' as const
     },
     getLiveRemote: async () => {
@@ -232,6 +233,42 @@ describe('createLocalBackupService（ローカル・ファイルバックアッ�
 })
 
 describe('createBackupService', () => {
+  it('Worker の Blob を再収集せずそのまま渡し、AI の競合を呼び出し元に伝える', async () => {
+    const { deps } = makeDeps()
+    const blob = new Blob(['{}'])
+    const gather = vi.fn(deps.gather)
+    const putLiveRemote = vi.fn(async () => 'ai_edit_pending' as const)
+    const svc = createBackupService({
+      ...deps,
+      gather,
+      prepareLive: async () => blob,
+      putLiveRemote,
+    })
+    expect(await svc.pushLive()).toBe('ai_edit_pending')
+    expect(gather).not.toHaveBeenCalled()
+    expect(putLiveRemote).toHaveBeenCalledExactlyOnceWith(blob)
+  })
+
+  it('Worker が使えないときは従来どおり収集して送る', async () => {
+    const { deps, live } = makeDeps({ prepareLive: async () => null })
+    expect(await createBackupService(deps).pushLive()).toBe('ok')
+    expect(deserializeBackup(live[0] ?? '').works[0]?.id).toBe('a')
+  })
+
+  it('Worker の準備中に全置換が走った場合は古い状態を送らない', async () => {
+    const { deps } = makeDeps()
+    const before = syncEpoch()
+    const putLiveRemote = vi.fn(deps.putLiveRemote)
+    const svc = createBackupService({
+      ...deps,
+      putLiveRemote,
+      prepareLive: () => withSyncSuspended(async () => new Blob(['{}'])),
+    })
+    expect(await svc.pushLive()).toBe('failed')
+    expect(syncEpoch()).toBeGreaterThan(before)
+    expect(putLiveRemote).not.toHaveBeenCalled()
+  })
+
   it('pushLive は現在の全状態をライブスナップショットに上書きする（版は作らない）', async () => {
     const { deps, live, created } = makeDeps()
     const svc = createBackupService(deps)

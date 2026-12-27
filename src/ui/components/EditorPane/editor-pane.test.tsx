@@ -10,6 +10,109 @@ describe('EditorPane（Presentational）', () => {
     expect(screen.getByRole('textbox', { name: '本文' })).toHaveValue('本文テスト')
   })
 
+  it('入力中は本文を defaultValue に複製せず、外からの置換は表示に反映する', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<EditorPane value="初稿" onChange={onChange} />)
+    const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '本文' })
+    const initial = ta.defaultValue
+    fireEvent.change(ta, { target: { value: '初稿の続き', selectionStart: 2, selectionEnd: 2 } })
+    rerender(<EditorPane value="初稿の続き" onChange={onChange} />)
+    expect(ta.defaultValue).toBe(initial)
+    expect(ta.selectionStart).toBe(2)
+    rerender(<EditorPane value="復元した原稿" onChange={onChange} />)
+    expect(ta).toHaveValue('復元した原稿')
+    rerender(<EditorPane value="" onChange={onChange} />)
+    expect(ta).toHaveValue('')
+  })
+
+  it('集中中は位置を通知せず、解除時に最新の選択位置を一度だけ送る', () => {
+    const props = { value: '集中テスト', onChange: vi.fn(), onCaretChange: vi.fn() }
+    const { rerender } = render(<EditorPane {...props} focusMode />)
+    const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '本文' })
+    ta.setSelectionRange(2, 2)
+    fireEvent.select(ta)
+    expect(props.onCaretChange).not.toHaveBeenCalled()
+    rerender(<EditorPane {...props} />)
+    expect(props.onCaretChange).toHaveBeenCalledExactlyOnceWith(props.value, 2)
+    ta.setSelectionRange(3, 3)
+    fireEvent.select(ta)
+    expect(props.onCaretChange).toHaveBeenLastCalledWith(props.value, 3)
+  })
+
+  it('横書きの単独左右キーは移動後の始点だけを読み、通常のキー操作は妨げない', () => {
+    const onCaretChange = vi.fn()
+    const onKeyDown = vi.fn()
+    const onKeyUp = vi.fn()
+    const view = (vertical = false) => (
+      <EditorPane
+        value="夜の街"
+        onChange={vi.fn()}
+        onCaretChange={onCaretChange}
+        vertical={vertical}
+      />
+    )
+    const { container, rerender } = render(view())
+    container.addEventListener('keydown', onKeyDown)
+    container.addEventListener('keyup', onKeyUp)
+    const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '本文' })
+    ta.focus()
+    expect(fireEvent.keyDown(ta, { key: 'ArrowLeft' })).toBe(true)
+    expect(onKeyDown).not.toHaveBeenCalled()
+    ta.setSelectionRange(2, 2)
+    const start = vi.spyOn(ta, 'selectionStart', 'get')
+    const end = vi.spyOn(ta, 'selectionEnd', 'get')
+    expect(fireEvent.keyUp(ta, { key: 'ArrowLeft' })).toBe(true)
+    expect(start).toHaveBeenCalledOnce()
+    expect(end).not.toHaveBeenCalled()
+    start.mockRestore()
+    end.mockRestore()
+    expect(onKeyUp).not.toHaveBeenCalled()
+    expect(onCaretChange).toHaveBeenCalledExactlyOnceWith('夜の街', 2)
+    ta.setSelectionRange(3, 3)
+    fireEvent.click(ta)
+    expect(onCaretChange).toHaveBeenLastCalledWith('夜の街', 3)
+    for (const flags of [
+      { shiftKey: true },
+      { ctrlKey: true },
+      { altKey: true },
+      { metaKey: true },
+      { repeat: true },
+      { keyCode: 229 },
+    ]) {
+      fireEvent.keyDown(ta, { key: 'ArrowRight' })
+      onKeyDown.mockClear()
+      onKeyUp.mockClear()
+      fireEvent.keyDown(ta, { key: 'ArrowRight', ...flags })
+      fireEvent.keyUp(ta, { key: 'ArrowRight' })
+      expect(onKeyDown).toHaveBeenCalledOnce()
+      expect(onKeyUp).toHaveBeenCalledOnce()
+    }
+    fireEvent.compositionStart(ta)
+    fireEvent.keyDown(ta, { key: 'ArrowRight' })
+    expect(onKeyDown).toHaveBeenCalledTimes(2)
+    fireEvent.compositionEnd(ta)
+    rerender(view(true))
+    fireEvent.keyDown(ta, { key: 'ArrowLeft' })
+    expect(onKeyDown).toHaveBeenCalledTimes(3)
+  })
+
+  it('単独の左右移動の途中でフォーカスやIMEが変わったらキーを離す処理を横取りしない', () => {
+    const { container } = render(<EditorPane value="星空" onChange={vi.fn()} />)
+    const ta = screen.getByRole('textbox', { name: '本文' })
+    const onKeyUp = vi.fn()
+    container.addEventListener('keyup', onKeyUp)
+    ta.focus()
+    fireEvent.keyDown(ta, { key: 'ArrowLeft' })
+    ta.blur()
+    ta.focus()
+    fireEvent.keyUp(ta, { key: 'ArrowLeft' })
+    fireEvent.keyDown(ta, { key: 'ArrowRight' })
+    fireEvent.compositionStart(ta)
+    fireEvent.compositionEnd(ta)
+    fireEvent.keyUp(ta, { key: 'ArrowRight' })
+    expect(onKeyUp).toHaveBeenCalledTimes(2)
+  })
+
   it('入力で onChange に新しい値を渡す', () => {
     const onChange = vi.fn()
     render(<EditorPane value="" onChange={onChange} />)
@@ -101,11 +204,14 @@ describe('EditorPane（@ サジェスト）', () => {
     expect(ta).toHaveValue('[[世界樹]]')
   })
 
-  it('ArrowDown→Enter で 2 番目の候補を挿入する', () => {
+  it('Tab→ArrowDown→Enter で 2 番目の候補を挿入する', () => {
     // 読み「あ」<「い」で並びを固定（アリス→アラン）。@ のみで全件を読み順に列挙。
     render(<Harness glossary={[g('アリス', 'あ'), g('アラン', 'い')]} />)
     const ta = screen.getByRole('textbox', { name: '本文' })
     type(ta, '@')
+    expect(ta).not.toHaveAttribute('aria-activedescendant')
+    expect(fireEvent.keyDown(ta, { key: 'Tab' })).toBe(false)
+    expect(ta).toHaveValue('@')
     fireEvent.keyDown(ta, { key: 'ArrowDown' })
     fireEvent.keyDown(ta, { key: 'Enter' })
     expect(ta).toHaveValue('[[アラン]]')
@@ -138,6 +244,26 @@ describe('EditorPane（@ サジェスト）', () => {
     expect(screen.getByRole('listbox')).toBeInTheDocument()
   })
 
+  it('集中モードでも初めての補完記号を IME 確定時に拾う', () => {
+    const onCaretChange = vi.fn()
+    render(
+      <EditorPane
+        focusMode
+        value=""
+        onChange={() => {}}
+        onCaretChange={onCaretChange}
+        glossary={[g('あい')]}
+      />,
+    )
+    const ta = screen.getByRole('textbox', { name: '本文' })
+    fireEvent.compositionStart(ta)
+    type(ta, '＠あ')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    fireEvent.compositionEnd(ta)
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+    expect(onCaretChange).not.toHaveBeenCalled()
+  })
+
   it('Escape で候補を閉じる', () => {
     render(<Harness glossary={[g('アリス', 'ありす')]} />)
     const ta = screen.getByRole('textbox', { name: '本文' })
@@ -145,6 +271,113 @@ describe('EditorPane（@ サジェスト）', () => {
     expect(screen.getByRole('listbox')).toBeInTheDocument()
     fireEvent.keyDown(ta, { key: 'Escape' })
     expect(screen.queryByRole('listbox')).toBeNull()
+  })
+})
+
+describe('本文移動と用語の呼び出し', () => {
+  it.each([
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+  ])('Tab 前の %s は本文を移動する', (key) => {
+    render(<Harness glossary={[g('王都')]} />)
+    const ta = screen.getByRole('textbox', { name: '本文' })
+    type(ta, '彼は＠王')
+    const item = screen.getByRole('option')
+    fireEvent.mouseMove(item)
+    expect(fireEvent.keyDown(ta, { key })).toBe(true)
+    expect(screen.queryByRole('listbox')).toBeNull()
+    fireEvent.select(ta)
+    type(ta, '彼は＠王都')
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('候補選択中も範囲選択と IME を優先する', () => {
+    render(<Harness glossary={[g('王都')]} />)
+    const ta = screen.getByRole('textbox', { name: '本文' })
+    type(ta, '彼は@')
+    fireEvent.keyDown(ta, { key: 'Tab' })
+    expect(fireEvent.keyDown(ta, { key: 'Enter', isComposing: true })).toBe(true)
+    expect(ta).toHaveValue('彼は@')
+    expect(fireEvent.keyDown(ta, { key: 'ArrowUp', shiftKey: true })).toBe(true)
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('辞書が空でも呼び出しと新規作成の方法がわかる', () => {
+    const create = vi.fn((name: string) => g(name))
+    render(<Harness onCreateEntry={create} />)
+    const ta = screen.getByRole('textbox', { name: '本文' })
+    type(ta, '彼は@')
+    expect(screen.getByText(/用語名を入力/)).toBeVisible()
+    type(ta, '彼は@王都')
+    fireEvent.keyDown(ta, { key: 'Tab' })
+    fireEvent.keyDown(ta, { key: 'Enter' })
+    expect(ta).toHaveValue('彼は[[王都]]')
+    expect(create).toHaveBeenCalledExactlyOnceWith('王都')
+  })
+
+  it('既存の参照内での移動・編集や削除では開かず、Ctrl+K の検索を取り消せる', () => {
+    render(<Harness initial="彼は[[王都]]へ" glossary={[g('王都'), g('王城')]} onCreateEntry={g} />)
+    const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '本文' })
+    ta.focus()
+    ta.setSelectionRange(5, 5)
+    fireEvent.select(ta)
+    fireEvent.change(ta, {
+      target: { value: '彼は[[王宮都]]へ', selectionStart: 6, selectionEnd: 6 },
+    })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    fireEvent.change(ta, {
+      target: { value: '彼は[[王都]]へ', selectionStart: 5, selectionEnd: 5 },
+    })
+    expect(screen.queryByRole('listbox')).toBeNull()
+    fireEvent.keyDown(ta, { key: 'k', ctrlKey: true })
+    const search = screen.getByRole('textbox', { name: '用語を検索' })
+    expect(search).toHaveFocus()
+    expect(search).toHaveValue('王都')
+    type(search, '王城')
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(ta).toHaveFocus()
+    expect(ta).toHaveValue('彼は[[王都]]へ')
+    expect(ta.selectionStart).toBe(5)
+    expect(screen.queryByRole('listbox')).toBeNull()
+  })
+
+  it('Ctrl+K の検索だけでは本文を変更せず、確定時に指定した位置に挿入する', () => {
+    render(<Harness initial="前後" glossary={[g('王都')]} />)
+    const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '本文' })
+    ta.setSelectionRange(1, 1)
+    fireEvent.keyDown(ta, { key: 'k', ctrlKey: true })
+    expect(screen.getByRole('textbox', { name: '用語を検索' })).toHaveValue('')
+    expect(ta).toHaveValue('前後')
+    fireEvent.click(screen.getByRole('option', { name: /王都/ }))
+    expect(ta).toHaveValue('前[[王都]]後')
+    expect(ta.selectionStart).toBe(7)
+  })
+
+  it('Cmd+K で読みから既存の用語を丸ごと差し替える', () => {
+    render(<Harness initial="前[[王都]]後" glossary={[g('王都'), g('王城', 'おうじょう')]} />)
+    const ta = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '本文' })
+    ta.setSelectionRange(4, 4)
+    fireEvent.keyDown(ta, { key: 'k', metaKey: true })
+    const search = screen.getByRole('textbox', { name: '用語を検索' })
+    type(search, 'おうじ')
+    fireEvent.keyDown(search, { key: 'Tab' })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(ta).toHaveValue('前[[王城]]後')
+    expect(ta.selectionStart).toBe(7)
+    expect(ta).toHaveFocus()
+  })
+
+  it('Esc で閉じた後は追記や移動で再開せず、新しい記号で開く', () => {
+    render(<Harness glossary={[g('王都')]} />)
+    const ta = screen.getByRole('textbox', { name: '本文' })
+    type(ta, '[[')
+    fireEvent.keyDown(ta, { key: 'Escape' })
+    type(ta, '[[王')
+    expect(screen.queryByRole('listbox')).toBeNull()
+    type(ta, '[[王]]へ@')
+    expect(screen.getByRole('listbox')).toBeVisible()
   })
 })
 
@@ -328,11 +561,14 @@ describe('EditorPane（@ サジェスト・狭幅＝キーボード直上のバ�
     expect(ta).not.toHaveAttribute('aria-activedescendant')
   })
 
-  it('広い画面では従来どおり Enter で確定する（非回帰）', () => {
+  it('広い画面では Tab を押した後だけ Enter で確定する', () => {
     setWidth(1280)
     render(<Harness glossary={[g('アリス', 'ありす')]} />)
     const ta = screen.getByRole('textbox', { name: '本文' })
     type(ta, '@アリ')
+    expect(fireEvent.keyDown(ta, { key: 'Enter' })).toBe(true)
+    expect(ta).toHaveValue('@アリ')
+    fireEvent.keyDown(ta, { key: 'Tab' })
     fireEvent.keyDown(ta, { key: 'Enter' })
     expect(ta).toHaveValue('[[アリス]]')
   })

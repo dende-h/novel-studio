@@ -77,6 +77,17 @@ describe('執筆モード', () => {
     expect(result.current.typewriter).toBe(false)
   })
 
+  it('通常の入力とカーソル移動でダイアログを探さない', () => {
+    renderHook(() => useWritingMode(true))
+    const query = vi.spyOn(document, 'querySelector')
+    for (const code of ['ArrowLeft', 'Backspace', 'KeyA']) {
+      fireEvent.keyDown(document, { code })
+    }
+    expect(query).not.toHaveBeenCalled()
+    fireEvent.keyDown(document, { code: 'KeyF', altKey: true, shiftKey: true })
+    expect(query).toHaveBeenCalledTimes(1)
+  })
+
   it('repeat・IME・dialog・処理済みのキーを奪わない', () => {
     const { result } = renderHook(() => useWritingMode(true))
     const key = { key: 'F', code: 'KeyF', altKey: true, shiftKey: true }

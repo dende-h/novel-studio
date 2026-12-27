@@ -84,6 +84,12 @@ export class WorkRepository {
     return raw === undefined ? undefined : WorkSchema.parse(raw)
   }
 
+  /** 最終更新時刻が同じでも、別タブや同期で本文・メタ情報が変わっていないか調べる。 */
+  async matchesWork(work: Work): Promise<boolean> {
+    const persisted = await this.getWork(work.id)
+    return !!persisted && JSON.stringify(persisted) === JSON.stringify(WorkSchema.parse(work))
+  }
+
   async listWorks(): Promise<WorkSummary[]> {
     const entries = await listEntriesByPrefix<unknown>(this.store, 'work:')
     return entries.map(({ value }) => workSummaryOf(WorkSchema.parse(value)))

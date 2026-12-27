@@ -50,20 +50,21 @@ Cloudflare Pages Functions
 | 立ち絵（誰をどの席に立たせるか・登録） | **話者とは独立**（D-GAME-SPRITE-FREE）：`Cue.sprites`＝席（l/c/r）ごとの `{ pos, character, expression }`。旧式の `appear`/`expression` は `spriteCuesOf`（`src/core/game/index.ts`）が読み替える。演出エディタ（右の欄の並びは場面の切れ目→背景→切り替え方→BGM→話者→立ち絵→この行から見る→外す・外すのは `ConfirmDialog` 経由・ヘッダに「この話の演出をすべて外す」＝`clearAllCues`）は `src/ui/components/StagingView/staging-view.tsx` の `renderSeatEditor`（左・中央・右の 3 欄＝セリフでも地の文でも同じ。人物を選んでからその席で立ち絵を登録する）。席の選択肢は「変更しない(前の行を引継ぐ)」（既定・空）／「立ち絵なし」（D-GAME-CUE-LABELS）。cue の `hideSprite` はスキーマ・MCP・一覧の印に残るが画面の欄は無い（D-GAME-SPRITE-OFF）。図鑑からは `src/ui/components/GlossaryView/sprite-section.tsx`（人物ページの立ち絵欄）。正本はどちらも `gameAssetRepository.ts`（character/expression で紐づく） |
 | 持ち込み素材のクラウド保管（有料・枚数上限）を変える | API は `functions/api/game-assets.ts`、上限と判定は `src/core/game/assets.ts`（`HOSTED_ASSET_LIMIT` `hostedAssetVerdict`）、配線は `src/ui/game/asset-hosting.ts`（下り取り込み）、管理 UI は `src/ui/components/StagingView/asset-manager.tsx` |
 | **運営テンプレ（背景・立ち絵・効果音・BGM）の目録・管理ページ・配信**を変える（D-GAME-TEMPLATE-CMS） | 目録と合流は `src/core/game/templates.ts`（`TemplateManifest` `mergeBackgroundCatalog` `mergeSpriteCatalog` `mergeSeCatalog` `mergeBgmCatalog` `parseTemplateFilename`＝**ファイル名がキー**（画像は kind bg/sprite・音声は `bgm-` で始まれば bgm、それ以外は se）・`applyTemplatePatch`・読み方は寛容＝読めない項目を落とす）。画面へ配るのは `src/ui/game/template-catalog.ts`（`useTemplateCatalog` `resolveTemplateBackgrounds`＝書き出し・投稿へ画像を持ち込み素材と同じ経路で渡す・`setTemplateCatalog`）。一覧の部品は `StagingView/template-picker.tsx`。管理ページは `src/ui/components/AdminTemplatesPage/`（`#/admin/templates`・staff だけ・`use-staff.ts`）。サーバは読み口 `functions/game-templates/[[path]].ts` と管理 API `functions/api/admin/templates.ts`、R2 のキーは `functions/api/_lib/templates-store.ts`（`_templates/`）。**stg で入れた素材を本番へ写す**のは `scripts/copy-templates.mjs`（`pnpm templates:copy-to-prod`・バケットが環境で別なため）。組み込み SVG（`presets.ts` `spritePresets.ts`）は画像が入るまでの控え。BGM は枠だけ組み込み（`bgmPresets.ts`・管理ページに「曲なし」の印で並び、同じ名前の mp3 を入れると埋まる） |
-| 集中モード・入力行を中央に保つ（COT-45） | `src/ui/hooks/use-writing-mode.ts`（端末設定・Alt+Shift+F で集中／Alt+Shift+G で行を中央に・全画面。集中・行を中央に・本文の縦書きは PC＝lg 以上だけで、スマホは横書き・通常表示に固定）、`use-typewriter-scroll.ts`（textareaの追従と可視領域）、`src/ui/components/WritingModeControls/`（ダッシュの右の入口・終了操作・`focus-toolbar.tsx`＝表示設定）、`EditorPane/notation-buttons.tsx`（共通の記法・ショートカット）、`App.tsx`・`AppShell/`・`EditorPane/`（周辺の表示切替）。仕様・検証は `docs/specs/COT-45/` |
-| プレビューのスクロール・入力位置への追従 | `src/ui/components/PreviewPane/preview-pane.tsx`（縦書きホイール・記法を除いたキャレット位置の照合）、`EditorPane/editor-pane.tsx` の `onCaretChange` → `App.tsx` の `previewPosition` |
-| エディタの入力・ショートカット・サジェスト | `src/ui/components/EditorPane/` |
+| 集中モード・入力行を中央に保つ（COT-45） | `src/ui/hooks/use-writing-mode.ts`（端末設定・Alt+Shift+F で集中／Alt+Shift+G で行を中央に・全画面。集中・行を中央に・本文の縦書きは PC＝lg 以上だけで、スマホは横書き・通常表示に固定）、`use-typewriter-scroll.ts`（textareaの追従と可視領域）、`src/ui/components/WritingModeControls/`（ダッシュの右の入口・終了操作・`focus-toolbar.tsx`＝表示設定）、`EditorPane/notation-buttons.tsx`（共通の記法・ショートカット）、`App.tsx`・`AppShell/`・`EditorPane/`（集中中はプレビュー位置通知とステータスバーの集計を休止し、解除時に現在位置へ追従）。仕様・検証は `docs/specs/COT-45/` |
+| 本文プレビューの段落更新 | `src/ui/components/PreviewPane/use-preview-html.ts` の `usePreviewHtml`（記法解析と HTML 生成、用語集変更時に再生成）、`preview-pane.tsx`（段落 DOM 差し替え） |
+| プレビューのスクロール・入力位置への追従 | `src/ui/components/PreviewPane/preview-pane.tsx`（縦書きホイール・表示位置の追従・スクロール不要な位置の描画予約抑制・段落内の文字ノード探索）＋同階層の `preview-position.ts`（段落ごとの記法とキャレット位置の照合）、`EditorPane/editor-pane.tsx` の `onCaretChange` → `App.tsx` の `getPreviewPosition`・`followRef` → `PreviewPane` の `followCaret` |
+| エディタの入力・ショートカット・サジェスト | `src/ui/components/EditorPane/`（`editor-pane.tsx` は入力欄と本文に差があるときだけ、選択位置の復元前に反映。縦横の補完は `src/ui/_utils/caretCoordinates.ts` の `createCaretMeasurer` で計測用の段落を短時間再利用） |
 | 作品全体の検索・置換・一致への移動 | `src/core/search/workSearch.ts` + `src/ui/components/WorkSearchPanel/` + `src/ui/store/editorStore.ts`（この話の結果/個別置換は `src/ui/components/EditorPane/replace-panel.tsx`） |
-| 保存・自動保存・undo・開いている作品の状態 | `src/ui/store/editorStore.ts` |
+| 保存・自動保存・undo・開いている作品の状態 | `src/ui/store/editorStore.ts`、保存前の正本照合は同階層の `check-current-work.ts`・`check-current-work.worker.ts` |
 | データの永続化・スキーマ移行 | `src/core/storage/*Repository.ts` |
 | 用語集（`@`参照の解決先・**コトノハ-grove- へ送られる**）の挙動 | `src/core/glossary/index.ts` + `src/ui/components/GlossaryView/` |
 | 用語集の**「対話」**（一問一答で項目を育てる・D-DLG-*）を変える：質問セット・公開の既定・進み具合・MCP の `dialog` | 質問の正本と純ロジックは `src/core/glossary/dialog.ts`（`BASE_QUESTIONS` `DEEP_QUESTIONS` `DIALOG_KINDS`・`applyDialogPatch`＝MCP と画面が共用するパッチ規則・`dialogToPlainText` `questionsToPlainText`）、ボットの台本は `dialogSession.ts`（`beginSession` `submitAnswer` `skipQuestion` `pickQuestion` `runChip`）。画面は `GlossaryView/dialog-pane.tsx`（会話ログ＋入力欄・答えるたびに保存）と `dialog-note-section.tsx`（フォーム側の「対話ノート」＝行ごとに直せる・見出しで畳める＝畳んでも先頭の数行とボタンは見え下端を薄くする・畳んだ状態は localStorage `ns-glossary-note-open`）。答えの器は `GlossaryEntry.dialog`（公開バンドルからは落とす＝`publish.ts` の `toBundleGlossary`）。質問を足す・消すときは `DIALOG_VERSION` を上げ、鍵は消さない |
 | 世界観設定（作者専用・**公開されない**）の挙動 | `src/core/plot/index.ts`（`WORLD_SLOTS` ほか）+ `src/ui/components/PlotView/world-view.tsx` |
-| `@`/`[[` サジェストの挙動 | 判定・候補は `src/core/glossary/index.ts`、見た目は `src/ui/components/EditorPane/ref-suggest.tsx`、本文以外の入力欄は `src/ui/components/NotationField/` |
+| `@`/`[[` サジェストの挙動 | 候補の抽出は `src/core/glossary/index.ts`、本文の入力判定と置換範囲は `src/ui/components/EditorPane/ref-input.ts`、Ctrl+K・Tab の操作は `editor-pane.tsx`、表示は `ref-suggest.tsx`・`ref-suggest-bar.tsx`、本文以外の入力欄は `src/ui/components/NotationField/` |
 | プロット（幕×ビート・伏線・秘密） | `src/core/plot/index.ts` + `src/ui/components/PlotView/plot-view.tsx` |
 | 執筆中に見る「この話のプロット」パネル（一覧＋ビート詳細の二段ドロワー） | `src/ui/components/PlotPeek/`（`plot-peek.tsx` 一覧 ＋ `beat-detail.tsx` 詳細）+ 表示ヘルパは `src/ui/plot/beat-ui.ts` |
 | マインドマップ／相関図／アウトライン | `src/core/structure/` + `src/ui/structure/` + 各 View |
-| クラウド同期の競合・差分ロジック | `src/core/sync/plan.ts`（純ロジック）→ `src/ui/sync/sync-service.ts`（配線） |
+| クラウド同期の競合・差分ロジック | `src/core/sync/plan.ts`（純ロジック）→ `src/ui/sync/sync-service.ts`（配線）、同階層の `work-index.ts`（同期する作品とゴミ箱の照合） |
 | 同期 API の挙動 | `functions/api/sync/` |
 | 課金・会員判定 | `src/core/billing/` + `functions/api/billing/` + `functions/api/_lib/membership.ts` |
 | 無料／有料の線（どの機能をどの状態で出すか） | `src/ui/Root.tsx`（`canUseCreativeTools` ほか）+ `src/ui/auth/derive-status.ts` |
@@ -136,10 +137,10 @@ Cloudflare Pages Functions
 
 ### 永続化（`storage/`）
 `KeyValueStore`（`src/core/storage/types.ts`）を `IdbStore`（本番）と `MemoryStore`（テスト）が実装。
-その上に薄いリポジトリ: `WorkRepository`（作品・ゴミ箱・`WorkSummary`）、`StructureRepository`、
+その上に薄いリポジトリ: `WorkRepository`（作品・ゴミ箱・`WorkSummary`・正本照合 `matchesWork`）、`StructureRepository`、
 `PlotRepository`、`StagingRepository`（演出譜・`staging:<workId>:<episodeId>` の決定的 id）、`ProofreadRepository`（推敲の判断・`proofread:<workId>:<episodeId>`・読むとき Zod を通す・同期の列挙は `listRaw`）、`NameDismissalRepository`（推敲で外した語・`proofread-names:<workId>`・接頭辞を `proofread:` で始めない＝推敲の判断の復元で消えないため）、`ProofreadRulesRepository`（推敲の作品の決まり・`proofread-rules:<workId>`・COT-62）、
 `GameAssetRepository`（持ち込み背景・`gameasset:` プレフィクス・同期には載せない）、
-`IdeaRepository`、`ActivityRepository`。スナップショットは `snapshot/`。
+`IdeaRepository`、`ActivityRepository`。スナップショットは `snapshot/`。定期版の記録は `src/ui/store/periodic-snapshot.ts` と `periodic-snapshot.worker.ts` が同じ `SnapshotRepository` を使用。
 `src/core/storage/workMutationLock.ts` の `withWorkMutationLock` は作品単位のローカル書き込み排他（Web Locks / 同タブPromiseキュー）。`IdbStore` はtransaction完了を保存成功とする。
 
 > **罠**: IndexedDB からの直読みは Zod を通らないので、スキーマの `.default([])` が効かない
@@ -189,7 +190,7 @@ Cloudflare Pages Functions
 | `src/ui/main.tsx` | フォント読込・`createRoot`・Provider 積み上げ |
 | `src/ui/notation-converter.tsx` | Viteの独立入口 `/notation-converter/`。ブラウザ内で原稿を変換し、任意で取り込みページ（`#/import`）に引き継ぐ |
 | `src/ui/Root.tsx` | **ハッシュルーティングの分岐点**（下表）。リポジトリ生成と会員判定の配線 |
-| `src/ui/App.tsx` | 執筆画面本体（`#/write`）。エディタ・プレビュー・用語集・履歴パネル・推敲画面への入口と「直す箇所」の統括。**約1,200行 / 最も密度が高い** |
+| `src/ui/App.tsx` | 執筆画面本体（`#/write`）。エディタ・プレビュー・用語集・履歴パネル・推敲画面への入口と「直す箇所」の統括。本文・文字数は `DraftEditor`・`DraftCounts` で即時更新、周辺の `Writer` はプレビューの表示用本文を受け取る。**約1,600行** |
 | `src/ui/store/editorStore.ts` | 自前ストア。`getSnapshot`/`subscribe`/`subscribePersist`（永続化を伴う変更だけ通知） + 作品・話・用語集・ゴミ箱・プロフィール、作品操作キュー・`workOperation`・`getSearchSources`・`replaceWorkMatches`・`navigateWorkMatch` |
 | `src/ui/store/createDefaultStore.ts` | 本番のリポジトリ配線（`createDefaultProofreadRepository` `createDefaultNameDismissalRepository` `createDefaultProofreadRulesRepository` ほか） |
 | `src/ui/hooks/use-editor-store.ts` | `useSyncExternalStore` の薄いラッパ |
@@ -280,7 +281,8 @@ Cloudflare Pages Functions
 | `game-font.ts` | `loadGameFont`（サウンドノベル zip 同梱用の明朝 woff2＋OFL 全文を fetch） |
 | `sePlayer.ts` | `playPresetSe`（合成SEのアプリ内試聴。レシピ解釈はプレイヤー側 `novelGamePlayer.ts` と揃える契約） |
 | `imageResizer.ts` | `coverToDataUrl` `thumbnailToDataUrl` `gameBgToDataUrl`（持ち込み背景＝長辺1280 WebP＋tone 3色） `gameSpriteToDataUrl`（立ち絵＝長辺1080・透過保持） |
-| `caretCoordinates.ts` | `getCaretCoordinates`（単発のキャレット座標） / `createCaretMeasurer`（横書きは段落DOM再利用、縦書きは右端基準の列座標・`measure`/`dispose`） |
+| `changedRange.ts` | `changedRange`（前後の一致を除いた段落の変更範囲。プレビューとキャレット計測で共用） |
+| `caretCoordinates.ts` | `getCaretCoordinates`（単発のキャレット座標） / `createCaretMeasurer`（縦横とも段落DOM再利用、縦書きは右端基準の列座標・`measure`/`dispose`） |
 | `focus-when-ready.ts` | `focusWhenReady`（見えてフォーカスを得るまで rAF で数フレーム focus() を試し直す・取り消し関数を返す。React Flow の未計測ノード＝visibility:hidden 向け。マインドマップが使用） |
 | `cover-tone.ts` | `coverTone` `COVER_TONES` |
 
@@ -293,8 +295,8 @@ Cloudflare Pages Functions
 | `_api/` | サーバ呼び出しの薄いクライアント（`sync` `backup` `billing` `publish` `grove` `author` `mcp` `board` `game-assets` `game-templates`＝目録/実体の取得と staff の管理 API） |
 | `_utils/` | 純関数（`caretCoordinates` `focus-when-ready` `imageResizer` `exporters` `download` `format` `clipboard` `cover-tone` `audioMeta`＝音声ファイルの data URL 化と長さ計測・`sePlayer`＝効果音の試聴・`bgmPlayer`＝BGM の試聴（Web Audio・ループ区間つき・トグルで 1 曲だけ）） |
 | `hooks/` | React ライフサイクル依存のみ（`use-autosave` `use-auto-sync` `use-auto-backup` `use-live-snapshot` `use-preferences` `use-proofread-prefs` `use-proofread-record` `use-name-dismissals` `use-proofread-rules` `use-morph-analyzer` `use-narrow` `use-keyboard-inset` `use-pen-name` `use-mcp-update-context` `use-pane-sizes` `use-staff`＝運営か・`enabled` のときだけ `/api/board/me` を見る 等） |
-| `sync/` | 同期クライアント。`src/ui/sync/sync-service.ts` が本体（約1,200行・rawハッシュキャッシュ＋上限付き並列実行）・`sync-gate` `sync-status` `sync-touch` |
-| `src/ui/backup/backup-service.ts` | クラウド全体バックアップの実行 |
+| `sync/` | 同期クライアント。`src/ui/sync/sync-service.ts` が本体（約1,200行・rawハッシュキャッシュ＋上限付き並列実行）・作品一覧の準備は `prepare-work-index.ts`＋`work-index.worker.ts`・`sync-gate` `sync-status` `sync-touch` |
+| `src/ui/backup/backup-service.ts` | クラウド全体バックアップの実行。端末の読み書きは同階層の `local-backup-io.ts`、AI 連携用の全作品の収集と直列化は `live-snapshot.ts`・`live-snapshot.worker.ts` |
 | `game/` | 持ち込み素材のクラウド保管の配線（`asset-hosting.ts`＝API 結線と下り取り込み `pullHostedAssets`。ローカルが正・上りは追加時と明示操作のみ）／運営テンプレの目録を画面へ配る `template-catalog.ts`（`useTemplateCatalog`＝アプリで1つの `useSyncExternalStore`・localStorage に控え、`templateBgSrc` `templateSpriteSrc`、`resolveTemplateBackgrounds` `resolveTemplateSes` `resolveTemplateBgms`＝演出譜が指す目録の実体を素材の形にして書き出し・投稿へ、`templateSpriteDataUrl`） |
 | `plot/` | プロットの表示ヘルパ（React 非依存・`beat-ui.ts` に `STATUS_UI` `LINE_PALETTE` `lineColorOf` `beatStripeColor` `plainOf` `fmtCount`）。プロット画面と執筆画面のパネルで色・表記を揃える |
 | `board/` | 掲示板の表示ヘルパ（React 非依存・`board-ui.ts` に `KIND_UI`／`STATUS_UI` の色・`kindOrder`・`creatableKindOrder(role)`・抜粋。`src/ui/board/board-notifications-provider.tsx` に通知の購読とアカウント単位の未読状態） |
