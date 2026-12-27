@@ -1050,7 +1050,7 @@ const Writer = memo(function Writer({
               <div
                 hidden={focusMode}
                 className={cn(
-                  'flex min-h-[46px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-outline-variant/30 border-b bg-surface-container-lowest px-4 py-2',
+                  'relative flex min-h-[46px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-outline-variant/30 border-b bg-surface-container-lowest px-4 py-2',
                   focusMode && 'hidden!',
                 )}
               >
@@ -1244,6 +1244,90 @@ const Writer = memo(function Writer({
                     <span className="max-lg:hidden">用語集</span>
                   </Button>
                 </div>
+                {replaceOpen && panelDraft !== null ? (
+                  <WorkSearchPanel
+                    key={work?.id ?? 'none'}
+                    sources={searchSources}
+                    episodeId={episode.id}
+                    busy={state.workOperation !== 'idle'}
+                    value={panelDraft}
+                    onApply={async (next, count, keepOpen = false) => {
+                      if (keepOpen) store.setDraft(next)
+                      else if (work) {
+                        // 全置換も本文の取り込みと同じく、退避成功後に書き換える。
+                        // モーダルを閉じるまで Undo できるよう開いたままにする。
+                        try {
+                          await store.applyImportedBody({
+                            workId: work.id,
+                            episodeId: episode.id,
+                            expected: panelDraft,
+                            body: next,
+                          })
+                        } catch {
+                          show('一括置換できませんでした。本文を確認してもう一度お試しください')
+                          return false
+                        }
+                      }
+                      show(`${count}件を置換しました`)
+                      return true
+                    }}
+                    onJump={(match) => {
+                      setPane('editor')
+                      requestAnimationFrame(() =>
+                        editorRef.current?.selectRange(match.start, match.end),
+                      )
+                    }}
+                    onClose={closeSearch}
+                    onReplace={async (sources, query, replacement, target) => {
+                      if (!work) return false
+                      const result = await store.replaceWorkMatches({
+                        workId: work.id,
+                        sources,
+                        query,
+                        replacement,
+                        target,
+                      })
+                      if (result.committed)
+                        show(result.warning ?? `${result.count}件を置換しました`)
+                      return result.committed
+                    }}
+                    onUndo={async (entry) => {
+                      if (!work) return false
+                      if (
+                        entry.mode === 'draft' &&
+                        entry.changes.length === 1 &&
+                        entry.changes[0]?.episodeId === episode.id
+                      ) {
+                        const [change] = entry.changes
+                        if (store.getSnapshot().draft !== change.after) {
+                          throw new Error('本文が変わったため元に戻せませんでした')
+                        }
+                        store.setDraft(change.before)
+                        show('置換を元に戻しました')
+                        return true
+                      }
+                      const result = await store.restoreWorkReplacements({
+                        workId: work.id,
+                        changes: entry.changes,
+                      })
+                      if (result.committed) show(result.warning ?? '置換を元に戻しました')
+                      return result.committed
+                    }}
+                    onNavigate={async (sources, query, match) => {
+                      if (!work) return
+                      const range = await store.navigateWorkMatch({
+                        workId: work.id,
+                        sources,
+                        query,
+                        match,
+                      })
+                      setPane('editor')
+                      requestAnimationFrame(() =>
+                        editorRef.current?.selectRange(range.start, range.end),
+                      )
+                    }}
+                  />
+                ) : null}
               </div>
 
               {/* 本文＋プレビュー。lg 以上はドラッグで幅を調整可能な横並び、lg 未満は pane で切り替える（D-EDIT-2）。 */}
@@ -1309,92 +1393,6 @@ const Writer = memo(function Writer({
                     glossary={work?.glossary ?? EMPTY_GLOSSARY}
                     onCreateEntry={onCreateGlossaryEntry}
                   />
-                  {replaceOpen && panelDraft !== null ? (
-                    <div hidden={focusMode} className={focusMode ? 'hidden' : 'contents'}>
-                      <WorkSearchPanel
-                        key={work?.id ?? 'none'}
-                        sources={searchSources}
-                        episodeId={episode.id}
-                        busy={state.workOperation !== 'idle'}
-                        value={panelDraft}
-                        onApply={async (next, count, keepOpen = false) => {
-                          if (keepOpen) store.setDraft(next)
-                          else if (work) {
-                            // 全置換も本文の取り込みと同じく、退避成功後に書き換える。
-                            // モーダルを閉じるまで Undo できるよう開いたままにする。
-                            try {
-                              await store.applyImportedBody({
-                                workId: work.id,
-                                episodeId: episode.id,
-                                expected: panelDraft,
-                                body: next,
-                              })
-                            } catch {
-                              show('一括置換できませんでした。本文を確認してもう一度お試しください')
-                              return false
-                            }
-                          }
-                          show(`${count}件を置換しました`)
-                          return true
-                        }}
-                        onJump={(match) => {
-                          setPane('editor')
-                          requestAnimationFrame(() =>
-                            editorRef.current?.selectRange(match.start, match.end),
-                          )
-                        }}
-                        onClose={closeSearch}
-                        onReplace={async (sources, query, replacement, target) => {
-                          if (!work) return false
-                          const result = await store.replaceWorkMatches({
-                            workId: work.id,
-                            sources,
-                            query,
-                            replacement,
-                            target,
-                          })
-                          if (result.committed)
-                            show(result.warning ?? `${result.count}件を置換しました`)
-                          return result.committed
-                        }}
-                        onUndo={async (entry) => {
-                          if (!work) return false
-                          if (
-                            entry.mode === 'draft' &&
-                            entry.changes.length === 1 &&
-                            entry.changes[0]?.episodeId === episode.id
-                          ) {
-                            const [change] = entry.changes
-                            if (store.getSnapshot().draft !== change.after) {
-                              throw new Error('本文が変わったため元に戻せませんでした')
-                            }
-                            store.setDraft(change.before)
-                            show('置換を元に戻しました')
-                            return true
-                          }
-                          const result = await store.restoreWorkReplacements({
-                            workId: work.id,
-                            changes: entry.changes,
-                          })
-                          if (result.committed) show(result.warning ?? '置換を元に戻しました')
-                          return result.committed
-                        }}
-                        onNavigate={async (sources, query, match) => {
-                          if (!work) return
-                          const range = await store.navigateWorkMatch({
-                            workId: work.id,
-                            sources,
-                            query,
-                            match,
-                          })
-                          setPane('editor')
-                          requestAnimationFrame(() =>
-                            editorRef.current?.selectRange(range.start, range.end),
-                          )
-                        }}
-                      />
-                    </div>
-                  ) : null}
                 </div>
                 <ResizeHandle
                   label="本文とプレビューの幅を調整"
@@ -1523,24 +1521,27 @@ const Writer = memo(function Writer({
             </div>
           ) : work ? (
             <div className="relative flex flex-1 flex-col items-center justify-center gap-4 p-8">
-              <Button
-                ref={searchButtonRef}
-                aria-label="検索・置換"
-                onClick={() => setReplaceOpen((v) => !v)}
-              >
-                検索・置換
-              </Button>
-              {replaceOpen ? (
-                <WorkSearchPanel
-                  sources={searchSources}
-                  value=""
-                  busy={false}
-                  onApply={() => {}}
-                  onNavigate={async () => {}}
-                  onReplace={async () => {}}
-                  onClose={closeSearch}
-                />
-              ) : null}
+              <div className="relative flex flex-col items-center">
+                <Button
+                  ref={searchButtonRef}
+                  aria-label="検索・置換"
+                  onClick={() => setReplaceOpen((v) => !v)}
+                >
+                  検索・置換
+                </Button>
+                {replaceOpen ? (
+                  <WorkSearchPanel
+                    sources={searchSources}
+                    value=""
+                    busy={false}
+                    onApply={() => {}}
+                    onNavigate={async () => {}}
+                    onReplace={async () => {}}
+                    onClose={closeSearch}
+                    className="left-1/2 right-auto -translate-x-1/2 max-lg:inset-x-auto max-lg:w-[min(360px,calc(100vw_-_16px))]"
+                  />
+                ) : null}
+              </div>
               <button
                 type="button"
                 onClick={() => setNewEpisodeOpen(true)}

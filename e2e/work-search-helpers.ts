@@ -45,11 +45,19 @@ export async function workSearchFlow(page: Page, mobile: boolean) {
   await expect(page.getByText('4件・2話', {exact: true})).toBeVisible()
   const panelBox = await page.locator('[data-work-search-panel]').boundingBox()
   const replaceBox = await page.getByRole('button', {name: 'すべて置換', exact: true}).boundingBox()
+  const searchBtnBox = await page.getByRole('button', {name: '検索・置換', exact: true}).boundingBox()
+  const editorBox = await textarea.boundingBox()
   expect(panelBox).not.toBeNull()
   expect(replaceBox).not.toBeNull()
+  expect(searchBtnBox).not.toBeNull()
   const viewportHeight = page.viewportSize()?.height ?? 0
   expect((panelBox?.y ?? 0) + (panelBox?.height ?? 0)).toBeLessThanOrEqual(viewportHeight)
   expect((replaceBox?.y ?? 0) + (replaceBox?.height ?? 0)).toBeLessThanOrEqual(viewportHeight)
+  // 検索・置換ボタンの直下に開き、PC では編集原稿（textarea）の上に被らないこと
+  expect(panelBox?.y ?? 0).toBeGreaterThanOrEqual((searchBtnBox?.y ?? 0) + (searchBtnBox?.height ?? 0))
+  if (!mobile && panelBox && editorBox) {
+    expect(panelBox.x).toBeGreaterThanOrEqual(editorBox.x + editorBox.width - 1)
+  }
   await page.screenshot({path: mobile ? '/tmp/cot29-implemented-mobile.png' : '/tmp/cot29-implemented-desktop.png'})
   await page.getByRole('button', { name: /第二話・2段落目/ }).click()
   await expect(page.locator('[data-work-search-panel]')).toBeVisible()

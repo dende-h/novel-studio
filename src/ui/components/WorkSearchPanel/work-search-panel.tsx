@@ -35,6 +35,7 @@ interface Props {
   ) => Promise<unknown>
   onUndo?: (entry: SearchUndoEntry) => unknown
   onClose: () => void
+  className?: string
 }
 
 export function WorkSearchPanel({
@@ -48,6 +49,7 @@ export function WorkSearchPanel({
   onReplace,
   onUndo,
   onClose,
+  className,
 }: Props) {
   const titleId = useId()
   const [scope, setScope] = useState<'episode' | 'work'>('episode')
@@ -195,7 +197,10 @@ export function WorkSearchPanel({
           onClose()
         }
       }}
-      className="absolute top-2.5 right-3.5 z-20 flex max-h-[min(85dvh,calc(100%_-_20px))] w-[360px] flex-col gap-2.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest p-3.5 font-sans shadow-lg max-lg:inset-x-2 max-lg:w-auto"
+      className={cn(
+        'absolute top-full right-4 z-30 mt-1.5 flex max-h-[min(75dvh,calc(100dvh_-_132px))] w-[360px] flex-col gap-2.5 rounded-lg border border-outline-variant/30 bg-surface-container-lowest p-3.5 font-sans shadow-lg max-lg:inset-x-2 max-lg:max-h-[min(75dvh,calc(100dvh_-_196px))] max-lg:w-auto',
+        className,
+      )}
     >
       <div className="flex items-center justify-between">
         <h3 id={titleId} className="font-medium text-[13px]">
