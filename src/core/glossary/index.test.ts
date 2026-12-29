@@ -327,15 +327,22 @@ describe('suggestRefs（別名も独立候補・挿入表記付き・一致度�
     expect(suggestRefs('り', es).map((r) => r.entry.id)).toEqual(['a', 'b'])
   })
 
-  it('GSG3: 空 query は正式名のみを五十音順に limit 件', () => {
+  it('GSG3: 空 query は五十音順の各項目の直下に別名も含めて返し、limit を守る', () => {
     const es = [
-      entry({ id: '1', name: 'う', reading: 'う', aliases: ['zzz'] }),
-      entry({ id: '2', name: 'あ', reading: 'あ' }),
+      entry({ id: '1', name: 'う', reading: 'う', aliases: ['うの別名'] }),
+      entry({ id: '2', name: 'あ', reading: 'あ', aliases: ['あの別名', '  ', 'あ'] }),
       entry({ id: '3', name: 'い', reading: 'い' }),
     ]
-    const out = suggestRefs('', es, 2)
-    expect(out.map((r) => r.entry.id)).toEqual(['2', '3'])
-    expect(out.every((r) => !r.isAlias)).toBe(true) // 空 query で別名は出さない
+    const all = suggestRefs('', es)
+    expect(all.map((r) => ({ id: r.entry.id, name: r.name, isAlias: r.isAlias }))).toEqual([
+      { id: '2', name: 'あ', isAlias: false },
+      { id: '2', name: 'あの別名', isAlias: true },
+      { id: '3', name: 'い', isAlias: false },
+      { id: '1', name: 'う', isAlias: false },
+      { id: '1', name: 'うの別名', isAlias: true },
+    ])
+    const limited = suggestRefs('', es, 2)
+    expect(limited.map((r) => r.name)).toEqual(['あ', 'あの別名'])
   })
 
   it('GSG4: 既定では件数を絞らない（一致する分はすべて返す・UI 側でスクロール）', () => {
@@ -362,11 +369,23 @@ describe('suggestRefs（別名も独立候補・挿入表記付き・一致度�
     expect(out[0]?.entry.id).toBe('y') // 用語集（正式名）へは entry で辿れる
   })
 
-  it('正式名で引くと正式名候補（別名は出さない）', () => {
-    const yggd = entry({ id: 'y', name: 'ユグドラシル', aliases: ['世界樹'] })
-    const out = suggestRefs('ユグ', [yggd])
+  it('正式名や読みで引くと正式名を先頭に、その項目の別名も候補に出る', () => {
+    const yggd = entry({
+      id: 'y',
+      name: 'ユグドラシル',
+      reading: 'ゆぐどらしる',
+      aliases: ['世界樹'],
+    })
+    const other = entry({ id: 'o', name: '大ユグ', reading: 'おおゆぐ' })
+    const out = suggestRefs('ユグ', [other, yggd])
     expect(out.map((r) => ({ name: r.name, isAlias: r.isAlias }))).toEqual([
+      { name: 'ユグドラシル', isAlias: false }, // 前方一致
+      { name: '大ユグ', isAlias: false }, // 部分一致
+      { name: '世界樹', isAlias: true }, // 正式名一致の別名
+    ])
+    expect(suggestRefs('ゆぐ', [yggd]).map((r) => ({ name: r.name, isAlias: r.isAlias }))).toEqual([
       { name: 'ユグドラシル', isAlias: false },
+      { name: '世界樹', isAlias: true },
     ])
   })
 

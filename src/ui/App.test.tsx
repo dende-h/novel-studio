@@ -221,7 +221,7 @@ describe('App（エディタ結合：本文/プレビュー・自動保存・履
     expect(screen.getByRole('button', { name: 'アリス' })).toBeInTheDocument()
   })
 
-  it('一括置換：検索語の件数を出し、すべて置換で本文へ反映する', async () => {
+  it('一括置換：検索語の件数を出し、すべて置換で本文へ反映し、閉じるまで元に戻せる', async () => {
     const store = makeStore()
     await seedWorkEpisode(store)
     render(<App store={store} />)
@@ -246,8 +246,37 @@ describe('App（エディタ結合：本文/プレビュー・自動保存・履
           (s) => s.origin === 'safety' && JSON.stringify(s).includes('猫が来た。猫が鳴いた。'),
         ),
     ).toBe(true)
-    // 適用後はパネルが閉じる
+    // 適用後もモーダルは閉じず、フッターの元に戻すで全件を戻せる
+    expect(screen.getByLabelText('検索する語')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: '元に戻す' }))
+    await waitFor(() => expect(textarea).toHaveValue('猫が来た。猫が鳴いた。'))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '元に戻す' })).toBeNull())
+
+    // 1件置換してからモーダルを閉じると Undo 履歴はリセットされる
+    fireEvent.click(screen.getByRole('button', { name: 'この1件を置換' }))
+    await waitFor(() => expect(textarea).toHaveValue('犬が来た。猫が鳴いた。'))
+    expect(await screen.findByRole('button', { name: '元に戻す' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '閉じる' }))
     expect(screen.queryByLabelText('検索する語')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '検索・置換' }))
+    expect(screen.queryByRole('button', { name: '元に戻す' })).toBeNull()
+  })
+
+  it('この話の検索結果をクリックするとモーダルを閉じずに該当語へカーソルを飛ばす', async () => {
+    const store = makeStore()
+    await seedWorkEpisode(store)
+    render(<App store={store} />)
+
+    const textarea = (await screen.findByRole('textbox', { name: '本文' })) as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: '猫が来た。\n太陽が昇る。' } })
+    fireEvent.click(screen.getByRole('button', { name: '検索・置換' }))
+    fireEvent.change(screen.getByLabelText('検索する語'), { target: { value: '太陽' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /2段落目/ }))
+    await waitFor(() =>
+      expect(textarea.value.slice(textarea.selectionStart, textarea.selectionEnd)).toBe('太陽'),
+    )
+    expect(screen.getByLabelText('検索する語')).toBeInTheDocument()
   })
 
   it('一括置換：0件のときは「すべて置換」が無効', async () => {

@@ -54,7 +54,7 @@ Cloudflare Pages Functions
 | 本文プレビューの段落更新 | `src/ui/components/PreviewPane/use-preview-html.ts` の `usePreviewHtml`（記法解析と HTML 生成、用語集変更時に再生成）、`preview-pane.tsx`（段落 DOM 差し替え） |
 | プレビューのスクロール・入力位置への追従 | `src/ui/components/PreviewPane/preview-pane.tsx`（縦書きホイール・表示位置の追従・スクロール不要な位置の描画予約抑制・段落内の文字ノード探索）＋同階層の `preview-position.ts`（段落ごとの記法とキャレット位置の照合）、`EditorPane/editor-pane.tsx` の `onCaretChange` → `App.tsx` の `getPreviewPosition`・`followRef` → `PreviewPane` の `followCaret` |
 | エディタの入力・ショートカット・サジェスト | `src/ui/components/EditorPane/`（`editor-pane.tsx` は入力欄と本文に差があるときだけ、選択位置の復元前に反映。縦横の補完は `src/ui/_utils/caretCoordinates.ts` の `createCaretMeasurer` で計測用の段落を短時間再利用） |
-| 作品全体の検索・置換・一致への移動 | `src/core/search/workSearch.ts` + `src/ui/components/WorkSearchPanel/` + `src/ui/store/editorStore.ts`（この話の結果/個別置換は `src/ui/components/EditorPane/replace-panel.tsx`） |
+| 作品全体の検索・置換・一致への移動・Undo | `src/core/search/workSearch.ts` + `src/ui/components/WorkSearchPanel/` + `src/ui/store/editorStore.ts`（`restoreWorkReplacements`、この話の結果選択・カーソル移動・個別置換は `src/ui/components/EditorPane/replace-panel.tsx`） |
 | 保存・自動保存・undo・開いている作品の状態 | `src/ui/store/editorStore.ts`、保存前の正本照合は同階層の `check-current-work.ts`・`check-current-work.worker.ts` |
 | データの永続化・スキーマ移行 | `src/core/storage/*Repository.ts` |
 | 用語集（`@`参照の解決先・**コトノハ-grove- へ送られる**）の挙動 | `src/core/glossary/index.ts` + `src/ui/components/GlossaryView/` |

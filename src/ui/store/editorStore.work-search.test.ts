@@ -277,4 +277,33 @@ describe('作品全体検索の保存・履歴・競合', () => {
       expect(resolveRef(name, work.glossary ?? [])?.id).toBe(entry.id)
     expect(blocksToNotation(required(work.episodes[1]).blocks)).toContain('[[猫]] [[にゃんこ]]')
   })
+  it('restoreWorkReplacements で全話一括置換を元に戻し、未変更話や編集済み本文を守る', async () => {
+    const { store, repo } = await fixture()
+    const input = request(store)
+    const beforeEp0 = blocksToNotation(required(store.getSnapshot().work?.episodes[0]).blocks)
+    const beforeEp1 = store.getSnapshot().draft
+    await store.replaceWorkMatches(input)
+    const afterEp0 = blocksToNotation(required(store.getSnapshot().work?.episodes[0]).blocks)
+    const afterEp1 = store.getSnapshot().draft
+    expect(afterEp0).toBe('犬 犬')
+    expect(afterEp1).toBe('犬😀犬')
+
+    const work = required(store.getSnapshot().work)
+    const changes = [
+      { episodeId: required(work.episodes[0]).id, before: beforeEp0, after: afterEp0 },
+      { episodeId: required(work.episodes[1]).id, before: beforeEp1, after: afterEp1 },
+    ]
+    const restored = await store.restoreWorkReplacements({ workId: work.id, changes })
+    expect(restored).toEqual({ committed: true })
+    expect(store.getSnapshot().draft).toBe(beforeEp1)
+    expect(blocksToNotation(required(store.getSnapshot().work?.episodes[0]).blocks)).toBe(beforeEp0)
+    expect(blocksToNotation(required((await repo.getWork(work.id))?.episodes[0]).blocks)).toBe(
+      beforeEp0,
+    )
+
+    // すでに元に戻したあとの再実行（本文が after と一致しない）は拒否する
+    await expect(store.restoreWorkReplacements({ workId: work.id, changes })).rejects.toThrow(
+      '元に戻せませんでした',
+    )
+  })
 })
