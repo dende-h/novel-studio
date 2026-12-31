@@ -1,5 +1,7 @@
 import { type Work, type WorkPlatform, WorkSchema } from '../schema'
 import { countWorkChars } from '../stats'
+import { canonicalWorkJson, sha256Hex } from '../sync/hash'
+import type { SyncBase } from '../sync/types'
 import { type KeyValueStore, listEntriesByPrefix } from './types'
 
 /**
@@ -182,8 +184,31 @@ export class WorkRepository {
     return work
   }
 
-  /** ゴミ箱の1件を完全に削除（不可逆）。 */
+  /** 端末で完全削除を確定し、伝播を待っている作品。 */
+  async purgeIntents() {
+    return new Set((await this.store.keys('syncpurge:')).map((k) => k.slice('syncpurge:'.length)))
+  }
+
+  async cancelPurge(id: string) {
+    await this.store.delete(`syncpurge:${id}`)
+  }
+
+  /** 期限切れでも、最後の同期より後の変更は自動で消さない。 */
+  async canExpire(id: string) {
+    if (await this.store.get(keyOf(id))) return false
+    const base = await this.store.get<SyncBase>(`syncbase:${id}`)
+    if (!base) return true
+    const item = await this.store.get<TrashedRecord>(trashKeyOf(id))
+    return !!item && (await sha256Hex(canonicalWorkJson(item.work))) === base.baseHash
+  }
+
   async purgeTrashedWork(id: string): Promise<void> {
+    if ((await this.store.get(trashKeyOf(id))) && (await this.store.get(`syncbase:${id}`)))
+      await this.store.set(`syncpurge:${id}`, true)
+    await this.removeTrashRecord(id)
+  }
+
+  async removeTrashRecord(id: string) {
     await this.store.delete(trashKeyOf(id))
   }
 
@@ -194,7 +219,12 @@ export class WorkRepository {
     const expired = records.filter(
       (r): r is TrashedRecord => r !== undefined && r.trashedAt + ttlMs <= now,
     )
-    await Promise.all(expired.map((r) => this.store.delete(trashKeyOf(r.work.id))))
-    return expired.map((r) => r.work.id)
+    const removed: string[] = []
+    for (const { work } of expired) {
+      if (!(await this.canExpire(work.id))) continue
+      await this.purgeTrashedWork(work.id)
+      removed.push(work.id)
+    }
+    return removed
   }
 }

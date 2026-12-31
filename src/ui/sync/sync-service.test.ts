@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
+import { blocksToNotation } from '@/core/exporter/blocksToNotation'
 import type { Staging } from '@/core/game'
 import type { IdeaNote } from '@/core/idea'
+import { parseEpisodeBody } from '@/core/parser/parseNotation'
 import type { Plot } from '@/core/plot'
 import { ProfileRepository } from '@/core/profile'
 import type { ProofreadRecord } from '@/core/proofread/decisions'
@@ -26,12 +28,18 @@ import { canonicalWorkJson, sha256Hex } from '@/core/sync/hash'
 import { SyncBaseRepository } from '@/core/sync/syncBaseRepository'
 import type { SyncLostEntry } from '@/core/sync/syncLostRepository'
 import type { RemoteWorkMeta } from '@/core/sync/types'
-import { createSyncService, type SyncDeps } from './sync-service'
+import { createSyncService, type ReconcileSummary, type SyncDeps } from './sync-service'
 
 /**
  * reconcile ループの結合テスト。サーバは仕様（CAS・LWW・トゥームストーン）どおりの
  * in-memory フェイクで再現し、「1 端末のローカル状態＋フェイクサーバ」で往復を検証する。
  */
+
+function firstReview(summary: ReconcileSummary | null | undefined) {
+  const review = summary?.reviews?.[0]
+  if (!review) throw new Error('確認待ちの作品がありません')
+  return review
+}
 
 const mkWork = (id: string, title: string, updatedAt: number): Work => ({
   id,
@@ -278,28 +286,33 @@ describe('sync-service reconcile', () => {
     expect(second).toEqual({ pushed: 0, pulled: 0, conflicts: [], changedLocal: false })
   })
 
-  it('競合（双方編集）はリモートが新しければ snapshot 退避してから pull する', async () => {
+  it('競合は時刻で上書きせず、選択後に端末版を退避してクラウド版を使う', async () => {
     const { repo, snapshotRepo, remote, service } = makeEnv()
     await repo.saveWork(mkWork('w1', 'v1', 100))
     await service.reconcile() // base 確立
     await repo.saveWork(mkWork('w1', 'ローカル編集', 150))
     await remote.seed(mkWork('w1', 'リモート編集', 300)) // 別端末が先に push した体
     const summary = await service.reconcile()
-    expect(summary?.conflicts).toEqual([{ workId: 'w1', winner: 'remote' }])
+    expect(summary?.reviews).toHaveLength(1)
+    expect((await repo.getWork('w1'))?.title).toBe('ローカル編集')
+    const result = await service.resolveConflict?.(firstReview(summary), 'cloud')
+    expect(result?.conflicts).toEqual([{ workId: 'w1', winner: 'remote' }])
     expect((await repo.getWork('w1'))?.title).toBe('リモート編集')
     // 敗者（ローカル編集版）が履歴に退避されている
     const snaps = await snapshotRepo.list('w1')
     expect(snaps.some((s) => s.work.title === 'ローカル編集')).toBe(true)
   })
 
-  it('競合はローカルが新しければ CAS を踏み直して push で勝つ', async () => {
+  it('端末版の採用を選ぶまで新しい端末版も送らない', async () => {
     const { repo, remote, service } = makeEnv()
     await repo.saveWork(mkWork('w1', 'v1', 100))
     await service.reconcile()
     await remote.seed(mkWork('w1', 'リモート編集', 200))
     await repo.saveWork(mkWork('w1', 'ローカル編集（新しい）', 300))
     const summary = await service.reconcile()
-    expect(summary?.conflicts).toEqual([{ workId: 'w1', winner: 'local' }])
+    expect(remote.rows.get('w1')?.json).toContain('リモート編集')
+    const result = await service.resolveConflict?.(firstReview(summary), 'local')
+    expect(result?.conflicts).toEqual([{ workId: 'w1', winner: 'local' }])
     expect(remote.rows.get('w1')?.json).toContain('ローカル編集（新しい）')
   })
 
@@ -321,7 +334,8 @@ describe('sync-service reconcile', () => {
     const { repo, remote, service } = makeEnv()
     await repo.saveWork(mkWork('w1', '完全削除される', 100))
     await service.reconcile()
-    await repo.deleteWork('w1') // ゴミ箱を経ず消えた体（purge 済み）
+    await repo.trashWork('w1', 200)
+    await repo.purgeTrashedWork('w1')
     await service.reconcile()
     expect(remote.rows.get('w1')?.deleted).toBe(1)
   })
@@ -344,7 +358,8 @@ describe('sync-service reconcile', () => {
     const { repo, bases, service } = makeEnv(remote)
     await repo.saveWork(mkWork('w1', '消される', 100))
     await service.reconcile()
-    await repo.deleteWork('w1') // ローカルで purge 済み
+    await repo.trashWork('w1', 200)
+    await repo.purgeTrashedWork('w1')
 
     // DELETE がオフライン等で失敗する状況。base を消してしまうと次の reconcile が
     // 「他端末の新規」と誤認して pull し、消した作品が復活する（旧設計の失敗）。
@@ -367,7 +382,8 @@ describe('sync-service reconcile', () => {
     const { repo, service } = makeEnv(remote)
     await repo.saveWork(mkWork('w1', '消される', 100))
     await service.reconcile()
-    await repo.deleteWork('w1') // ローカルで purge 済み
+    await repo.trashWork('w1', 200)
+    await repo.purgeTrashedWork('w1')
     await remote.seed(mkWork('w1', '別端末が編集継続', 2_000_000)) // その後の編集
 
     const summary = await service.reconcile()
@@ -413,11 +429,9 @@ describe('sync-service reconcile', () => {
     }
 
     const summary = await service.reconcile()
-    // 往復中の編集は黙って消えず、再計画の三方向差分で競合（リモート勝ち）として退避される
-    expect(summary?.conflicts).toEqual([{ workId: 'w1', winner: 'remote' }])
-    expect((await repo.getWork('w1'))?.title).toBe('リモート編集')
-    const snaps = await snapshotRepo.list('w1')
-    expect(snaps.some((s) => s.work.title === '往復中の編集')).toBe(true)
+    expect(summary?.reviews?.[0]?.local.title).toBe('往復中の編集')
+    expect((await repo.getWork('w1'))?.title).toBe('往復中の編集')
+    expect(await snapshotRepo.list('w1')).toHaveLength(0)
   })
 
   it('pull の取得中に未保存編集が始まったら適用しない', async () => {
@@ -471,9 +485,9 @@ describe('sync-service reconcile', () => {
     await fetched
     release()
     await replacing
-    await syncing
+    expect((await syncing)?.reviews).toHaveLength(1)
     expect((await repo.getWork('w1'))?.title).toBe('置換後')
-    expect(remote.rows.get('w1')?.json).toContain('置換後')
+    expect(remote.rows.get('w1')?.json).toContain('リモート編集')
   })
 
   it.each([
@@ -513,7 +527,7 @@ describe('sync-service reconcile', () => {
     expect(seen).toEqual([1])
   })
 
-  it('CAS 409（同期中に他端末が push）は manifest を取り直して 1 回で解決する', async () => {
+  it('CAS 409（同期中に他端末が push）は manifest を取り直して確認を待つ', async () => {
     let raced = false
     const remote = makeFakeRemote({
       onManifest: async () => {
@@ -531,9 +545,8 @@ describe('sync-service reconcile', () => {
     await service.reconcile()
     await repo.saveWork(mkWork('w1', 'この端末の編集', 200))
     const summary = await service.reconcile()
-    // 409 → 再 reconcile → 三方向差分で競合として解決（リモートの方が新しいので remote 勝ち）
-    expect(summary?.conflicts.map((c) => c.winner)).toContain('remote')
-    expect((await repo.getWork('w1'))?.title).toBe('他端末が先に編集')
+    expect(summary?.reviews?.[0]?.cloud.title).toBe('他端末が先に編集')
+    expect((await repo.getWork('w1'))?.title).toBe('この端末の編集')
   })
 })
 
@@ -1396,14 +1409,14 @@ describe('競合の通知（決着したものだけ報告する）', () => {
     await repo.saveWork(mkWork('w1', 'ローカル編集', 150))
     await remote.seed(mkWork('w1', 'リモート編集', 300))
 
-    await service.reconcile()
-    // 作品の内容は履歴（snapshot）にあるので json は持たず、辿るための記録だけを残す。
+    const result = await service.reconcile()
+    await service.resolveConflict?.(firstReview(result), 'cloud')
     expect(lost.get('w1')).toMatchObject({
       kind: 'work',
       reason: 'conflict',
       title: 'ローカル編集',
     })
-    expect(lost.get('w1')?.json).toBeUndefined()
+    expect(lost.get('w1')?.json).toContain('ローカル編集')
   })
 
   it('競合で退避した版は履歴で「同期で退避」と分かる', async () => {
@@ -1413,7 +1426,8 @@ describe('競合の通知（決着したものだけ報告する）', () => {
     await repo.saveWork(mkWork('w1', 'ローカル編集', 150))
     await remote.seed(mkWork('w1', 'リモート編集', 300))
 
-    await service.reconcile()
+    const result = await service.reconcile()
+    await service.resolveConflict?.(firstReview(result), 'cloud')
     const snaps = await snapshotRepo.list('w1')
     expect(snaps.find((s) => s.work.title === 'ローカル編集')?.origin).toBe('sync')
   })
@@ -1570,4 +1584,178 @@ describe('同期の軽量化・無駄な再実行防止', () => {
     const second = await service.reconcile()
     expect((first?.pushed ?? 0) + (second?.pushed ?? 0)).toBe(10)
   })
+})
+
+describe('再ログイン時の原稿保全', () => {
+  const book = (first: string, second: string, at: number) => ({
+    ...mkWork('book', '物語', at),
+    episodes: [first, second].map((text, i) => ({
+      id: String(i),
+      title: `話${i}`,
+      blocks: parseEpisodeBody(text),
+    })),
+  })
+  const texts = (work: Work | undefined) => work?.episodes.map((ep) => blocksToNotation(ep.blocks))
+  it.each([
+    ['端末\n二', '一\n二', '別の話', ['端末\n二', '別の話']],
+    ['端末\n二', '一\nクラウド', '三', ['端末\nクラウド', '三']],
+  ] as const)('時計が遅れた端末と別端末を共通版から統合する %s %s', async (local, cloud, second, expected) => {
+    const a = makeEnv()
+    const b = makeEnv(a.remote)
+    await a.repo.saveWork(book('一\n二', '三', 100))
+    await a.service.reconcile()
+    await b.service.reconcile()
+    await a.repo.saveWork(book(local, '三', 50))
+    await b.repo.saveWork(book(cloud, second, 300))
+    await b.service.reconcile()
+    const result = await a.service.reconcile()
+    expect(result?.reviews).toBeUndefined()
+    expect(texts(await a.repo.getWork('book'))).toEqual(expected)
+    await b.service.reconcile()
+    expect(texts(await b.repo.getWork('book'))).toEqual(expected)
+    expect((await a.service.reconcile())?.pushed).toBe(0)
+  })
+  it('同じ段落は保留し、古い確認は無効化し、両方残すと独立した作品になる', async () => {
+    const { repo, service, remote } = makeEnv()
+    await repo.saveWork(book('元', '三', 10))
+    await service.reconcile()
+    await repo.saveWork(book('手元', '三', 400))
+    await remote.seed(book('別端末', '三', 100))
+    const first = await service.reconcile()
+    expect(first?.reviews).toHaveLength(1)
+    await remote.seed(book('別端末の続き', '三', 200))
+    const second = await service.resolveConflict?.(firstReview(first), 'local')
+    expect(second?.reviews).toHaveLength(1)
+    expect(remote.rows.get('book')?.json).toContain('別端末の続き')
+    await service.resolveConflict?.(firstReview(second), 'both')
+    expect(texts(await repo.getWork('book'))).toEqual(['別端末の続き', '三'])
+    expect((await repo.listWorksFull()).map((w) => texts(w)?.[0]).sort()).toEqual(
+      ['別端末の続き', '手元'].sort(),
+    )
+    expect(remote.rows.size).toBe(2)
+  })
+  it('旧ハッシュのみでは分岐を推測しない。一致後にだけ共通本文を補う', async () => {
+    const { repo, service, remote, bases } = makeEnv()
+    const base = book('一', '二', 100)
+    const baseHash = await sha256Hex(canonicalWorkJson(base))
+    await bases.set({ workId: 'book', baseHash, remoteUpdatedAt: 100, syncedAt: 100 })
+    await repo.saveWork(book('手元', '二', 300))
+    await remote.seed(book('一', '遠隔', 200))
+    expect((await service.reconcile())?.reviews).toHaveLength(1)
+    await repo.saveWork(base)
+    await remote.seed(base)
+    await service.reconcile()
+    expect(await bases.ancestor('book', baseHash)).toEqual(base)
+  })
+  it('移行中に端末から消えた作品を削除と推測せずクラウドから戻す', async () => {
+    const { repo, service, remote } = makeEnv()
+    await repo.saveWork(book('一', '二', 10))
+    await service.reconcile()
+    await repo.deleteWork('book')
+    await service.reconcile()
+    expect(remote.rows.get('book')?.deleted).toBe(0)
+    expect(texts(await repo.getWork('book'))).toEqual(['一', '二'])
+  })
+  it('通信失敗は同期済みにせず、サーバーの世代が同じでも再送する', async () => {
+    const { repo, service, remote } = makeEnv()
+    await repo.saveWork(book('一', '二', 10))
+    await service.reconcile()
+    const put = remote.api.putWork
+    remote.api.putWork = async () => null
+    await repo.saveWork(book('未送信', '二', 20))
+    expect((await service.reconcile())?.incomplete).toBe(true)
+    remote.api.putWork = put
+    expect((await service.poll())?.pushed).toBe(1)
+    expect(remote.rows.get('book')?.json).toContain('未送信')
+  })
+  it('クラウドのハッシュ不一致で原稿を上書きしない', async () => {
+    const { repo, service, remote } = makeEnv()
+    await repo.saveWork(book('元', '二', 10))
+    await service.reconcile()
+    await remote.seed(book('別', '二', 20), { docHash: 'broken' })
+    expect((await service.reconcile())?.incomplete).toBe(true)
+    expect(texts(await repo.getWork('book'))).toEqual(['元', '二'])
+  })
+})
+
+describe('旧形式・退避・削除の境界', () => {
+  it('旧クライアントのキー順や空白が違っても読める。未知欄を落とす同期は行わない', async () => {
+    const { repo, service, remote } = makeEnv()
+    const raw = { title: '旧形式', episodes: [], id: 'w1' }
+    await remote.seedItem('w1', JSON.stringify(raw, null, 2), 200)
+    await service.reconcile()
+    expect(await repo.getWork('w1')).toEqual(raw)
+    const future = JSON.stringify({ ...raw, title: '将来版', newField: '未対応' })
+    await remote.seedItem('w1', future, 300)
+    expect((await service.reconcile())?.incomplete).toBe(true)
+    expect(await repo.getWork('w1')).toEqual(raw)
+    expect(remote.rows.get('w1')?.json).toBe(future)
+  })
+
+  it('未送信の編集を含むゴミ箱は自動期限切れで消さない', async () => {
+    const { repo, service } = makeEnv()
+    await repo.saveWork(mkWork('w1', '初稿', 100))
+    await service.reconcile()
+    await repo.saveWork(mkWork('w1', '未送信', 200))
+    await repo.trashWork('w1', 300)
+    expect(await repo.purgeExpiredTrash(9999, 500)).toEqual([])
+    expect((await repo.listTrash())[0]?.title).toBe('未送信')
+  })
+
+  it('他端末の完全削除と未送信の変更が重なっても画像を含めて別作品に残る', async () => {
+    const { repo, service, remote } = makeEnv()
+    const initial = mkWork('w1', '初稿', 100)
+    await repo.saveWork(initial)
+    await service.reconcile()
+    await repo.saveWork({ ...initial, title: '未送信', coverImage: 'data:image/png;base64,YQ==' })
+    await remote.api.deleteWork('w1', 300)
+    await service.reconcile()
+    const list = await repo.listWorksFull()
+    expect(list).toHaveLength(1)
+    expect(list[0]?.id).not.toBe('w1')
+    expect(list[0]?.title).toContain('未送信')
+    expect(list[0]?.coverImage).toBe('data:image/png;base64,YQ==')
+  })
+
+  it('退避先が満杯なら決定を適用せずに二版を維持する', async () => {
+    const { repo, service, remote, snapshotRepo } = makeEnv()
+    await repo.saveWork(mkWork('w1', '端末', 100))
+    await remote.seed(mkWork('w1', 'クラウド', 200))
+    const first = await service.reconcile()
+    vi.spyOn(snapshotRepo, 'append').mockRejectedValueOnce(new Error('quota'))
+    const result = await service.resolveConflict?.(firstReview(first), 'cloud')
+    expect(result?.incomplete).toBe(true)
+    expect((await repo.getWork('w1'))?.title).toBe('端末')
+    expect(remote.rows.get('w1')?.json).toContain('クラウド')
+    expect((await service.reconcile())?.reviews).toHaveLength(1)
+  })
+})
+
+it('削除計画の直後に原稿を復元したときはクラウドの完全削除を見送る', async () => {
+  const { repo, service, remote } = makeEnv()
+  const initial = mkWork('w1', '初稿', 100)
+  await repo.saveWork(initial)
+  await service.reconcile()
+  await repo.trashWork('w1', 200)
+  await repo.purgeTrashedWork('w1')
+  const read = repo.purgeIntents.bind(repo)
+  vi.spyOn(repo, 'purgeIntents').mockImplementationOnce(async () => {
+    const ids = await read()
+    await repo.saveWork(initial)
+    return ids
+  })
+  await service.reconcile()
+  expect(remote.rows.get('w1')?.deleted).toBe(0)
+  expect(await repo.getWork('w1')).toEqual(initial)
+})
+
+it('移行時に同じ ID が通常とゴミ箱の両方にあるときはどちらも送信・削除しない', async () => {
+  const { repo, remote, service, store } = makeEnv()
+  await repo.saveWork(mkWork('w1', '編集中', 200))
+  await store.set('trash:w1', { work: mkWork('w1', '別の原稿', 100), trashedAt: 150 })
+  expect((await service.reconcile())?.incomplete).toBe(true)
+  expect(remote.rows.has('w1')).toBe(false)
+  expect(await repo.purgeExpiredTrash(9999, 100)).toEqual([])
+  expect((await repo.getWork('w1'))?.title).toBe('編集中')
+  expect((await repo.listTrash())[0]?.title).toBe('別の原稿')
 })

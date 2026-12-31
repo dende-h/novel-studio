@@ -1,4 +1,5 @@
 import type { Work } from '@/core/schema'
+import { workspaceDb } from '@/ui/workspace-db'
 
 /**
  * 保存を直列化しているストアごとに一つ。執筆が続く間はスキーマのロードを繰り返さない。
@@ -13,7 +14,12 @@ export function createWorkChecker() {
   }
 
   return async (work: Work): Promise<boolean | null> => {
-    if (typeof Worker === 'undefined' || document.visibilityState === 'hidden') return null
+    if (
+      workspaceDb() !== 'novel-studio' ||
+      typeof Worker === 'undefined' ||
+      document.visibilityState === 'hidden'
+    )
+      return null
     clearTimeout(idle)
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {

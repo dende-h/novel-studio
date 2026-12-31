@@ -35,6 +35,11 @@ function makeEnv(opts: { members?: string[] } = { members: ['user_1'] }) {
   return { env, works, rates, objects }
 }
 
+function required<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error('保存した版が見つかりません')
+  return value
+}
+
 type Handler = PagesFunction<never>
 
 function call(handler: Handler, env: unknown, request: Request): Promise<Response> {
@@ -222,12 +227,12 @@ describe('PUT → GET round-trip', () => {
     expect(putBody.syncedAt).toBeGreaterThan(0)
 
     // R2 には暗号化 blob が置かれる（平文そのものではない）。
-    const blob = objects.get('user_1/works/w1/doc')
+    const blob = objects.get(required(works.get('user_1:w1')).doc_key)
     expect(blob).toBeDefined()
     expect(new TextDecoder().decode(blob)).not.toContain('物語')
     // D1 行の形（媒体列は固定値）。
     expect(works.get('user_1:w1')).toMatchObject({
-      doc_key: 'user_1/works/w1/doc',
+      doc_key: expect.stringContaining('user_1/works/w1/versions/'),
       doc_hash: hash,
       doc_size: new TextEncoder().encode(WORK).byteLength,
       media_key: null,
@@ -389,4 +394,58 @@ describe('GET /api/sync/manifest', () => {
     expect(body.works[1]).toMatchObject({ trashedAt: 50, updatedAt: 60, syncedAt: 61 })
     expect(body.works[2]).toMatchObject({ deleted: 1 })
   })
+})
+
+describe('公開ポインタと旧形式との相互運用', () => {
+  it('旧固定キーを読み、更新後も旧クライアントが読み書きできる。世代は単調に進む', async () => {
+    const { env, works, objects } = makeEnv()
+    await call(onRequestPut, env, putReq('w1', WORK))
+    const row = required(works.get('user_1:w1'))
+    const legacy = 'user_1/works/w1/doc'
+    objects.set(legacy, required(objects.get(row.doc_key)))
+    objects.delete(row.doc_key)
+    row.doc_key = legacy
+    expect(await (await call(onRequestGet, env, getReq('w1'))).text()).toBe(WORK)
+    const next = putReq('w1', WORK, { base: row.doc_hash })
+    next.headers.set('x-base-version', String(row.synced_at))
+    expect((await call(onRequestPut, env, next)).status).toBe(200)
+    expect(required(works.get('user_1:w1')).synced_at).toBeGreaterThan(row.synced_at)
+    expect(objects.has(legacy)).toBe(true)
+    const stale = putReq('w1', 'stale', { base: row.doc_hash })
+    stale.headers.set('x-base-version', String(row.synced_at))
+    expect((await call(onRequestPut, env, stale)).status).toBe(409)
+    for (let n = 0; n < 5; n++)
+      expect(
+        (await call(onRequestPut, env, putReq('w1', WORK, { base: row.doc_hash }))).status,
+      ).toBe(200)
+    expect(objects.size).toBe(4)
+    expect(await (await call(onRequestGet, env, getReq('w1'))).text()).toBe(WORK)
+    await call(onRequestDelete, env, deleteReq('w1', 200))
+    expect(objects.size).toBe(0)
+  })
+  it('暗号文保存中の障害では公開済みの原稿と版番号が残る', async () => {
+    const { env, works } = makeEnv()
+    await call(onRequestPut, env, putReq('w1', WORK))
+    const before = { ...required(works.get('user_1:w1')) }
+    vi.spyOn(env.MEDIA, 'put').mockRejectedValueOnce(new Error('R2'))
+    expect(
+      (await call(onRequestPut, env, putReq('w1', 'new', { base: before.doc_hash }))).status,
+    ).toBe(503)
+    expect(works.get('user_1:w1')).toEqual(before)
+    expect(await (await call(onRequestGet, env, getReq('w1'))).text()).toBe(WORK)
+  })
+})
+
+it('ゴミ箱・完全削除の送信前に版が進んだら編集済みの版を保護する', async () => {
+  const { env, works } = makeEnv()
+  await call(onRequestPut, env, putReq('w1', WORK))
+  const row = required(works.get('user_1:w1'))
+  const update = WORK.replace('物語', '続き')
+  await call(onRequestPut, env, putReq('w1', update, { base: row.doc_hash }))
+  const patch = patchReq('w1', { trashedAt: 500, updatedAt: 500 })
+  const del = deleteReq('w1', 900)
+  for (const req of [patch, del]) req.headers.set('x-base-version', String(row.synced_at))
+  expect((await call(onRequestPatch, env, patch)).status).toBe(409)
+  expect((await call(onRequestDelete, env, del)).status).toBe(409)
+  expect(await (await call(onRequestGet, env, getReq('w1'))).text()).toBe(update)
 })

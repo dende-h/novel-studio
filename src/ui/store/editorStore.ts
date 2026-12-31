@@ -608,7 +608,8 @@ export function createEditorStore({
       for (const item of trash) {
         await withWorkMutationLock(item.id, async () => {
           const fresh = (await repo.listTrash()).find((entry) => entry.id === item.id)
-          if (!fresh || fresh.trashedAt + trashTtlMs > now()) return
+          if (!fresh || fresh.trashedAt + trashTtlMs > now() || !(await repo.canExpire(item.id)))
+            return
           await repo.purgeTrashedWork(item.id)
           await purgeWorkArtifacts(item.id)
           purgedExpired = true

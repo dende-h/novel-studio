@@ -91,8 +91,8 @@ export function SyncLostDialog({ open, onOpenChange, repo, onChanged }: SyncLost
           <DialogDescription>
             端末どうしで同じものを別々に編集したとき、また別の端末で削除されたときは、
             <strong>消える側の内容をこの端末に残します</strong>
-            。作品の競合は執筆画面の「履歴」に、それ以外（削除された作品・構造・プロット・ネタ帳・プロフィール）は
-            ここに JSON として残ります。保持は最大 {MAX_ENTRIES} 件・1 つにつき 1 世代で、
+            。作品の競合は執筆画面の「履歴」からも確認できます。「書き出し」がある版は JSON
+            ファイルで保存できます。保持は最大 {MAX_ENTRIES} 件・1 つにつき 1 世代で、
             超えた分は古いものから消えます（際限なく溜まりません）。
           </DialogDescription>
         </DialogHeader>

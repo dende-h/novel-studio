@@ -1,5 +1,6 @@
 import type { Work } from '@/core/schema'
 import type { Snapshot } from '@/core/snapshot'
+import { workspaceDb } from '@/ui/workspace-db'
 
 export interface SnapshotRequest {
   work: Work
@@ -26,7 +27,12 @@ export async function recordInWorker(
   minIntervalMs: number,
   current: Snapshot[],
 ): Promise<Snapshot[] | null> {
-  if (!current.length || typeof Worker === 'undefined' || document.visibilityState === 'hidden')
+  if (
+    !current.length ||
+    workspaceDb() !== 'novel-studio' ||
+    typeof Worker === 'undefined' ||
+    document.visibilityState === 'hidden'
+  )
     return null
   let worker: Worker | undefined
   let timer: ReturnType<typeof setTimeout> | undefined

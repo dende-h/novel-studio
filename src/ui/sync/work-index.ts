@@ -1,6 +1,5 @@
-import { WorkSchema } from '@/core/schema'
 import type { WorkRepository } from '@/core/storage/workRepository'
-import { sha256Hex } from '@/core/sync/hash'
+import { parseSyncWork, sha256Hex } from '@/core/sync/hash'
 import type { PlanInput, RemoteWorkMeta } from '@/core/sync/types'
 
 interface WorkDigest {
@@ -53,15 +52,13 @@ export async function readWorkIndex(
     // またはローカルがゴミ箱でリモートに実体があれば、送るとしても状態の更新だけ。
     // 削除後の復活やゴミ箱からの復元は同じハッシュでも本文が必要。
     const canOmitBody = (hash: string) =>
-      row?.deleted === 0 &&
-      (trashedAt !== undefined || (row.trashedAt === 0 && row.docHash === hash))
+      row?.deleted === 0 && row.docHash === hash && (trashedAt !== undefined || row.trashedAt === 0)
     if (prev && prev.rawDigest === rawDigest && canOmitBody(prev.hash)) {
       cache.set(key, prev)
       return { workId: id, hash: prev.hash, updatedAt: prev.updatedAt }
     }
     await yieldIfNeeded?.()
-    const work = WorkSchema.parse(raw)
-    if (work.id !== id) throw new Error('id mismatch')
+    const work = parseSyncWork(raw, id)
     const body = JSON.stringify(work)
     const hash = await sha256Hex(body)
     const updatedAt = work.updatedAt ?? 0
@@ -79,6 +76,7 @@ export async function readWorkIndex(
   }
   for (const { id, raw } of trash) {
     try {
+      if (cache.has(`work:${id}`)) throw new Error('duplicate work')
       const rec = raw as { work?: unknown; trashedAt?: unknown }
       if (typeof rec?.trashedAt !== 'number') throw new Error('invalid trashedAt')
       localTrash.push({ ...(await index(id, rec.work, rec.trashedAt)), trashedAt: rec.trashedAt })

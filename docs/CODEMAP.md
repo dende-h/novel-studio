@@ -9,7 +9,7 @@
 
 ## 0. 30秒でわかる全体像
 
-ローカルファーストの小説執筆ツール。原稿は既定で端末内（IndexedDB）にのみ置き、
+小説執筆ツール。ゲスト・無料は端末内（IndexedDB）で保存し、会員は端末に作業中の原稿を残しながらクラウドの確定版と照合する。
 クラウド同期・バックアップは有料オプトイン（at-rest 暗号化）。書き出し先は EPUB / 投稿サイト別TXT・ZIP / カクヨム互換ZIP / コトノハ-grove-（脚本の作品は体裁を整えたテキスト）。
 
 ```
@@ -64,7 +64,8 @@ Cloudflare Pages Functions
 | プロット（幕×ビート・伏線・秘密） | `src/core/plot/index.ts` + `src/ui/components/PlotView/plot-view.tsx` |
 | 執筆中に見る「この話のプロット」パネル（一覧＋ビート詳細の二段ドロワー） | `src/ui/components/PlotPeek/`（`plot-peek.tsx` 一覧 ＋ `beat-detail.tsx` 詳細）+ 表示ヘルパは `src/ui/plot/beat-ui.ts` |
 | マインドマップ／相関図／アウトライン | `src/core/structure/` + `src/ui/structure/` + 各 View |
-| クラウド同期の競合・差分ロジック | `src/core/sync/plan.ts`（純ロジック）→ `src/ui/sync/sync-service.ts`（配線）、同階層の `work-index.ts`（同期する作品とゴミ箱の照合） |
+| クラウド同期の競合・差分ロジック | `src/core/sync/plan.ts` と `src/core/sync/mergeWork.ts` → `src/ui/sync/sync-service.ts` → `src/ui/sync/sync-review.tsx` |
+| 旧端末からの引き継ぎ・保存先の分離 | `src/ui/workspace.tsx` と `src/ui/workspace-db.ts`、回帰テストは `e2e/sync-migration.spec.ts` |
 | 同期 API の挙動 | `functions/api/sync/` |
 | 課金・会員判定 | `src/core/billing/` + `functions/api/billing/` + `functions/api/_lib/membership.ts` |
 | 無料／有料の線（どの機能をどの状態で出すか） | `src/ui/Root.tsx`（`canUseCreativeTools` ほか）+ `src/ui/auth/derive-status.ts` |
@@ -152,9 +153,10 @@ Cloudflare Pages Functions
 | モジュール | 責務 |
 |---|---|
 | `src/core/sync/plan.ts` | **三方向差分の純ロジック** `planReconcile`（ローカル / リモート manifest / syncbase） |
-| `src/core/sync/hash.ts` | 正規化 JSON と `sha256Hex`（CAS の基準） |
+| `src/core/sync/mergeWork.ts` | 作品・話・段落の三方向統合と確認が必要な場合の判定 |
+| `src/core/sync/hash.ts` | 正規化 JSON、旧形式の読込検証、`sha256Hex`（CAS の基準） |
 | `src/core/sync/types.ts` | `RemoteWorkMeta`（サーバとの共有契約。`functions/api/sync/manifest.ts` と同形） |
-| `src/core/sync/syncBaseRepository.ts` | 最後に同期した版の記録 |
+| `src/core/sync/syncBaseRepository.ts` | 最後に同期した版の記録と比較用本文 |
 | `src/core/sync/syncLostRepository.ts` | 競合で退避した版の保管（`SyncLostEntry`・最大 20 件） |
 | `src/core/sync/activityMerge.ts` | 執筆記録の端末間マージ |
 | `src/core/grove/index.ts` | コトノハ-grove- 双方向同期（契約 v9）の応答スキーマ・突合計画・安全マージ（`planGroveListSync` `mergePulledWork` `isRemoteNewer` `findLocalWorkForRemote`） |
@@ -188,6 +190,7 @@ Cloudflare Pages Functions
 | ファイル | 責務 |
 |---|---|
 | `src/ui/main.tsx` | フォント読込・`createRoot`・Provider 積み上げ |
+| `src/ui/workspace.tsx` / `src/ui/workspace-db.ts` | アカウントと IndexedDB の対応、初回確認とログアウト中の案内 |
 | `src/ui/notation-converter.tsx` | Viteの独立入口 `/notation-converter/`。ブラウザ内で原稿を変換し、任意で取り込みページ（`#/import`）に引き継ぐ |
 | `src/ui/Root.tsx` | **ハッシュルーティングの分岐点**（下表）。リポジトリ生成と会員判定の配線 |
 | `src/ui/App.tsx` | 執筆画面本体（`#/write`）。エディタ・プレビュー・用語集・履歴パネル・推敲画面への入口と「直す箇所」の統括。本文・文字数は `DraftEditor`・`DraftCounts` で即時更新、周辺の `Writer` はプレビューの表示用本文を受け取る。**約1,600行** |
@@ -295,7 +298,7 @@ Cloudflare Pages Functions
 | `_api/` | サーバ呼び出しの薄いクライアント（`sync` `backup` `billing` `publish` `grove` `author` `mcp` `board` `game-assets` `game-templates`＝目録/実体の取得と staff の管理 API） |
 | `_utils/` | 純関数（`caretCoordinates` `focus-when-ready` `imageResizer` `exporters` `download` `format` `clipboard` `cover-tone` `audioMeta`＝音声ファイルの data URL 化と長さ計測・`sePlayer`＝効果音の試聴・`bgmPlayer`＝BGM の試聴（Web Audio・ループ区間つき・トグルで 1 曲だけ）） |
 | `hooks/` | React ライフサイクル依存のみ（`use-autosave` `use-auto-sync` `use-auto-backup` `use-live-snapshot` `use-preferences` `use-proofread-prefs` `use-proofread-record` `use-name-dismissals` `use-proofread-rules` `use-morph-analyzer` `use-narrow` `use-keyboard-inset` `use-pen-name` `use-mcp-update-context` `use-pane-sizes` `use-staff`＝運営か・`enabled` のときだけ `/api/board/me` を見る 等） |
-| `sync/` | 同期クライアント。`src/ui/sync/sync-service.ts` が本体（約1,200行・rawハッシュキャッシュ＋上限付き並列実行）・作品一覧の準備は `prepare-work-index.ts`＋`work-index.worker.ts`・`sync-gate` `sync-status` `sync-touch` |
+| `sync/` | 同期クライアント。`src/ui/sync/sync-service.ts` が本体、`src/ui/sync/sync-review.tsx` が競合比較と採用画面・作品一覧の準備は `prepare-work-index.ts`＋`work-index.worker.ts`・`sync-gate` `sync-status` `sync-touch` |
 | `src/ui/backup/backup-service.ts` | クラウド全体バックアップの実行。端末の読み書きは同階層の `local-backup-io.ts`、AI 連携用の全作品の収集と直列化は `live-snapshot.ts`・`live-snapshot.worker.ts` |
 | `game/` | 持ち込み素材のクラウド保管の配線（`asset-hosting.ts`＝API 結線と下り取り込み `pullHostedAssets`。ローカルが正・上りは追加時と明示操作のみ）／運営テンプレの目録を画面へ配る `template-catalog.ts`（`useTemplateCatalog`＝アプリで1つの `useSyncExternalStore`・localStorage に控え、`templateBgSrc` `templateSpriteSrc`、`resolveTemplateBackgrounds` `resolveTemplateSes` `resolveTemplateBgms`＝演出譜が指す目録の実体を素材の形にして書き出し・投稿へ、`templateSpriteDataUrl`） |
 | `plot/` | プロットの表示ヘルパ（React 非依存・`beat-ui.ts` に `STATUS_UI` `LINE_PALETTE` `lineColorOf` `beatStripeColor` `plainOf` `fmtCount`）。プロット画面と執筆画面のパネルで色・表記を揃える |
@@ -326,7 +329,7 @@ Clerk へ登録済みのクライアントの互換。消すとトークン更�
 |---|---|
 | `GET /api/sync/manifest` | 同期メタ一覧（本文なし・軽量）。`RemoteWorkMeta[]` |
 | `GET /api/sync/version` | 同期世代番号（ポーリング用・超軽量） |
-| `/api/sync/work` | Work 1件の同期本体。GET=pull / PUT=CAS push / PATCH=ゴミ箱伝播 / DELETE=purge |
+| `/api/sync/work` | `functions/api/sync/work.ts` で暗号化した版の保存・D1 の条件付き更新・旧固定キーの読込・ゴミ箱と完全削除 |
 | `POST /api/sync/activity` | 執筆記録の同期 |
 | `/api/backup` | クラウド全体バックアップ（セッション非依存） |
 | `/api/game-assets` | 持ち込みゲーム素材のクラウド保管（会員のみ・枚数/サイズ上限・暗号化）。GET=一覧/1件 / PUT / DELETE |
@@ -420,6 +423,7 @@ uv run .claude/skills/natural-japanese/scripts/lint.py <file>   # 仕事の文�
 | `docs/requirement/03-architecture.md` | **core/ui 境界・依存ポリシー・component 規約** |
 | `docs/requirement/04-glossary.md` | 用語集・`@` 参照の仕様 |
 | `docs/requirement/08-worldbuilding.md` | 世界観設定（作者専用スロット）の仕様 |
+| `docs/requirement/05-sync-migration.md` | 原稿保全、移行・切り戻し、互換性の確認手順 |
 | `docs/requirement/05-sync.md` / `docs/requirement/05-sync-setup.md` | 同期の設計と構築手順 |
 | `docs/requirement/06-release-prep.md` | リリース準備 |
 | `docs/requirement/07-analytics.md` | アクセス解析 |

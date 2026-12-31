@@ -55,6 +55,18 @@ export class IdbStore implements KeyValueStore {
     await this.tx('readwrite', (s) => s.put(value, key))
   }
 
+  /** 複数タブから同時に所有者を登録しても先着の値を変えない。 */
+  async claim(key: string, value: string): Promise<string> {
+    try {
+      await this.tx('readwrite', (store) => store.add(value, key))
+      return value
+    } catch (error) {
+      const existing = await this.get<string>(key)
+      if (!existing) throw error
+      return existing
+    }
+  }
+
   async delete(key: string): Promise<void> {
     await this.tx('readwrite', (s) => s.delete(key))
   }

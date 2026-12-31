@@ -191,7 +191,7 @@ export function makeSyncDb(opts: { members?: string[] } = {}) {
                 ? r.deleted === 1 && r.updated_at < (cond as number)
                 : r.deleted === 0 && r.doc_hash === (cond as string)
               : false
-            if (r && matches) {
+            if (r && matches && r.synced_at === args[9]) {
               works.set(workKey(user_id, work_id), {
                 ...r,
                 updated_at,
@@ -213,7 +213,7 @@ export function makeSyncDb(opts: { members?: string[] } = {}) {
               string,
             ]
             const r = works.get(workKey(user_id, work_id))
-            if (r) {
+            if (r && !r.deleted && r.synced_at === args[5]) {
               works.set(workKey(user_id, work_id), { ...r, trashed_at, updated_at, synced_at })
               changes = 1
             }
@@ -225,7 +225,7 @@ export function makeSyncDb(opts: { members?: string[] } = {}) {
               string,
             ]
             const r = works.get(workKey(user_id, work_id))
-            if (r) {
+            if (r && !r.deleted && r.synced_at === args[4]) {
               works.set(workKey(user_id, work_id), { ...r, deleted: 1, updated_at, synced_at })
               changes = 1
             }
@@ -252,11 +252,13 @@ export function makeSyncDb(opts: { members?: string[] } = {}) {
 export function makeFakeR2() {
   const objects = new Map<string, Uint8Array>()
 
+  const metadata = new Map<string, Record<string, string>>()
   const bucket = {
-    async put(key: string, value: ArrayBuffer | Uint8Array) {
+    async put(key: string, value: ArrayBuffer | Uint8Array, options?: R2PutOptions) {
       const bytes = value instanceof Uint8Array ? value : new Uint8Array(value)
       objects.set(key, new Uint8Array(bytes))
-      return null
+      metadata.set(key, options?.customMetadata ?? {})
+      return { key }
     },
     async get(key: string) {
       const bytes = objects.get(key)
@@ -271,7 +273,7 @@ export function makeFakeR2() {
     },
     async head(key: string) {
       const bytes = objects.get(key)
-      return bytes ? { key, size: bytes.byteLength } : null
+      return bytes ? { key, customMetadata: metadata.get(key), size: bytes.byteLength } : null
     },
     async delete(keys: string | string[]) {
       for (const k of Array.isArray(keys) ? keys : [keys]) objects.delete(k)

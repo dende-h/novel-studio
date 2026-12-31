@@ -12,6 +12,7 @@ import { StructureRepository } from '@/core/storage/structureRepository'
 import { WorkRepository } from '@/core/storage/workRepository'
 import { SyncBaseRepository } from '@/core/sync/syncBaseRepository'
 import { withSyncSuspended } from '@/ui/sync/sync-gate'
+import { workspaceDb } from '@/ui/workspace-db'
 import type { BackupDeps } from './backup-service'
 
 /**
@@ -19,7 +20,7 @@ import type { BackupDeps } from './backup-service'
  * IndexedDB('novel-studio') 上の Repository を束ねる。ローカル・クラウド双方の土台。
  */
 export function createLocalBackupIO(): Pick<BackupDeps, 'gather' | 'replaceAll'> {
-  const store = new IdbStore('novel-studio')
+  const store = new IdbStore(workspaceDb())
   const repo = new WorkRepository(store)
   const profileRepo = new ProfileRepository(store)
   const activityRepo = new ActivityRepository(store)

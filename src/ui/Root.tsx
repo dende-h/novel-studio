@@ -13,6 +13,7 @@ import type { WorkFormat } from '@/core/schema'
 import { IdbStore } from '@/core/storage/idbStore'
 import { SyncLostRepository } from '@/core/sync/syncLostRepository'
 import { BoardModeProvider } from '@/ui/board/board-mode'
+import { workspaceDb } from '@/ui/workspace-db'
 import { getMcpTokenStatus } from './_api/mcp'
 import { triggerDownload } from './_utils/download'
 import { App } from './App'
@@ -75,7 +76,8 @@ import {
   createDefaultStructureRepository,
 } from './store/createDefaultStore'
 import type { EditorStore } from './store/editorStore'
-import { createDefaultSyncService } from './sync/sync-service'
+import { SyncNotice } from './sync/sync-review'
+import { createDefaultSyncService, type SyncReview } from './sync/sync-service'
 import { announceSyncApplied, withSyncTouch } from './sync/sync-touch'
 
 /**
@@ -338,7 +340,7 @@ function RootRoutes({ store }: RootProps) {
   }, [store])
 
   // 退避の置き場所（synclost）。件数はデータ管理メニューに小さく出すだけで、通知はしない。
-  const syncLostRepo = useMemo(() => new SyncLostRepository(new IdbStore('novel-studio')), [])
+  const syncLostRepo = useMemo(() => new SyncLostRepository(new IdbStore(workspaceDb())), [])
   const refreshSyncLost = useCallback(() => {
     void syncLostRepo.list().then((list) => setSyncLostCount(list.length))
   }, [syncLostRepo])
@@ -358,11 +360,13 @@ function RootRoutes({ store }: RootProps) {
   // 接続済み会員の編集をデバウンスでライブスナップショットへ反映（AI が最新を読める）。
   // 未取り込みの AI 編集があるとサーバが push を弾く＝AI の成果が守られている状態なので、
   // 上書きを諦めた事実ではなく「取り込める変更がある」ことを知らせる。
-  useLiveSnapshot(store, backupService, mcpConnected, checkMcpUpdate)
+  const [reviews, setReviews] = useState<SyncReview[]>([])
+  const [syncFailed, setSyncFailed] = useState(false)
+  useLiveSnapshot(store, backupService, mcpConnected && !reviews.length, checkMcpUpdate)
 
   // 会員の Work 単位自動同期（CAS＋三方向差分・2026-08 改訂）。スマホ⇔PC の使い分けを
   // バックアップ→復元なしで成立させる。pull 等でローカルが変わったら一覧を読み直し、
-  // 競合（LWW で解決・敗者は履歴／退避一覧へ保存済み）は通知せず、退避一覧の件数だけ更新する。
+  // 自動で統合できない作品は確認画面に渡す。
   // 執筆画面で開いている作品も、下書きが未保存（dirty）の間以外は pull を受け付け、
   // refreshOpenWork でエディタ状態を追随させる（用語集・本文もページ遷移なしで届く）。
   const routeRef = useRef(route)
@@ -388,6 +392,10 @@ function RootRoutes({ store }: RootProps) {
     syncService,
     status === 'member',
     {
+      onStatus: (failed, pending) => {
+        setSyncFailed(failed)
+        if (pending) setReviews(pending)
+      },
       onLocalChanged: () => {
         void store.init()
         // 開いている作品（本文・用語集）のメモリ状態を pull へ追随させる。
@@ -409,7 +417,7 @@ function RootRoutes({ store }: RootProps) {
 
   // 会員の自動クラウドバックアップ（編集静止 5 分・最小間隔 60 分・世代 20）。
   // 同期が運ばない structures/ideas/profile/activity を含む全体スナップショットの安全網。
-  useAutoBackup(store, backupService, status === 'member')
+  useAutoBackup(store, backupService, status === 'member' && !reviews.length)
 
   function renderRoute() {
     // 法務ページ（利用規約・プライバシーポリシー・特商法表記）は SPA から切り出し、public/ 配下の
@@ -718,6 +726,7 @@ function RootRoutes({ store }: RootProps) {
     <McpUpdateContext.Provider value={mcpUpdateContextValue}>
       {/* ルート要素は独立した keyed Fragment に閉じ、BoardModeProvider 等の key が後続の共通ダイアログ（AiPullDialog）と衝突してアンマウント漏れを起こさないようにする。 */}
       <Fragment key="route">{renderRoute()}</Fragment>
+      {syncService && <SyncNotice service={syncService} failed={syncFailed} reviews={reviews} />}
       <UiOnboardingDialog open={uiGuideOpen} onClose={closeUiGuide} />
       {mcpUpdateService && (
         <AiPullDialog

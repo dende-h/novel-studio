@@ -11,6 +11,7 @@ function ClerkAuthBridge({ children }: { children: ReactNode }) {
   const clerk = useClerk()
 
   const signedIn = isSignedIn === true
+  const account = user?.id
 
   // getToken の参照が毎レンダー変わっても effect を再実行しないよう ref で束ねる。
   const getTokenRef = useRef(getToken)
@@ -19,6 +20,7 @@ function ClerkAuthBridge({ children }: { children: ReactNode }) {
   // 会員判定の真実は D1（/api/billing/status）。サインイン後に取得する。取得前は loaded=false。
   // graceUntil は解約後の復元猶予（>now なら「復元のみ」導線を出す）。
   const [membership, setMembership] = useState<{
+    account?: string
     loaded: boolean
     isMember: boolean
     graceUntil: number | null
@@ -49,6 +51,7 @@ function ClerkAuthBridge({ children }: { children: ReactNode }) {
           if (cancelled) return
           if (s?.isMember || i === tries - 1) {
             setMembership({
+              account,
               loaded: true,
               isMember: !!s?.isMember,
               graceUntil: s?.graceUntil ?? null,
@@ -61,7 +64,7 @@ function ClerkAuthBridge({ children }: { children: ReactNode }) {
         // ここで例外を逃すと setMembership が呼ばれず status が 'loading' のまま固まる
         // （ヘッダーのアカウント欄が空白・リロードまで復帰しない）。想定外の失敗でも
         // 「非会員として確定」に倒す。会員なら次のリロード/再取得で member に戻る。
-        if (!cancelled) setMembership({ loaded: true, isMember: false, graceUntil: null })
+        if (!cancelled) setMembership({ account, loaded: true, isMember: false, graceUntil: null })
       }
       if (!cancelled && params.get('billing')) {
         const u = new URL(window.location.href)
@@ -72,13 +75,17 @@ function ClerkAuthBridge({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [signedIn])
+  }, [signedIn, account])
 
-  const hasPlan = signedIn && membership.isMember
+  const sameAccount = !!account && membership.account === account
+  const hasPlan = signedIn && sameAccount && membership.isMember
   // 解約後の猶予期間内（非会員だが grace_until が未来）は「復元のみ」導線を出す。
-  const canRestore = signedIn && !membership.isMember && (membership.graceUntil ?? 0) > Date.now()
+  const canRestore =
+    signedIn && sameAccount && !membership.isMember && (membership.graceUntil ?? 0) > Date.now()
   // サインイン済みで会員判定がまだ取れていない間は loading 扱い＝guest への一瞬のちらつきを防ぐ。
-  const effectiveLoaded = isLoaded && (!signedIn || membership.loaded)
+  const effectiveLoaded =
+    isLoaded &&
+    (!signedIn || (account !== undefined && membership.account === account && membership.loaded))
 
   const value: AuthState = {
     available: true,
@@ -106,7 +113,11 @@ function ClerkAuthBridge({ children }: { children: ReactNode }) {
       }
     },
     signOut: () => void clerk.signOut(),
-    getToken: () => getToken(),
+    getToken: async () => {
+      if (!account || clerk.session?.user.id !== account) return null
+      const token = await getToken()
+      return clerk.session?.user.id === account ? token : null
+    },
   }
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

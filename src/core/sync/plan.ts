@@ -7,8 +7,7 @@ import type { ConflictInfo, PlanInput, PlanResult, RemoteWorkMeta, SyncBase, Syn
  * 設計の芯：
  * - base（最後に同期した時点の記録）との比較で「どちらが動いたか」を判定し、
  *   旧同期の失敗＝黙った LWW 上書き・削除の復活を構造的に排除する。
- * - 両側が動いた競合だけ updatedAt の LWW で勝者を決め、conflicts に記録する
- *   （敗者の退避＝snapshot は執行側の責務。planner は関知しない）。
+ * - 原稿の両側変更は compare へ。構造・プロット等は従来の LWW を維持する。
  * - ops は workId 昇順の決定的順序（1 work 1〜2 op）。
  */
 
@@ -39,6 +38,40 @@ export function planReconcile(input: PlanInput): PlanResult {
   const conflicts: ConflictInfo[] = []
 
   for (const workId of ids) {
+    if (input.manuscripts?.has(workId)) {
+      const local = locals.get(workId) ?? trashes.get(workId)
+      const base = bases.get(workId)
+      const cloud = remotes.get(workId)
+      if (cloud && !cloud.deleted) {
+        // 移行・読み込み失敗で原稿が見当たらないだけでは削除しない。
+        if (!local && !input.purgeIntents?.has(workId)) {
+          ops.push({ op: 'pullContent', workId, toTrashedAt: cloud.trashedAt || null })
+          continue
+        }
+        if (local && local.hash !== cloud.docHash) {
+          if (local.hash !== base?.baseHash && cloud.docHash !== base?.baseHash) {
+            ops.push({ op: 'compare', workId })
+          } else if (local.hash === base?.baseHash) {
+            ops.push({ op: 'pullContent', workId, toTrashedAt: cloud.trashedAt || null })
+          } else {
+            // 同期していない本文を、ゴミ箱操作だけで同期済みにしない。
+            const trashedAt = trashes.get(workId)?.trashedAt ?? 0
+            ops.push({
+              op: 'push',
+              workId,
+              baseHash: cloud.docHash,
+              updatedAt: Math.max(local.updatedAt, trashedAt),
+              trashedAt,
+            })
+          }
+          continue
+        }
+        if (local && !base?.hasAncestor && locals.has(workId) && !cloud.trashedAt) {
+          ops.push({ op: 'adoptBase', workId, hash: local.hash, remoteUpdatedAt: cloud.updatedAt })
+          continue
+        }
+      }
+    }
     planOne(
       workId,
       locals.get(workId),

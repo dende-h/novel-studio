@@ -18,12 +18,16 @@ export interface RemoteWorkMeta {
 /** 端末が最後に同期した時点の記録（三方向差分の base）。`syncbase:<workId>`。 */
 export interface SyncBase {
   workId: string
+  hasAncestor?: boolean
   baseHash: string // 最後に push/pull した平文 canonical JSON の sha256
   remoteUpdatedAt: number // その時点のサーバ updated_at
   syncedAt: number
 }
 
 export interface PlanInput {
+  /** 作品本文に限定した保全ルール。汎用レコードは従来の計画を使う。 */
+  manuscripts?: ReadonlySet<string>
+  purgeIntents?: ReadonlySet<string>
   now: number
   /** ローカル active 作品（内容は執行側が持つ。planner には要約だけ渡す）。 */
   localWorks: Array<{ workId: string; updatedAt: number; hash: string }>
@@ -34,6 +38,7 @@ export interface PlanInput {
 }
 
 export type SyncOp =
+  | { op: 'compare'; workId: string }
   | { op: 'push'; workId: string; baseHash: string; updatedAt: number; trashedAt: number }
   | { op: 'pullContent'; workId: string; toTrashedAt: number | null } // null=active へ、number=ゴミ箱へ
   | { op: 'patchTrash'; workId: string; trashedAt: number; updatedAt: number }

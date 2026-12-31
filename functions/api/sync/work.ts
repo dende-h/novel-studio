@@ -8,7 +8,7 @@
  *   DELETE = purge。行をトゥームストーン（deleted=1）にして blob を消す（行は残し削除を伝播）。
  *
  * 変更系（PUT/PATCH/DELETE）は 60 req/min/user のレート制限をかける。
- * R2 キーは `${userId}/works/${workId}/doc`（reaper の `${userId}/` prefix purge が効く）。
+ * 旧固定キーと、不変の版別キーを併読する（reaper の `${userId}/` prefix purge が効く）。
  */
 
 import { type ClerkEnv, json, verifyMember } from '../_lib/auth'
@@ -27,7 +27,32 @@ const MAX_DOC_BYTES = 25 * 1024 * 1024
 /** ユーザー合計（live 行の doc_size 合計）の上限。 */
 const MAX_TOTAL_BYTES = 1024 * 1024 * 1024
 
-const docKeyOf = (userId: string, workId: string) => `${userId}/works/${workId}/doc`
+// 旧クライアントの hash CAS は維持。新クライアントはゴミ箱操作も含む版を照合する。
+function versionMatches(request: Request, row: WorkRow | null) {
+  const version = request.headers.get('x-base-version')
+  return version === null || version === String(row?.synced_at ?? 0)
+}
+
+const prefixOf = (userId: string, workId: string) =>
+  `${userId}/works/${encodeURIComponent(workId)}/versions/`
+
+// 公開済みの直近3版を暗号文のまま保持。履歴からは同一作品のキーだけを構成する。
+async function history(bucket: R2Bucket, row: WorkRow | null) {
+  if (!row || row.deleted) return []
+  const prefix = prefixOf(row.user_id, row.work_id)
+  if (!row.doc_key.startsWith(prefix)) return ['legacy']
+  const head = await bucket.head(row.doc_key)
+  const previous = (head?.customMetadata?.previous ?? '')
+    .split(',')
+    .filter((id) => /^(legacy|[a-f0-9-]{36})$/.test(id))
+  return [row.doc_key.slice(prefix.length), ...previous]
+}
+
+function revisionKey(userId: string, workId: string, revision: string) {
+  return revision === 'legacy'
+    ? `${userId}/works/${workId}/doc`
+    : prefixOf(userId, workId) + revision
+}
 const aadOf = (userId: string, workId: string) => `${userId}:${workId}:doc`
 
 type Ctx = Parameters<PagesFunction<Env>>[0]
@@ -123,6 +148,8 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
 
   const row = await readRow(context.env.DB, userId, workId)
 
+  if (!versionMatches(context.request, row))
+    return json({ error: 'conflict', meta: row ? toMeta(row) : absentMeta(workId) }, 409)
   // CAS 規則: 行なし＝新規（base ''）のみ / tombstone＝編集勝ち（updated_at 前進）のみ /
   // live＝base 一致のみ受理。それ以外は 409 で現在のメタを返し、クライアントに再 reconcile させる。
   // ここでの事前判定は早期リターン用で、確定判定は下の**条件付き書き込み**（WHERE に CAS 条件を
@@ -148,8 +175,22 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   }
 
   const docHash = await sha256Hex(plaintext)
-  const docKey = docKeyOf(userId, workId)
-  const syncedAt = Date.now()
+  const docKey = prefixOf(userId, workId) + crypto.randomUUID()
+  const revisions = await history(context.env.MEDIA, row)
+  // 先に暗号文を永続化し、競り勝った版だけを D1 から参照する。
+  const key = await importKey(context.env.ENCRYPTION_KEY)
+  const blob = await encryptPart(plaintext, key, aadOf(userId, workId))
+  try {
+    if (
+      !(await context.env.MEDIA.put(docKey, blob as unknown as ArrayBuffer, {
+        customMetadata: { previous: revisions.slice(0, 3).join(',') },
+      }))
+    )
+      return json({ error: 'storage_unavailable' }, 503)
+  } catch {
+    return json({ error: 'storage_unavailable' }, 503)
+  }
+  const syncedAt = Math.max(Date.now(), (row?.synced_at ?? 0) + 1)
 
   // 条件付き書き込み（CAS の確定判定）。0 行更新＝競り負け → 現在メタで 409。
   const statement = !row
@@ -164,25 +205,46 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
       ? context.env.DB.prepare(
           `UPDATE works SET updated_at = ?, deleted = 0, doc_key = ?, doc_hash = ?,
              doc_size = ?, synced_at = ?, trashed_at = ?
-           WHERE user_id = ? AND work_id = ? AND deleted = 1 AND updated_at < ?`,
-        ).bind(updatedAt, docKey, docHash, docSize, syncedAt, trashedAt, userId, workId, updatedAt)
+           WHERE user_id = ? AND work_id = ? AND deleted = 1 AND updated_at < ? AND synced_at = ?`,
+        ).bind(
+          updatedAt,
+          docKey,
+          docHash,
+          docSize,
+          syncedAt,
+          trashedAt,
+          userId,
+          workId,
+          updatedAt,
+          row.synced_at,
+        )
       : context.env.DB.prepare(
           `UPDATE works SET updated_at = ?, deleted = 0, doc_key = ?, doc_hash = ?,
              doc_size = ?, synced_at = ?, trashed_at = ?
-           WHERE user_id = ? AND work_id = ? AND deleted = 0 AND doc_hash = ?`,
-        ).bind(updatedAt, docKey, docHash, docSize, syncedAt, trashedAt, userId, workId, baseHash)
+           WHERE user_id = ? AND work_id = ? AND deleted = 0 AND doc_hash = ? AND synced_at = ?`,
+        ).bind(
+          updatedAt,
+          docKey,
+          docHash,
+          docSize,
+          syncedAt,
+          trashedAt,
+          userId,
+          workId,
+          baseHash,
+          row.synced_at,
+        )
   const written = await statement.run()
-  if ((written.meta?.changes ?? 0) < 1) {
+  if (written.meta?.changes !== 1) {
+    // D1 の応答が不明な場合は、公開済みかもしれないので消さない。
+    if (written.meta?.changes === 0) await context.env.MEDIA.delete(docKey).catch(() => {})
     const cur = await readRow(context.env.DB, userId, workId)
     return json({ error: 'conflict', meta: cur ? toMeta(cur) : absentMeta(workId) }, 409)
   }
 
-  // blob は D1 の CAS が通ってから書く。逆順だと競り負けた側が blob だけ上書きし、
-  // 行の doc_hash と実体が食い違う（勝者の本文が失われる）ため。
-  const key = await importKey(context.env.ENCRYPTION_KEY)
-  const blob = await encryptPart(plaintext, key, aadOf(userId, workId))
-  await context.env.MEDIA.put(docKey, blob as unknown as ArrayBuffer)
-
+  for (const revision of revisions.slice(3)) {
+    await context.env.MEDIA.delete(revisionKey(userId, workId, revision)).catch(() => {})
+  }
   return json({ docHash, syncedAt })
 }
 
@@ -208,15 +270,17 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   const row = await readRow(context.env.DB, userId, workId)
   if (!row || row.deleted) return json({ error: 'not_found' }, 404)
   // 古い patch は棄却（LWW）。updated_at が進んでいる側のゴミ箱状態を正とする。
-  if (body.updatedAt < row.updated_at) return json({ error: 'conflict', meta: toMeta(row) }, 409)
+  if (!versionMatches(context.request, row) || body.updatedAt < row.updated_at)
+    return json({ error: 'conflict', meta: toMeta(row) }, 409)
 
-  const syncedAt = Date.now()
-  await context.env.DB.prepare(
+  const syncedAt = Math.max(Date.now(), (row?.synced_at ?? 0) + 1)
+  const written = await context.env.DB.prepare(
     `UPDATE works SET trashed_at = ?, updated_at = ?, synced_at = ?
-     WHERE user_id = ? AND work_id = ?`,
+     WHERE user_id = ? AND work_id = ? AND deleted = 0 AND synced_at = ?`,
   )
-    .bind(body.trashedAt, body.updatedAt, syncedAt, userId, workId)
+    .bind(body.trashedAt, body.updatedAt, syncedAt, userId, workId, row.synced_at)
     .run()
+  if (written.meta.changes !== 1) return json({ error: 'conflict', meta: toMeta(row) }, 409)
 
   return json({
     meta: toMeta({
@@ -244,15 +308,18 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
 
   // 古い purge は棄却（LWW・編集勝ち）: 行の updated_at の方が新しい＝purge 後に別端末が
   // 編集を push している。削除で新しい編集を消さない（D-SYNC-TOMBSTONE の「編集が新しければ勝つ」）。
-  if (at < row.updated_at) return json({ error: 'conflict', meta: toMeta(row) }, 409)
+  if (!versionMatches(context.request, row) || at < row.updated_at)
+    return json({ error: 'conflict', meta: toMeta(row) }, 409)
 
-  await context.env.DB.prepare(
+  const revisions = await history(context.env.MEDIA, row)
+  const written = await context.env.DB.prepare(
     `UPDATE works SET deleted = 1, updated_at = ?, synced_at = ?
-     WHERE user_id = ? AND work_id = ?`,
+     WHERE user_id = ? AND work_id = ? AND deleted = 0 AND synced_at = ?`,
   )
-    .bind(at, Date.now(), userId, workId)
+    .bind(at, Math.max(Date.now(), row.synced_at + 1), userId, workId, row.synced_at)
     .run()
-  await context.env.MEDIA.delete(row.doc_key)
+  if (written.meta.changes !== 1) return json({ error: 'conflict', meta: toMeta(row) }, 409)
+  await context.env.MEDIA.delete(revisions.map((id) => revisionKey(userId, workId, id)))
 
   return json({ ok: true })
 }

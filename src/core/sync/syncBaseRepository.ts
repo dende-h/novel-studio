@@ -1,4 +1,6 @@
+import type { Work } from '../schema'
 import { type KeyValueStore, listEntriesByPrefix } from '../storage/types'
+import { parseSyncWork, sha256Hex } from './hash'
 import type { SyncBase } from './types'
 
 /**
@@ -21,17 +23,38 @@ export class SyncBaseRepository {
     return entries.map(({ value }) => value)
   }
 
-  async set(base: SyncBase): Promise<void> {
+  // 一覧取得では大きな本文を読まない。旧版や途中中断で本文が無ければ手動確認へ。
+  async ancestor(workId: string, hash: string): Promise<Work | undefined> {
+    const json = await this.store.get<string>('syncancestor:' + workId)
+    if (typeof json !== 'string' || (await sha256Hex(json)) !== hash) return
+    try {
+      return parseSyncWork(JSON.parse(json), workId)
+    } catch {
+      return undefined
+    }
+  }
+
+  async set(base: SyncBase, json?: string): Promise<void> {
+    if (json !== undefined && (await sha256Hex(json)) === base.baseHash) {
+      await this.store.set('syncancestor:' + base.workId, json)
+      base = { ...base, hasAncestor: true }
+    }
     await this.store.set(keyOf(base.workId), base)
   }
 
   async delete(workId: string): Promise<void> {
     await this.store.delete(keyOf(workId))
+    await this.store.delete('syncancestor:' + workId)
+    await this.store.delete('syncpurge:' + workId)
   }
 
   /** 全 base を削除する。復元（replaceAll）後に呼ぶ＝端末を「新品」として再同期。 */
   async clearAll(): Promise<void> {
-    const keys = await this.store.keys('syncbase:')
+    const keys = (
+      await Promise.all(
+        ['syncbase:', 'syncancestor:', 'syncpurge:'].map((prefix) => this.store.keys(prefix)),
+      )
+    ).flat()
     await Promise.all(keys.map((k) => this.store.delete(k)))
   }
 }

@@ -15,8 +15,7 @@ import { createRoot } from 'react-dom/client'
 import { AuthProvider } from './auth/auth-provider'
 import { ErrorBoundary } from './components/ErrorBoundary/error-boundary'
 import { ToastProvider } from './components/Toast/toast'
-import { Root } from './Root'
-import { createDefaultStore } from './store/createDefaultStore'
+import { Workspace } from './workspace'
 import './index.css'
 
 declare global {
@@ -29,36 +28,12 @@ declare global {
 const root = document.getElementById('root')
 if (!root) throw new Error('#root not found')
 
-/**
- * PWA の更新を「開きっぱなしのタブ」にも届ける。
- * 既定（自動注入の登録のみ）だと、①更新チェックはページ読込時しか走らず、
- * ②新 SW が有効化されても動作中のページは旧バンドルのまま＝**デプロイ後も一世代前の
- * コードで動き続け、リロード 2 回でようやく最新になる**（stg 検証で毎回踏んだ罠）。
- * ここでは 10 分ごと＋フォーカス時に更新を確認し、新 SW がコントロールを握ったら
- * 一度だけ自動で再読み込みする（原稿は自動保存済み＝IndexedDB にあるので安全）。
- * controllerchange は初回インストール時にも発火するため、既にコントローラが居た
- * とき（＝真の更新）だけ再読み込みする。
- */
+// 下書きや未確定の変換を失わないよう、更新したバンドルは次の起動時に使う。
 const SW_UPDATE_INTERVAL_MS = 10 * 60_000
-/** SW 更新による自動再読み込みは 1 セッション 1 回まで（暴走した場合の歯止め）。 */
-const SW_RELOAD_KEY = 'ns-sw-reloaded'
 if ('serviceWorker' in navigator) {
   // 公開の記法変換ページからは執筆アプリのSWを登録しない。
   if (import.meta.env.PROD) void navigator.serviceWorker.register('/sw.js').catch(() => {})
 
-  const hadController = navigator.serviceWorker.controller !== null
-  let reloaded = false
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || reloaded) return
-    // タブ単位で 1 回に制限する。何かの拍子に controllerchange が繰り返し起きると、
-    // 再読み込み→再登録→再び controllerchange…と無限に回り、白い画面から復帰できなくなる。
-    try {
-      if (sessionStorage.getItem(SW_RELOAD_KEY)) return
-      sessionStorage.setItem(SW_RELOAD_KEY, '1')
-    } catch {}
-    reloaded = true
-    window.location.reload()
-  })
   // ready を待って更新ループを登録する。
   //（virtual:pwa-register は workbox-window 依存を増やすため使わない）。
   void navigator.serviceWorker.ready.then((registration) => {
@@ -67,10 +42,6 @@ if ('serviceWorker' in navigator) {
     window.addEventListener('focus', check)
   })
 }
-
-// クラウドは自動同期ではなく明示バックアップ/復元モデル（Root の CloudBackupDialog）。
-// ストアはローカル正本のみで、保存通知（同期トリガ）は持たない。
-const store = createDefaultStore()
 
 /**
  * 起動時に何かが落ちても白い画面で終わらせないための最後の砦。
@@ -119,7 +90,7 @@ createRoot(root).render(
     <ErrorBoundary fallback={(retry) => <StartupFailure retry={retry} />}>
       <AuthProvider>
         <ToastProvider>
-          <Root store={store} />
+          <Workspace />
         </ToastProvider>
       </AuthProvider>
     </ErrorBoundary>

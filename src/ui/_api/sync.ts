@@ -113,7 +113,7 @@ export async function putSyncWork(
   getToken: GetToken,
   workId: string,
   plaintext: string,
-  opts: { baseHash: string; updatedAt: number; trashedAt: number },
+  opts: { baseVersion?: number; baseHash: string; updatedAt: number; trashedAt: number },
 ): Promise<PutSyncResult | null> {
   const headers = await authHeader(getToken)
   if (!headers) return null
@@ -125,6 +125,7 @@ export async function putSyncWork(
         ...headers,
         'content-type': 'application/json',
         'x-base-hash': opts.baseHash,
+        ...versionHeader(opts.baseVersion),
         'x-updated-at': String(opts.updatedAt),
         'x-trashed-at': String(opts.trashedAt),
       },
@@ -152,7 +153,7 @@ export async function putSyncWork(
 export async function patchSyncWork(
   getToken: GetToken,
   workId: string,
-  body: { trashedAt: number; updatedAt: number },
+  body: { baseVersion?: number; trashedAt: number; updatedAt: number },
 ): Promise<
   { ok: true } | { ok: false; conflict: RemoteWorkMeta } | { ok: false; rateLimited: true } | null
 > {
@@ -162,7 +163,11 @@ export async function patchSyncWork(
     const payload = JSON.stringify(body)
     const res = await fetch(`/api/sync/work?id=${encodeURIComponent(workId)}`, {
       method: 'PATCH',
-      headers: { ...headers, 'content-type': 'application/json' },
+      headers: {
+        ...headers,
+        ...versionHeader(body.baseVersion),
+        'content-type': 'application/json',
+      },
       body: payload,
       ...keepaliveIf(payload),
       ...timeoutSignal(DEFAULT_TIMEOUT_MS),
@@ -211,16 +216,26 @@ export async function deleteSyncWork(
   getToken: GetToken,
   workId: string,
   at: number,
+  version?: number,
 ): Promise<boolean> {
   const headers = await authHeader(getToken)
   if (!headers) return false
   try {
     const res = await fetch(
       `/api/sync/work?id=${encodeURIComponent(workId)}&at=${encodeURIComponent(String(at))}`,
-      { method: 'DELETE', headers, keepalive: true, ...timeoutSignal(DEFAULT_TIMEOUT_MS) },
+      {
+        method: 'DELETE',
+        headers: { ...headers, ...versionHeader(version) },
+        keepalive: true,
+        ...timeoutSignal(DEFAULT_TIMEOUT_MS),
+      },
     )
     return res.ok
   } catch {
     return false
   }
+}
+
+function versionHeader(version?: number): Record<string, string> {
+  return version === undefined ? {} : { 'x-base-version': String(version) }
 }

@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react'
 import type { ConflictInfo } from '@/core/sync/types'
 import type { EditorStore } from '@/ui/store/editorStore'
-import type { SyncService } from '@/ui/sync/sync-service'
-import { publishSyncStatus } from '@/ui/sync/sync-status'
+import type { SyncReview, SyncService } from '@/ui/sync/sync-service'
+import { getSyncStatus, publishSyncStatus } from '@/ui/sync/sync-status'
 import { subscribeSyncTouch } from '@/ui/sync/sync-touch'
 
 /** 編集が止まってから push（reconcile）するまでの猶予。素早くタブを閉じても取り残さない
@@ -45,6 +45,7 @@ export function useAutoSync(
   service: SyncService | null,
   enabled: boolean,
   handlers: {
+    onStatus?: (failed: boolean, reviews?: SyncReview[]) => void
     onLocalChanged?: () => void
     onConflicts?: (conflicts: ConflictInfo[]) => void
   } = {},
@@ -67,10 +68,17 @@ export function useAutoSync(
     const isActivelyTyping = () =>
       typeof store.getSnapshot === 'function' && Boolean(store.getSnapshot().dirty)
 
+    let disposed = false
+    const observe = (task: ReturnType<SyncService['reconcile']>) => {
+      void task.then((result) => {
+        if (!disposed && !result) handlersRef.current.onStatus?.(true)
+      })
+    }
     publishSyncStatus({ enabled: true })
     // 追走・再試行を含む全実行の結果をここで拾う（reconcile() の戻り値だけだと取りこぼす）。
     const unsubSummary = service.subscribeSummary((summary) => {
-      publishSyncStatus({ lastSyncedAt: Date.now() })
+      if (!summary.incomplete) publishSyncStatus({ lastSyncedAt: Date.now() })
+      handlersRef.current.onStatus?.(!!summary.incomplete, summary.reviews ?? [])
       if (summary.changedLocal) handlersRef.current.onLocalChanged?.()
       if (summary.conflicts.length > 0) handlersRef.current.onConflicts?.(summary.conflicts)
     })
@@ -83,7 +91,7 @@ export function useAutoSync(
       dirtySince.current = null
       lastRunAt.current = Date.now()
       lastFullAt.current = Date.now()
-      void service.reconcile()
+      observe(service.reconcile())
     }
     // 軽量チェック：世代が動いたときだけ本同期。5 分に 1 回は完全同期で取り残しを回収する。
     const runPoll = () => {
@@ -94,7 +102,7 @@ export function useAutoSync(
         return
       }
       lastRunAt.current = Date.now()
-      void service.poll()
+      if (!getSyncStatus().syncing) observe(service.poll())
     }
     runPollRef.current = runPoll
     const clear = () => {
@@ -143,6 +151,7 @@ export function useAutoSync(
       }
       attention()
     }
+    const onOnline = () => run()
     const onPageHide = () => flush(true)
     // デスクトップで 2 窓を並べて切り替えたとき等は visibility が変わらず focus だけ来る。
     const onFocus = () => attention()
@@ -164,10 +173,13 @@ export function useAutoSync(
     const unsubTouch = subscribeSyncTouch(schedule)
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('focus', onFocus)
+    window.addEventListener('online', onOnline)
     window.addEventListener('pagehide', onPageHide)
     const poll = setInterval(onPoll, POLL_FAST_MS)
 
     return () => {
+      disposed = true
+      window.removeEventListener('online', onOnline)
       unsub()
       unsubTouch()
       unsubSummary()

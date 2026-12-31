@@ -6,8 +6,7 @@ import { ProfileRepository, ProfileSchema } from '@/core/profile'
 import { ProofreadRecordSchema } from '@/core/proofread/decisions'
 import { NameDismissalsSchema } from '@/core/proofread/name-dismissals'
 import { ProofreadRulesSchema } from '@/core/proofread/work-rules'
-import { type Work, WorkSchema } from '@/core/schema'
-import { createSnapshot } from '@/core/snapshot'
+import type { Work } from '@/core/schema'
 import { SnapshotRepository } from '@/core/snapshot/snapshotRepository'
 import { ActivityRepository } from '@/core/storage/activityRepository'
 import { IdbStore } from '@/core/storage/idbStore'
@@ -22,7 +21,8 @@ import { withWorkMutationLock } from '@/core/storage/workMutationLock'
 import { WorkRepository } from '@/core/storage/workRepository'
 import { StructureSchema } from '@/core/structure'
 import { type ActivityDay, mergeActivity, toActivityDay } from '@/core/sync/activityMerge'
-import { canonicalJson, canonicalWorkJson, sha256Hex } from '@/core/sync/hash'
+import { canonicalJson, canonicalWorkJson, parseSyncWork, sha256Hex } from '@/core/sync/hash'
+import { mergeWork } from '@/core/sync/mergeWork'
 import { planReconcile } from '@/core/sync/plan'
 import { SyncBaseRepository } from '@/core/sync/syncBaseRepository'
 import {
@@ -42,6 +42,7 @@ import {
   type PutSyncResult,
 } from '@/ui/_api/sync'
 import { isSyncSuspended, syncEpoch } from '@/ui/sync/sync-gate'
+import { workspaceDb } from '@/ui/workspace-db'
 import { prepareWorkIndex } from './prepare-work-index'
 import { readWorkIndex, type WorkIndex } from './work-index'
 
@@ -56,14 +57,23 @@ import { readWorkIndex, type WorkIndex } from './work-index'
  *
  * 旧設計（2026-07 廃止）の失敗への対策：
  * - pull がローカルを上書きするのは「ローカルが base から未変更（clean）」の作品だけ。
- *   双方が変わっていたら三方向差分で競合として扱い、敗者を必ず snapshot へ退避してから
- *   LWW で解決し、呼び出し側へ conflicts として報告する（黙った上書きが起きない）。
+ *   本文の双方変更は共通版から統合し、重なれば著者の確認を待つ。
  * - push は CAS（x-base-hash）付き。サーバ側が進んでいれば 409 で弾かれ、
  *   manifest を取り直して 1 回だけ再 reconcile する（それでも駄目なら次の機会）。
  * - 削除・ゴミ箱は共有ゴミ箱（D-SYNC-TOMBSTONE 改）として伝播し、復活・増殖を防ぐ。
  */
 
+export type ReviewChoice = 'local' | 'cloud' | 'both'
+export interface SyncReview {
+  local: Work
+  cloud: Work
+  localHash: string
+  cloudHash: string
+  version: number
+}
 export interface ReconcileSummary {
+  reviews?: SyncReview[]
+  incomplete?: boolean
   pushed: number
   pulled: number
   conflicts: ConflictInfo[]
@@ -72,6 +82,7 @@ export interface ReconcileSummary {
 }
 
 export interface SyncService {
+  resolveConflict?(review: SyncReview, choice: ReviewChoice): Promise<ReconcileSummary | null>
   /** 1 回の同期。オフライン・未ログイン・非会員（manifest 不可）は null。多重呼び出しは合流する。 */
   reconcile(): Promise<ReconcileSummary | null>
   /**
@@ -194,15 +205,15 @@ export interface SyncDeps {
   putWork(
     workId: string,
     plaintext: string,
-    opts: { baseHash: string; updatedAt: number; trashedAt: number },
+    opts: { baseVersion?: number; baseHash: string; updatedAt: number; trashedAt: number },
   ): Promise<PutSyncResult | null>
   patchWork(
     workId: string,
-    body: { trashedAt: number; updatedAt: number },
+    body: { baseVersion?: number; trashedAt: number; updatedAt: number },
   ): Promise<
     { ok: true } | { ok: false; conflict: RemoteWorkMeta } | { ok: false; rateLimited: true } | null
   >
-  deleteWork(workId: string, at: number): Promise<boolean>
+  deleteWork(workId: string, at: number, version?: number): Promise<boolean>
   /** サーバの同期世代（poll 用の軽量チェック）。失敗は null。 */
   getVersion(): Promise<{ works: number; activity: number } | null>
   now(): number
@@ -237,6 +248,7 @@ interface RunOutcome {
 export function createSyncService(deps: SyncDeps): SyncService {
   let inFlight: Promise<ReconcileSummary | null> | null = null
   let rerunRequested = false
+  let decision: { review: SyncReview; choice: ReviewChoice } | undefined
   // 執筆の記録の送信スキップ判定：最後に送信した内容の署名と「リモート側が動いた」印。
   let lastActivitySig = ''
   let activityRemoteDirty = true
@@ -474,10 +486,16 @@ export function createSyncService(deps: SyncDeps): SyncService {
       ...localTrash.map((t) => [t.workId, t.hash] as const),
       ...localItems.map((i) => [i.workId, i.hash] as const),
     ])
+    const baseMap = new Map(bases.map((b) => [b.workId, b]))
+    const manuscripts = new Set(
+      [...remoteMap.keys(), ...planHash.keys()].filter((id) => kindOf(id) === 'work'),
+    )
     const { ops, conflicts } = planReconcile({
       now,
-      localWorks: [...localWorks, ...localItems],
-      localTrash,
+      manuscripts,
+      purgeIntents: await deps.repo.purgeIntents(),
+      localWorks: [...localWorks, ...localItems].filter((item) => !maskedIds.has(item.workId)),
+      localTrash: localTrash.filter((item) => !maskedIds.has(item.workId)),
       // masked（壊れたレコード）の base/remote も外し、当該 id をこの回の同期から完全に消す
       // （残すと「ローカル欠落」と誤認して purgeRemote が走る）。
       bases: bases.filter((b) => !maskedIds.has(b.workId)),
@@ -499,7 +517,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
     const failedPurges = new Set<string>()
     let replanNeeded = false
     let rateLimited = false
-    let pullFailed = false
+    let pullFailed = maskedIds.size > 0
     // op 実行のたびに問い直す：reconcile 開始後（ネットワーク往復中）にユーザーが
     // 執筆画面でその作品を開いた場合も、破壊的 op を確実に見送るため。
     const openWork = () => deps.getOpenWork?.() ?? null
@@ -532,14 +550,17 @@ export function createSyncService(deps: SyncDeps): SyncService {
     // base の書き込みは stale チェックの後ろに通す。全置換（復元・取り込み）が base を
     // 全消しした**後**にここが書き戻すと、次の reconcile が「base はあるのにローカルに無い」＝
     // 削除済みと誤認して purgeRemote を出し、全端末から作品が消える（事故の芯）。
-    const setBase = async (base: {
-      workId: string
-      baseHash: string
-      remoteUpdatedAt: number
-      syncedAt: number
-    }) => {
+    const setBase = async (
+      base: {
+        workId: string
+        baseHash: string
+        remoteUpdatedAt: number
+        syncedAt: number
+      },
+      body?: string,
+    ) => {
       if (stale()) return
-      await deps.bases.set(base)
+      await deps.bases.set(base, kindOf(base.workId) === 'work' ? body : undefined)
     }
     /**
      * 消える／置き換わる直前の内容を退避の一覧へ記録する。
@@ -579,16 +600,124 @@ export function createSyncService(deps: SyncDeps): SyncService {
 
     const executeOp = async (op: SyncOp) => {
       switch (op.op) {
+        case 'compare': {
+          const id = op.workId
+          const row = remoteMap.get(id)
+          const localHash = planHash.get(id)
+          if (!row || !localHash || isOpenWorkDirty(id)) {
+            pullFailed = true
+            break
+          }
+          const got = await deps.getWork(id)
+          if (
+            !got ||
+            got.docHash !== row.docHash ||
+            got.trashedAt !== row.trashedAt ||
+            (await sha256Hex(got.json)) !== row.docHash
+          ) {
+            pullFailed = true
+            break
+          }
+          const cloud = parseSyncWork(JSON.parse(got.json), id)
+          const base = baseMap.get(id)
+          const ancestor = base && (await deps.bases.ancestor(id, base.baseHash))
+          await withWorkMutationLock(id, async () => {
+            const fresh = await readUnchangedWork(id)
+            if (!fresh.unchanged || !fresh.work || stale() || isOpenWorkDirty(id)) {
+              pullFailed = true
+              return
+            }
+            const local = fresh.work
+            const review = {
+              local,
+              cloud,
+              localHash,
+              cloudHash: row.docHash,
+              version: row.syncedAt,
+            }
+            const selected = decision?.review
+            const choice =
+              selected?.local.id === id &&
+              selected.localHash === localHash &&
+              selected.cloudHash === row.docHash &&
+              selected.version === row.syncedAt
+                ? decision?.choice
+                : undefined
+            const merged =
+              ancestor && !fresh.trashed && !row.trashedAt
+                ? mergeWork(ancestor, local, cloud)
+                : null
+            if (!choice && !merged) {
+              summary.reviews ??= []
+              summary.reviews.push(review)
+              return
+            }
+            // 先に退避する。端末への書き込みが失敗したら、元の二版も同期点も動かさない。
+            const saved = choice === 'local' ? cloud : local
+            await deps.snapshotRepo.append(saved, deps.now(), deps.genId(), 'sync')
+            if (choice) {
+              await recordLost(id, 'conflict', saved.title, canonicalWorkJson(saved))
+              if (choice === 'both') {
+                const copyId = deps.genId()
+                if (copyId === id || remoteMap.has(copyId) || planHash.has(copyId))
+                  throw new Error('duplicate copy id')
+                await deps.repo.saveWork({
+                  ...local,
+                  id: copyId,
+                  title: `${local.title}（この端末の版）`,
+                  groveWorkId: undefined,
+                  groveSyncedAt: undefined,
+                  platform: undefined,
+                })
+                summary.changedLocal = true
+              }
+            }
+            if (stale() || isOpenWorkDirty(id)) {
+              pullFailed = true
+              return
+            }
+            const next = choice ? (choice === 'local' ? local : cloud) : merged
+            if (!next) return
+            if (next !== local || fresh.trashed) {
+              await deps.repo.saveWork(next)
+              if (fresh.trashed) await deps.repo.removeTrashRecord(id)
+              summary.changedLocal = true
+              summary.pulled++
+            }
+            // クラウドを新たな共通版として、統合結果の公開は次の通常 CAS に任せる。
+            // 中断しても端末の未送信差分が残る。古い確認操作は二つのハッシュで無効化する。
+            await setBase(
+              {
+                workId: id,
+                baseHash: row.docHash,
+                remoteUpdatedAt: row.updatedAt,
+                syncedAt: deps.now(),
+              },
+              got.json,
+            )
+            if (choice)
+              resolved.push({ workId: id, winner: choice === 'local' ? 'local' : 'remote' })
+            replanNeeded = true
+          })
+          break
+        }
         case 'push': {
           if (rateLimited) break
           const body = canon.get(op.workId) ?? lazyCanon.get(op.workId)?.()
-          if (body === undefined) break
+          if (body === undefined) {
+            pullFailed = true
+            break
+          }
           const res = await deps.putWork(op.workId, body, {
+            baseVersion: remoteMap.get(op.workId)?.syncedAt ?? 0,
             baseHash: op.baseHash,
             updatedAt: op.updatedAt,
             trashedAt: op.trashedAt,
           })
-          if (res === null) break // オフライン等：base を触らず次の機会に任せる
+          if (res === null) {
+            pullFailed = true
+            break
+          } // オフライン等：base を触らず次の機会に任せる
           if (!res.ok && 'rateLimited' in res) {
             rateLimited = true
             break
@@ -600,12 +729,15 @@ export function createSyncService(deps: SyncDeps): SyncService {
           summary.pushed++
           // 競合でこちら（ローカル）が勝った＝サーバ側の版が置き換わった。決着として記録する。
           markResolved(op.workId)
-          await setBase({
-            workId: op.workId,
-            baseHash: res.docHash,
-            remoteUpdatedAt: op.updatedAt,
-            syncedAt: deps.now(),
-          })
+          await setBase(
+            {
+              workId: op.workId,
+              baseHash: res.docHash,
+              remoteUpdatedAt: op.updatedAt,
+              syncedAt: deps.now(),
+            },
+            body,
+          )
           break
         }
         case 'pullContent': {
@@ -614,6 +746,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
           // （適用後は Root が store.refreshOpenWork() でエディタ状態を追随させる）。
           // 未保存編集の最中だけ見送り、自動保存で確定した後の reconcile に委ねる。
           if (kind === 'work' && isOpenWorkDirty(op.workId)) {
+            pullFailed = true
             break
           }
           const got = await deps.getWork(op.workId)
@@ -625,10 +758,21 @@ export function createSyncService(deps: SyncDeps): SyncService {
           if (stale()) break
 
           if (kind === 'work') {
+            const row = remoteMap.get(op.workId)
+            if (
+              !row ||
+              got.docHash !== row.docHash ||
+              got.trashedAt !== row.trashedAt ||
+              (await sha256Hex(got.json)) !== got.docHash
+            ) {
+              pullFailed = true
+              break
+            }
             let pulled: Work
             try {
-              pulled = WorkSchema.parse(JSON.parse(got.json))
+              pulled = parseSyncWork(JSON.parse(got.json), op.workId)
             } catch {
+              pullFailed = true
               break // 壊れた/未知形式はローカルを触らない（backup 系と同じ防波堤）
             }
             const applied = await withWorkMutationLock(op.workId, async () => {
@@ -641,12 +785,18 @@ export function createSyncService(deps: SyncDeps): SyncService {
               }
               if (stale() || isOpenWorkDirty(op.workId)) return false
               await deps.repo.saveWork(pulled)
+              await deps.repo.cancelPurge(op.workId)
+              if (fresh.trashed && op.toTrashedAt === null)
+                await deps.repo.removeTrashRecord(op.workId)
               if (op.toTrashedAt !== null) {
                 await deps.repo.trashWork(op.workId, op.toTrashedAt)
               }
               return true
             })
-            if (!applied) break
+            if (!applied) {
+              pullFailed = true
+              break
+            }
           } else {
             // 構造・ネタ帳：スキーマ検証 → 開いている作品の構造は見送り → 直前再検証 →
             // 敗者を synclost へ退避 → 素通し put（updatedAt を刻印しない）。
@@ -781,6 +931,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
                 await deps.profile.save(pulled)
               }
             } catch {
+              pullFailed = true
               break // 壊れた/未知形式はローカルを触らない
             }
           }
@@ -788,22 +939,29 @@ export function createSyncService(deps: SyncDeps): SyncService {
           summary.changedLocal = true
           // 競合でリモートが勝った＝ローカル版を退避してから置き換えた。決着として記録する。
           markResolved(op.workId)
-          await setBase({
-            workId: op.workId,
-            baseHash: got.docHash,
-            remoteUpdatedAt: got.updatedAt,
-            syncedAt: deps.now(),
-          })
+          await setBase(
+            {
+              workId: op.workId,
+              baseHash: got.docHash,
+              remoteUpdatedAt: got.updatedAt,
+              syncedAt: deps.now(),
+            },
+            got.json,
+          )
           break
         }
         case 'patchTrash': {
           if (kindOf(op.workId) !== 'work') break // ゴミ箱状態を持つのは Work のみ（防御）
           if (rateLimited) break
           const res = await deps.patchWork(op.workId, {
+            baseVersion: remoteMap.get(op.workId)?.syncedAt,
             trashedAt: op.trashedAt,
             updatedAt: op.updatedAt,
           })
-          if (res === null) break
+          if (res === null) {
+            pullFailed = true
+            break
+          }
           if (!res.ok && 'rateLimited' in res) {
             rateLimited = true
             break
@@ -827,6 +985,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
           if (kindOf(op.workId) !== 'work') break // ゴミ箱状態を持つのは Work のみ（防御）
           // 開いている作品をゴミ箱へ移すのは見送る（エディタ表示と食い違うため・後の reconcile に委ねる）。
           if (isOpenWork(op.workId)) {
+            pullFailed = true
             break
           }
           const applied = await withWorkMutationLock(op.workId, async () => {
@@ -838,7 +997,10 @@ export function createSyncService(deps: SyncDeps): SyncService {
             await deps.repo.trashWork(op.workId, op.trashedAt)
             return true
           })
-          if (!applied) break
+          if (!applied) {
+            pullFailed = true
+            break
+          }
           summary.changedLocal = true
           // リモートのゴミ箱移動に追随した＝ローカルの編集が引っ込んだ。決着として記録する。
           markResolved(op.workId)
@@ -862,7 +1024,10 @@ export function createSyncService(deps: SyncDeps): SyncService {
             await deps.repo.restoreWork(op.workId)
             return true
           })
-          if (!applied) break
+          if (!applied) {
+            pullFailed = true
+            break
+          }
           summary.changedLocal = true
           break
         }
@@ -871,6 +1036,8 @@ export function createSyncService(deps: SyncDeps): SyncService {
           if (kind === 'work') {
             // 開いている作品の purge は見送る（後の reconcile に委ねる）。
             if (isOpenWork(op.workId)) {
+              failedPurges.add(op.workId)
+              pullFailed = true
               break
             }
             const applied = await withWorkMutationLock(op.workId, async () => {
@@ -879,21 +1046,39 @@ export function createSyncService(deps: SyncDeps): SyncService {
               if (!fresh.unchanged || stale() || isOpenWork(op.workId)) return false
               // Deleted works cannot expose their snapshots; retain the content in sync-lost.
               if (fresh.work) {
-                const slim = createSnapshot(fresh.work, deps.now(), op.workId).work
+                if (planHash.get(op.workId) !== baseMap.get(op.workId)?.baseHash) {
+                  // 削除された作品に未送信の原稿が残るときは独立した作品として救出する。
+                  const copyId = deps.genId()
+                  if (copyId === op.workId || remoteMap.has(copyId) || planHash.has(copyId))
+                    throw new Error('duplicate copy id')
+                  await deps.repo.saveWork({
+                    ...fresh.work,
+                    id: copyId,
+                    title: `${fresh.work.title}（未同期の版）`,
+                    platform: undefined,
+                    groveWorkId: undefined,
+                    groveSyncedAt: undefined,
+                  })
+                  replanNeeded = true
+                }
                 await recordLost(
                   op.workId,
                   'remoteDelete',
                   fresh.work.title,
-                  canonicalWorkJson(slim),
+                  canonicalWorkJson(fresh.work),
                 )
               }
               if (stale() || isOpenWork(op.workId)) return false
               await deps.repo.deleteWork(op.workId)
-              await deps.repo.purgeTrashedWork(op.workId)
+              await deps.repo.removeTrashRecord(op.workId)
               await deps.snapshotRepo.clear(op.workId)
               return true
             })
-            if (!applied) break
+            if (!applied) {
+              failedPurges.add(op.workId)
+              pullFailed = true
+              break
+            }
           } else if (kind === 'structure') {
             const cur = await deps.structures.get(rawIdOf(op.workId))
             // snapshot 機構が無いので synclost へ退避してから消す（黙って消えない）。
@@ -959,19 +1144,35 @@ export function createSyncService(deps: SyncDeps): SyncService {
           // 失敗（オフライン・レート制限・409＝purge 後にリモートが前進）したら base を温存する。
           // ここで base を消すと次の reconcile が「他端末の新規」と誤認して pull し、
           // 消したはずの作品が復活してしまう（旧設計の失敗の再来）ため。
-          if (!(await deps.deleteWork(op.workId, op.at))) {
+          const sendDelete = () =>
+            deps.deleteWork(op.workId, op.at, remoteMap.get(op.workId)?.syncedAt)
+          const deleted =
+            kindOf(op.workId) === 'work'
+              ? await withWorkMutationLock(op.workId, async () => {
+                  const current = await readUnchangedWork(op.workId)
+                  if (!current.unchanged || current.work || isOpenWork(op.workId)) return false
+                  if (!(await deps.repo.purgeIntents()).has(op.workId) || stale()) return false
+                  return sendDelete()
+                })
+              : await sendDelete()
+          if (!deleted) {
             failedPurges.add(op.workId)
             replanNeeded = true
           }
           break
         }
         case 'adoptBase': {
-          await setBase({
-            workId: op.workId,
-            baseHash: op.hash,
-            remoteUpdatedAt: op.remoteUpdatedAt,
-            syncedAt: deps.now(),
-          })
+          const current =
+            kindOf(op.workId) === 'work' ? await deps.repo.getWork(op.workId) : undefined
+          await setBase(
+            {
+              workId: op.workId,
+              baseHash: op.hash,
+              remoteUpdatedAt: op.remoteUpdatedAt,
+              syncedAt: deps.now(),
+            },
+            current ? canonicalWorkJson(current) : undefined,
+          )
           break
         }
         case 'dropBase': {
@@ -992,7 +1193,12 @@ export function createSyncService(deps: SyncDeps): SyncService {
           const group = opGroups[cursor++]!
           for (const op of group) {
             if (stale()) break
-            await executeOp(op)
+            try {
+              await executeOp(op)
+            } catch {
+              pullFailed = true
+              break
+            }
           }
         }
       }),
@@ -1033,6 +1239,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
       if (again) {
         return {
           summary: {
+            ...again.summary,
             pushed: summary.pushed + again.summary.pushed,
             pulled: summary.pulled + again.summary.pulled,
             // 同じ作品が 1 回目と再計画の両方に出たら 1 件に畳む（同じ競合を二重に数えない）。
@@ -1046,7 +1253,7 @@ export function createSyncService(deps: SyncDeps): SyncService {
     }
     return {
       summary,
-      pullFailed,
+      pullFailed: pullFailed || rateLimited || replanNeeded,
     }
   }
 
@@ -1061,11 +1268,24 @@ export function createSyncService(deps: SyncDeps): SyncService {
   let lastSeenVersion: { works: number; activity: number } | null = null
 
   const service: SyncService = {
+    async resolveConflict(review, choice) {
+      while (inFlight) await inFlight
+      if (decision) return null
+      decision = { review, choice }
+      try {
+        return await service.reconcile()
+      } finally {
+        decision = undefined
+      }
+    },
     async poll() {
       // すでに本同期が実行中なら、定期 poll から余分な追走（rerunRequested）を積まない。
       if (inFlight) return null
       const v = await deps.getVersion()
-      if (v === null) return null
+      if (v === null) {
+        lastSeenVersion = null
+        return null
+      }
       if (
         lastSeenVersion &&
         v.works === lastSeenVersion.works &&
@@ -1087,19 +1307,28 @@ export function createSyncService(deps: SyncDeps): SyncService {
       setRunning(true) // ヘッダーの「同期中…」を灯す（消すのは finally＝追走も含めて必ず消える）
       inFlight = runOnce(0)
         .then(async (outcome) => {
-          if (!outcome) return null
+          if (!outcome) {
+            lastSeenVersion = null
+            return null
+          }
           const { summary, pullFailed } = outcome
           // pull の取りこぼしが無ければサーバ世代を記録し、直後の poll が自分の変更で再同期するのを防ぐ。
-          if (!pullFailed && !deps.suspended?.()) {
+          if (pullFailed || summary.reviews?.length) summary.incomplete = true
+          if (pullFailed) {
+            lastSeenVersion = null
+          } else if (!deps.suspended?.()) {
             const v = await deps.getVersion().catch(() => null)
-            if (v) lastSeenVersion = v
+            lastSeenVersion = v
           }
           // 追走・再試行の結果も含め、完了した実行はすべて listener に届ける
           // （reconcile() の戻り値だけだと合流後の追走分が取りこぼされる）。
           for (const l of listeners) l(summary)
           return summary
         })
-        .catch(() => null) // 想定外の失敗も飲み込み、次のトリガで再試行（オフライン耐性と同線）
+        .catch(() => {
+          lastSeenVersion = null
+          return null
+        }) // 想定外の失敗も飲み込み、次のトリガで再試行（オフライン耐性と同線）
         .finally(() => {
           inFlight = null
           if (rerunRequested) {
@@ -1132,7 +1361,7 @@ export function createDefaultSyncService(
   getToken: () => Promise<string | null>,
   getOpenWork?: () => { id: string; dirty: boolean } | null,
 ): SyncService {
-  const store = new IdbStore('novel-studio')
+  const store = new IdbStore(workspaceDb())
   const activityRepo = new ActivityRepository(store)
   return createSyncService({
     prepareWorks: prepareWorkIndex,
@@ -1159,7 +1388,7 @@ export function createDefaultSyncService(
     getWork: (id) => apiGet(getToken, id),
     putWork: (id, body, opts) => apiPut(getToken, id, body, opts),
     patchWork: (id, body) => apiPatch(getToken, id, body),
-    deleteWork: (id, at) => apiDelete(getToken, id, at),
+    deleteWork: (id, at, version) => apiDelete(getToken, id, at, version),
     getVersion: () => apiGetVersion(getToken),
     now: () => Date.now(),
     genId: () => crypto.randomUUID(),
